@@ -1,0 +1,84 @@
+﻿using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Diagnostics;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Net.Http;
+
+namespace WhaleDesk {
+ public class LmsModel {public string identifier{get;set;} public string path{get;set;} public string type{get;set;} public string modelKey{get;set;}}
+ public class LmsServer {public bool running{get;set;} public int port{get;set;}}
+ public interface IStartupRuntime {
+  Task<string> Run(string[] arguments,int timeoutSeconds,CancellationToken token);
+  Task StartBackend(CancellationToken token);
+  Task<bool> ApiHasModel(string endpoint,string identifier,CancellationToken token);
+  Task Delay(int milliseconds,CancellationToken token);
+ }
+ public class StartupRuntime:IStartupRuntime {
+  readonly string cli=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".lmstudio","bin","lms.exe");
+  public Task<string> Run(string[] args,int seconds,CancellationToken token){if(!File.Exists(cli))throw new FileNotFoundException("找不到 LM Studio 的 lms.exe，請先啟動或安裝 LM Studio。");return RunProcess(cli,args,seconds,token);}
+  // Windows CommandLineToArgvW quoting; no cmd.exe / PowerShell / shell interpolation.
+  public static string Quote(string value){if(value==null||value.IndexOf('\0')>=0)throw new ArgumentException("Invalid process argument");var b=new StringBuilder("\"");int slash=0;foreach(char c in value){if(c=='\\'){slash++;continue;}if(c=='\"')b.Append('\\',slash*2+1);else b.Append('\\',slash);b.Append(c);slash=0;}b.Append('\\',slash*2);b.Append('"');return b.ToString();}
+  public static async Task<string> RunProcess(string exe,string[] arguments,int seconds,CancellationToken token){
+   token.ThrowIfCancellationRequested();var psi=new ProcessStartInfo(exe,String.Join(" ",arguments.Select(Quote))){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};psi.EnvironmentVariables["NO_COLOR"]="1";
+   using(var p=Process.Start(psi))using(var limit=CancellationTokenSource.CreateLinkedTokenSource(token)){
+    limit.CancelAfter(TimeSpan.FromSeconds(seconds));var output=p.StandardOutput.ReadToEndAsync();var errors=p.StandardError.ReadToEndAsync();var ended=new TaskCompletionSource<bool>();p.EnableRaisingEvents=true;p.Exited+=(s,e)=>ended.TrySetResult(true);if(p.HasExited)ended.TrySetResult(true);
+    var completed=Task.WhenAll(ended.Task,output,errors);try{await Task.WhenAny(completed,Task.Delay(Timeout.Infinite,limit.Token));limit.Token.ThrowIfCancellationRequested();await completed;
+     if(p.ExitCode!=0){string detail=errors.Result.Length>0?errors.Result:output.Result;detail=System.Text.RegularExpressions.Regex.Replace(detail,@"\x1B\[[0-?]*[ -/]*[@-~]","").Trim();throw new IOException("LM Studio："+detail.Substring(0,Math.Min(700,detail.Length)));}return output.Result.Trim().TrimStart('\uFEFF');
+    }catch(OperationCanceledException){try{if(!p.HasExited)p.Kill();}catch{}if(token.IsCancellationRequested)throw new OperationCanceledException(token);throw new TimeoutException("LM Studio 準備逾時。可按「重新連線」再試。");}
+   }
+  }
+  public async Task StartBackend(CancellationToken token){token.ThrowIfCancellationRequested();string[] candidates={Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"AMD","AI_Bundle","LMStudio","LM Studio","LM Studio.exe"),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","LM Studio","LM Studio.exe"),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"LM Studio","LM Studio.exe")};string app=candidates.FirstOrDefault(File.Exists);
+   if(app!=null){using(var p=Process.Start(new ProcessStartInfo(app,"--run-as-service"){UseShellExecute=false,CreateNoWindow=true})){}return;}
+   await Run(new[]{"daemon","up"},60,token);
+  }
+  public async Task<bool> ApiHasModel(string endpoint,string id,CancellationToken token){using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)){timeout.CancelAfter(TimeSpan.FromSeconds(4));try{
+    using(var http=new HttpClient(new HttpClientHandler{UseProxy=false})){using(var response=await http.GetAsync(LocalClient.Base(endpoint)+"/v1/models",timeout.Token)){if(!response.IsSuccessStatusCode)return false;string json=await response.Content.ReadAsStringAsync();var data=Storage.Json().Deserialize<ApiModels>(json);return data!=null&&data.data!=null&&data.data.Any(m=>m.id==id);}}
+   }catch(OperationCanceledException){token.ThrowIfCancellationRequested();return false;}catch(HttpRequestException){return false;}catch(ArgumentException){return false;}}}
+  public class ApiModels {public ApiModel[] data{get;set;}} public class ApiModel {public string id{get;set;}}
+  public Task Delay(int milliseconds,CancellationToken token){return Task.Delay(milliseconds,token);}
+ }
+ public class ModelStartup {
+  public const string Identifier="qwen3.5-35b-a3b-q3";
+  public const string ModelPath="unsloth/Qwen3.5-35B-A3B-GGUF/Qwen3.5-35B-A3B-Q3_K_M.gguf";
+  public const string ExecutorIdentifier="qwen3.5-9b-q4";
+  public const string ExecutorPath="unsloth/Qwen3.5-9B-GGUF/Qwen3.5-9B-Q4_K_M.gguf";
+  readonly IStartupRuntime runtime;
+  public ModelStartup():this(new StartupRuntime()){} public ModelStartup(IStartupRuntime value){runtime=value;}
+  static List<LmsModel> ParseModels(string value){var items=Storage.Json().Deserialize<List<LmsModel>>(value);if(items==null||items.Any(m=>m==null))throw new IOException("LM Studio 模型清單格式不正確。");return items;}
+  static bool SamePath(string a,string b){return String.Equals((a??"").Replace('\\','/'),b,StringComparison.OrdinalIgnoreCase);}
+  public async Task<bool> IsReady(Settings settings,CancellationToken token){var models=ParseModels(await runtime.Run(new[]{"ps","--json"},12,token));return models.Any(m=>m.identifier==settings.Model)&&await runtime.ApiHasModel(settings.Endpoint,settings.Model,token);}
+  public async Task Prepare(Settings settings,Action<string> progress,CancellationToken token){
+   string endpoint=LocalClient.Base(settings.Endpoint),id=settings.Model;string expected=id==ExecutorIdentifier?ExecutorPath:ModelPath;string label=id==ExecutorIdentifier?"Qwen 9B Q4":"Qwen 35B Q3";var uri=new Uri(endpoint);if(String.IsNullOrWhiteSpace(id)||id.Length>200||id.Any(Char.IsControl))throw new IOException("請在設定填入有效的模型識別名稱。");
+   if(uri.Host!="127.0.0.1"&&uri.Host!="localhost")throw new IOException("自動啟動請使用 http://127.0.0.1 加上本機服務連接埠。");
+   progress("正在檢查 LM Studio");List<LmsModel> loaded=null;
+   try{loaded=ParseModels(await runtime.Run(new[]{"ps","--json"},12,token));}catch(OperationCanceledException){throw;}catch(FileNotFoundException){throw;}catch{}
+   if(loaded==null){
+    progress("正在啟動 LM Studio");await runtime.StartBackend(token);
+    for(int i=0;i<20&&loaded==null;i++){token.ThrowIfCancellationRequested();try{loaded=ParseModels(await runtime.Run(new[]{"ps","--json"},5,token));}catch(OperationCanceledException){throw;}catch{if(i==19)throw new IOException("LM Studio 尚未就緒，請開啟 LM Studio 後按「重新連線」。");}if(loaded==null)await runtime.Delay(1000,token);}
+   }
+   token.ThrowIfCancellationRequested();var selected=loaded.FirstOrDefault(m=>m.identifier==id);
+   if(selected==null){
+    if(id!=Identifier&&id!=ExecutorIdentifier)throw new IOException("此模型尚未配置自動載入。請先在 LM Studio 載入，或選擇 "+ExecutorIdentifier+" / "+Identifier+"。");
+    var existing=loaded.FirstOrDefault(m=>SamePath(m.path,expected));if(existing!=null)throw new IOException("這個模型已用「"+existing.identifier+"」載入。請在設定選擇該名稱，避免重複載入。");
+    progress("正在確認 "+label+" 模型檔案");var catalog=ParseModels(await runtime.Run(new[]{"ls","--json"},20,token));var file=catalog.FirstOrDefault(m=>m.type=="llm"&&SamePath(m.path,expected));if(file==null)throw new FileNotFoundException("找不到已下載的 "+label+" 模型。請在 LM Studio 檢查模型資料夾。");
+    if(String.IsNullOrWhiteSpace(file.modelKey)||catalog.Count(m=>m.modelKey==file.modelKey)!=1)throw new IOException("模型識別碼對應多個版本，請先在 LM Studio 載入指定的量化版本。");
+    progress("正在載入 "+label+"，請稍候");await runtime.Run(new[]{"load",file.modelKey,"--identifier",id,"--context-length",id==ExecutorIdentifier?"8192":"4096","--parallel","1","--gpu",id==ExecutorIdentifier?"0.75":"0.35","--yes"},240,token);
+    loaded=ParseModels(await runtime.Run(new[]{"ps","--json"},15,token));selected=loaded.FirstOrDefault(m=>m.identifier==id);
+    if(selected==null)throw new IOException("載入指令已結束，但模型尚未就緒。可按「重新連線」檢查。");
+   }
+   if((id==Identifier||id==ExecutorIdentifier)&&!SamePath(selected.path,expected))throw new IOException("目前模型識別名稱指向不同模型，請在 LM Studio 檢查後再連線。");
+   token.ThrowIfCancellationRequested();progress("正在連接本機服務");
+   if(!await runtime.ApiHasModel(endpoint,id,token)){
+    var status=Storage.Json().Deserialize<LmsServer>(await runtime.Run(new[]{"server","status","--json"},12,token));if(status==null)throw new IOException("無法確認本機服務狀態。");
+    if(!status.running){progress("正在啟動本機 API");await runtime.Run(new[]{"server","start","--bind","127.0.0.1","--port",uri.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)},30,token);}
+    else if(status.port!=uri.Port)throw new IOException("LM Studio 目前使用連接埠 "+status.port+"，請在設定修改服務位址。");
+    bool ready=false;for(int i=0;i<10;i++){token.ThrowIfCancellationRequested();if(await runtime.ApiHasModel(endpoint,id,token)){ready=true;break;}await runtime.Delay(500,token);}if(!ready)throw new IOException("模型已載入，但 API 尚未可用。請檢查 LM Studio 的服務位址或驗證設定，再按「重新連線」。");
+   }
+   token.ThrowIfCancellationRequested();progress("模型已就緒，可以聊天");
+  }
+ }
+}

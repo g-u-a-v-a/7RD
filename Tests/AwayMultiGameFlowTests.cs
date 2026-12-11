@@ -1,0 +1,16 @@
+﻿using System;using System.IO;using System.Linq;using System.Collections.Generic;using System.Threading;using System.Threading.Tasks;using WhaleDesk;
+class AwayMultiGameFlowTests {
+ static List<string> lines=new List<string>();static void Check(bool ok,string text){if(!ok)throw new Exception(text);lines.Add("PASS: "+text);}
+ class Transport:IAwayTransport {public string Id,ReplyId;public List<AwayRequest> Requests=new List<AwayRequest>();public Task<AwayReply> Call(AwayRequest r,CancellationToken t){Requests.Add(r);if(r.Action=="cancel")return Task.FromResult(new AwayReply{Ok=true,GameId=r.GameId,State="cancelled"});return Task.FromResult(new AwayReply{Ok=true,GameId=ReplyId??Id,State=r.Action=="start"?"launcher_wait":r.Action=="observe"?"observed":r.Action=="click_start"?"game_wait":"game_window_observed",Observation=Guid.NewGuid().ToString("N"),Image="fixture",ProcessId=r.Action=="status"?123:0});}}
+ class Brain:IAwayBrain {public string Game;public int Count;public Task<AwayDecision> Decide(AwayReply r,CancellationToken t){Count++;return Task.FromResult(new AwayDecision{decision="click_start",game=Game,x=820,y=880,reason="fixture"});}}
+ static async Task Run(){foreach(var game in AwayGames.All()){
+  var wire=new Transport{Id=game.Id};var brain=new Brain{Game=game.Name};var result=await AwayFlow.Execute(Guid.NewGuid().ToString("N"),wire,brain,(a,b)=>{},CancellationToken.None,game.Id);
+  Check(result.State=="game_window_observed"&&wire.Requests.All(r=>r.GameId==game.Id)&&brain.Count==1,"entire workflow and model decision retain "+game.Name+" identity");
+  var app=new AppEntry{Id="fixture",Name=game.Name,Path=AwayPolicy.DefaultConfig().Launcher,Arguments=game.Arguments};var outcome=AwayFlow.Outcome(app,"fixture",result,game.Id);Check(outcome.LaunchEvidence.AwayGameId==game.Id&&outcome.LaunchEvidence.GamePath==game.Path&&outcome.LaunchEvidence.GameProcessId==123,"evidence and later rechecks retain "+game.Name+" executable identity");
+  var bad=new Brain{Game=game.Id=="zzz"?"原神":"絕區零"};wire=new Transport{Id=game.Id};bool rejected=false;try{await AwayFlow.Execute(Guid.NewGuid().ToString("N"),wire,bad,(a,b)=>{},CancellationToken.None,game.Id);}catch(IOException){rejected=true;}Check(rejected&&!wire.Requests.Any(r=>r.Action=="click_start"),"wrong-game model answer cannot click when requesting "+game.Name);
+ }
+ var swapped=new Transport{Id="genshin",ReplyId="zzz"};var untouched=new Brain{Game="原神"};bool blocked=false;try{await AwayFlow.Execute(Guid.NewGuid().ToString("N"),swapped,untouched,(a,b)=>{},CancellationToken.None,"genshin");}catch(IOException){blocked=true;}Check(blocked&&untouched.Count==0&&swapped.Requests.Count==2&&swapped.Requests[1].Action=="cancel","wrong-game broker response stops before model review or input");
+ Check(AwayGames.Match(@"C:\抽卡\Genshin-Wish-Export\Genshin Wish Export.exe","")==null&&AwayGames.Match(AwayPolicy.DefaultConfig().Launcher,"--game=hk4e_global & calc")==null,"record-export tools and extra command text are never game launch profiles");
+ }
+ static int Main(string[] a){try{Run().GetAwaiter().GetResult();}catch(Exception e){lines.Add("FAIL: "+e);Environment.ExitCode=1;}File.WriteAllLines(a[1],lines);return Environment.ExitCode;}
+}

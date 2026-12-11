@@ -1,0 +1,63 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using WhaleDesk;
+
+class FakeStartup:IStartupRuntime {
+ public List<string[]> Calls=new List<string[]>();public bool Loaded,Api,Server,Missing,BackendDown,ApiNever,AfterLoadAbsent,Ambiguous;public bool CancelLoad,FailLoad;public int Port=1234,BackendStarts;public string Id=ModelStartup.Identifier,Path=ModelStartup.ModelPath,CatalogPath=ModelStartup.ModelPath,CatalogKey="qwen3.5-35b-a3b";
+ public Task<string> Run(string[] args,int seconds,CancellationToken token){token.ThrowIfCancellationRequested();Calls.Add(args);string cmd=String.Join(" ",args);string result="";
+  if(cmd=="ps --json"){if(BackendDown)throw new IOException("backend down");result=Loaded?Storage.Json().Serialize(new[]{new LmsModel{identifier=Id,path=Path,type="llm"}}):"[]";}
+  else if(cmd=="ls --json"){var files=new List<LmsModel>();if(!Missing)files.Add(new LmsModel{path=CatalogPath,type="llm",modelKey=CatalogKey});if(Ambiguous)files.Add(new LmsModel{path="another-quant/model-Q4.gguf",type="llm",modelKey=CatalogKey});result=Storage.Json().Serialize(files);}
+  else if(args[0]=="load"){if(CancelLoad)throw new OperationCanceledException();if(FailLoad)throw new IOException("load failed");Loaded=!AfterLoadAbsent;}
+  else if(cmd=="server status --json")result=Storage.Json().Serialize(new LmsServer{running=Server,port=Port});
+  else if(args[0]=="server"&&args[1]=="start"){Server=true;Api=true;}
+  else throw new Exception("Unexpected mutation/command: "+cmd);
+  return Task.FromResult(result);
+ }
+ public Task StartBackend(CancellationToken token){token.ThrowIfCancellationRequested();BackendStarts++;BackendDown=false;return Task.FromResult(true);}
+ public Task<bool> ApiHasModel(string endpoint,string id,CancellationToken token){token.ThrowIfCancellationRequested();return Task.FromResult(Api&&!ApiNever);}
+ public Task Delay(int ms,CancellationToken token){token.ThrowIfCancellationRequested();return Task.FromResult(true);}
+ public bool Did(string prefix){return Calls.Any(c=>String.Join(" ",c).StartsWith(prefix,StringComparison.Ordinal));}
+}
+class StartupTests {
+ static List<string> log=new List<string>();static void Check(bool ok,string text){if(!ok)throw new Exception(text);log.Add("PASS: "+text);}
+ static async Task<bool> Fails(FakeStartup fake,Settings settings){try{await new ModelStartup(fake).Prepare(settings,s=>{},CancellationToken.None);return false;}catch(IOException){return true;}}
+ static async Task Run(){var settings=new Settings{Model=ModelStartup.Identifier};var cold=new FakeStartup();var stages=new List<string>();await new ModelStartup(cold).Prepare(settings,stages.Add,CancellationToken.None);
+  Check(cold.Loaded&&cold.Api&&stages.Last()=="模型已就緒，可以聊天","Cold start loads model then starts API and reports ready");
+  var load=cold.Calls.Single(c=>c[0]=="load");Check(load.SequenceEqual(new[]{"load","qwen3.5-35b-a3b","--identifier",ModelStartup.Identifier,"--context-length","4096","--parallel","1","--gpu","0.35","--yes"}),"Catalog-verified Q3 file and key, alias, 4096 context, parallel 1, GPU 0.35");
+  var small=new FakeStartup{Id=ModelStartup.ExecutorIdentifier,Path=ModelStartup.ExecutorPath,CatalogPath=ModelStartup.ExecutorPath,CatalogKey="qwen3.5-9b"};var nine=new Settings{Model=ModelStartup.ExecutorIdentifier};await new ModelStartup(small).Prepare(nine,s=>{},CancellationToken.None);Check(small.Calls.Single(c=>c[0]=="load").SequenceEqual(new[]{"load","qwen3.5-9b","--identifier",ModelStartup.ExecutorIdentifier,"--context-length","8192","--parallel","1","--gpu","0.75","--yes"}),"9B profile verifies Q4 file and loads 8192 context at GPU 0.75");Check(new Settings().Model==ModelStartup.ExecutorIdentifier,"New installs default to local 9B executor");
+  var wrongNine=new FakeStartup{Loaded=true,Id=ModelStartup.ExecutorIdentifier,Path=ModelStartup.ModelPath};Check(await Fails(wrongNine,nine)&&!wrongNine.Did("load"),"9B alias cannot point to 35B or another model");
+  var missingNine=new FakeStartup();Check(await Fails(missingNine,nine)&&!missingNine.Did("load"),"9B startup never guesses 35B catalog entry");
+  Check(cold.Calls.Any(c=>c.SequenceEqual(new[]{"server","start","--bind","127.0.0.1","--port","1234"})),"API startup binds localhost only");
+  var warm=new FakeStartup{Loaded=true,Api=true,Server=true};await new ModelStartup(warm).Prepare(settings,s=>{},CancellationToken.None);Check(warm.Calls.Count==1&&!warm.Did("load")&&!warm.Did("server start"),"Warm start reuses loaded model and running API without mutations");
+  var jit=new FakeStartup{Api=true,Server=true};await new ModelStartup(jit).Prepare(settings,s=>{},CancellationToken.None);Check(jit.Did("load"),"API disk/JIT listing alone does not count as model loaded");
+  var noApi=new FakeStartup{Loaded=true};await new ModelStartup(noApi).Prepare(settings,s=>{},CancellationToken.None);Check(!noApi.Did("load")&&noApi.Did("server start"),"Loaded model with stopped API starts only API");
+  var missing=new FakeStartup{Missing=true};Check(await Fails(missing,settings)&&!missing.Did("load"),"Missing model reports error without downloading or guessing another file");
+  var ambiguous=new FakeStartup{Ambiguous=true};Check(await Fails(ambiguous,settings)&&!ambiguous.Did("load"),"Ambiguous model key cannot silently load another quantization");
+  var alias=new FakeStartup{Loaded=true,Id="already-loaded-as-other-name"};Check(await Fails(alias,settings)&&!alias.Did("load"),"Same file under another alias does not create a second 18 GB instance");
+  var wrong=new FakeStartup{Loaded=true,Path="other/model.gguf"};Check(await Fails(wrong,settings)&&!wrong.Did("load"),"Default alias pointing to wrong file is not reported ready");
+  var custom=new FakeStartup();Check(await Fails(custom,new Settings{Model="some-other-model"})&&!custom.Did("load"),"Unknown configured model does not silently load Qwen under wrong identity");
+  var port=new FakeStartup{Loaded=true,Server=true,Port=9999};Check(await Fails(port,settings)&&!port.Did("server start"),"Different running server port is reported without stopping/rebinding it");
+  var unreachable=new FakeStartup{Loaded=true,Server=true,ApiNever=true};Check(await Fails(unreachable,settings),"Failed API verification is not reported ready");
+  var absent=new FakeStartup{AfterLoadAbsent=true};Check(await Fails(absent,settings)&&!absent.Did("server start"),"CLI success without loaded instance is not reported ready");
+  var backend=new FakeStartup{BackendDown=true};await new ModelStartup(backend).Prepare(settings,s=>{},CancellationToken.None);Check(backend.BackendStarts==1&&backend.Loaded,"Stopped backend is started and rechecked before model load");
+  var cancelled=new FakeStartup();using(var cts=new CancellationTokenSource()){cts.Cancel();bool caught=false;try{await new ModelStartup(cancelled).Prepare(settings,s=>{},cts.Token);}catch(OperationCanceledException){caught=true;}Check(caught&&cancelled.Calls.Count==0,"Pre-cancelled startup performs no CLI operations");}
+  var mid=new FakeStartup{CancelLoad=true};bool midCancelled=false;try{await new ModelStartup(mid).Prepare(settings,s=>{},CancellationToken.None);}catch(OperationCanceledException){midCancelled=true;}Check(midCancelled&&!mid.Did("server start"),"Cancellation during load cannot report ready or start API");
+  var fail=new FakeStartup{FailLoad=true};Check(await Fails(fail,settings)&&!fail.Did("server start"),"Load error surfaces without success state");
+  var invalid=new FakeStartup();bool invalidBlocked=false;try{await new ModelStartup(invalid).Prepare(new Settings{Endpoint="http://example.com"},s=>{},CancellationToken.None);}catch{invalidBlocked=true;}Check(invalidBlocked&&invalid.Calls.Count==0,"Invalid non-local endpoint rejected before process launch");
+  var migrated=Storage.Json().Deserialize<Settings>("{\"Model\":\"qwen3.5-35b-a3b-q3\",\"PetX\":77}");Check(migrated.AutoStartModel&&migrated.PetX==77,"Existing settings gain autoload default and retain prior values");
+  var disabled=Storage.Json().Deserialize<Settings>("{\"AutoStartModel\":false}");Check(!disabled.AutoStartModel,"Explicitly disabled autoload persists");
+  var inspect=new FakeStartup{Loaded=true,Api=true};Check(await new ModelStartup(inspect).IsReady(settings,CancellationToken.None)&&inspect.Calls.Count==1,"Readiness check is read-only");
+  string exe=System.Reflection.Assembly.GetExecutingAssembly().Location;string[] literals={"中文 空白", "a\"b", "C:\\folder with spaces\\", "$() & echo never-executed", "", "slashes\\\"quoted"};string output=await StartupRuntime.RunProcess(exe,new[]{"--echo"}.Concat(literals).ToArray(),5,CancellationToken.None);Check(Storage.Json().Deserialize<string[]>(output).SequenceEqual(literals),"Real process arguments preserve Unicode, spaces, quotes, trailing slashes and shell metacharacters");
+  bool nonzero=false;try{await StartupRuntime.RunProcess(exe,new[]{"--fail"},5,CancellationToken.None);}catch(IOException e){nonzero=e.Message.Contains("expected child failure");}Check(nonzero,"Nonzero child exit surfaces stderr");
+  bool timedOut=false;try{await StartupRuntime.RunProcess(exe,new[]{"--sleep"},1,CancellationToken.None);}catch(TimeoutException){timedOut=true;}Check(timedOut,"Child timeout terminates the startup command and returns");
+  using(var cts=new CancellationTokenSource(150)){bool stopped=false;try{await StartupRuntime.RunProcess(exe,new[]{"--sleep"},5,cts.Token);}catch(OperationCanceledException){stopped=true;}Check(stopped,"User cancellation interrupts a real running startup command");}
+ }
+ static int Main(string[] args){Console.OutputEncoding=new UTF8Encoding(false);if(args[0]=="--echo"){Console.Write(Storage.Json().Serialize(args.Skip(1).ToArray()));return 0;}if(args[0]=="--fail"){Console.Error.Write("expected child failure");return 7;}if(args[0]=="--sleep"){Thread.Sleep(10000);return 0;}
+  try{Run().GetAwaiter().GetResult();File.WriteAllLines(args[0],log,Encoding.UTF8);Console.WriteLine(String.Join(Environment.NewLine,log));return 0;}catch(Exception e){log.Add("FAIL: "+e);File.WriteAllLines(args[0],log,Encoding.UTF8);Console.WriteLine(e);return 1;}
+ }
+}

@@ -1,0 +1,37 @@
+# Historical work, deployments and local user data
+/work/
+**/Data/
+**/Knowledge/
+**/Workspace/
+**/Recovery/
+**/SandboxRuns/
+**/Validation/
+**/ValidationLegacy/
+**/Reports/
+/artifacts/
+/bin/
+/obj/
+*.exe
+*.dll
+*.pdb
+*.pyd
+*.zip
+*.bak
+*.log
+*.tmp
+*-stage2.txt
+# Embedded Python is installed separately; keep our extractor source.
+/Runtime/Python/*
+!/Runtime/Python/sunday_documents.py
+!/Runtime/Python/README.md
+!/Runtime/Python/requirements.txt
+# Local credentials and editor state
+.env
+.env.*
+*.pem
+*.key
+.vs/
+.vscode/
+__pycache__/
+Thumbs.db
+Desktop.ini

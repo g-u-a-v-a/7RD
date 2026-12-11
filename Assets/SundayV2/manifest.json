@@ -1,0 +1,64 @@
+{
+  "width": 512,
+  "height": 768,
+  "fps": 24,
+  "background": "transparent",
+  "states": {
+    "idle": {
+      "label": "待機",
+      "duration": 4,
+      "loop": true,
+      "frames": 96,
+      "path": "frames/idle/%04d.png",
+      "apng": "animations/idle.png"
+    },
+    "thinking": {
+      "label": "思考",
+      "duration": 2,
+      "loop": true,
+      "frames": 48,
+      "path": "frames/thinking/%04d.png",
+      "apng": "animations/thinking.png"
+    },
+    "touch": {
+      "label": "點擊",
+      "duration": 0.75,
+      "loop": false,
+      "frames": 18,
+      "path": "frames/touch/%04d.png",
+      "apng": "animations/touch.png"
+    },
+    "work": {
+      "label": "執行",
+      "duration": 2,
+      "loop": true,
+      "frames": 48,
+      "path": "frames/work/%04d.png",
+      "apng": "animations/work.png"
+    },
+    "done": {
+      "label": "完成",
+      "duration": 1,
+      "loop": false,
+      "frames": 24,
+      "path": "frames/done/%04d.png",
+      "apng": "animations/done.png"
+    },
+    "error": {
+      "label": "錯誤",
+      "duration": 0.75,
+      "loop": false,
+      "frames": 18,
+      "path": "frames/error/%04d.png",
+      "apng": "animations/error.png"
+    },
+    "rest": {
+      "label": "休息",
+      "duration": 6,
+      "loop": true,
+      "frames": 144,
+      "path": "frames/rest/%04d.png",
+      "apng": "animations/rest.png"
+    }
+  }
+}
