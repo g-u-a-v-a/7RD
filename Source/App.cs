@@ -140,7 +140,7 @@ namespace WhaleDesk {
      else if(e.Kind=="state"){phase=e.Text;progress.Text=phase;if(e.Run.State=="executing"||e.Run.State=="verifying")host.Pet.BeginWorking();else if(e.Run.State=="planning")host.Pet.BeginThinking();}
      else if(e.Kind=="activity")phase=e.Text=="thinking"?"正在思考":e.Text=="tool"?"正在準備本機操作":"正在回答";
     },cancellation.Token);
-    notice=run.Notice;connection.Text="● 本機已連線  ·  "+host.Settings.Model;
+    notice=run.Notice;if(run.ModelComplete)connection.Text="● 本機已連線  ·  "+host.Settings.Model;else if(run.ModelAttempted)connection.Text="● 本機回應未完成 · 請查看下方錯誤提示";
    }catch(Exception e){notice="未完成："+e.Message;}
    finally{
     host.Memory.Idle();elapsed.Stop();watch.Stop();

@@ -16,6 +16,11 @@ namespace WhaleDesk {
    foreach(string dir in (Environment.GetEnvironmentVariable("PATH")??"").Split(';')){try{string f=Path.Combine(dir.Trim('"'),"codex.exe");if(File.Exists(f))return f;}catch{}}
    string apps=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"WindowsApps");
    try{foreach(string dir in Directory.GetDirectories(apps,"OpenAI.Codex_*_x64__*").OrderByDescending(x=>x)){string f=Path.Combine(dir,"app","resources","codex.exe");if(File.Exists(f))return f;}}catch{}
+   // Standard desktop users cannot enumerate WindowsApps, even when Codex is installed.
+   // Use registered package names to probe the same installation without changing permissions.
+   try{using(var packages=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages")){
+    if(packages!=null)foreach(string name in packages.GetSubKeyNames().Where(n=>System.Text.RegularExpressions.Regex.IsMatch(n,@"^OpenAI\.Codex_\d+\.\d+\.\d+\.\d+_x64__2p2nqsd0c76g0$")).OrderByDescending(n=>System.Version.Parse(n.Split('_')[1]))){string f=Path.Combine(apps,name,"app","resources","codex.exe");if(File.Exists(f))return f;}
+   }}catch{}
    throw new FileNotFoundException("找不到 Codex CLI；請安裝或更新官方 Codex 桌面程式後重開 Sunday。");
   }
   // Dedicated configuration and OS credential store; never read or copy tokens.
