@@ -16,6 +16,11 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Forms=System.Windows.Forms;
 
+[assembly:System.Reflection.AssemblyVersion("0.7.0.0")]
+[assembly:System.Reflection.AssemblyFileVersion("0.7.0.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("v0.7.0-beta")]
+[assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+
 namespace WhaleDesk {
  public class Entry {
   static Mutex mutex;
@@ -36,16 +41,17 @@ namespace WhaleDesk {
   [DllImport("user32.dll")]static extern bool UnregisterHotKey(IntPtr h,int id);
   public Host(){Settings=Storage.LoadSettings();Memory=new AutoMemoryService(Settings);Tools=new LocalTools(Settings);Tasks=new ChatTaskService(Settings,(r,t)=>{ShowChat();return SecureUi.Review(Chat.Window,r,t);});Pet=new PetWindow(this);Chat=new ChatWindow(this);Tools.Reviewer=(r,t)=>SecureUi.Review(Chat.Window,r,t);SecureUi.Quit=Quit;}
   public void Start(bool quiet=false){
+   DiscordBot.Attach(this);DiscordBot.Restore(Settings);
    Pet.Show();source=HwndSource.FromHwnd(new WindowInteropHelper(Pet).Handle);source.AddHook(Hook);registered=RegisterHotKey(source.Handle,1,0x4003,0x57);stopRegistered=RegisterHotKey(source.Handle,2,0x4003,0x1B);
    tray=new Forms.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location),Text="Sunday · Ctrl+Alt+W",Visible=true};
-   var menu=new Forms.ContextMenuStrip();menu.Items.Add("開啟聊天",null,(s,e)=>ShowChat());menu.Items.Add("顯示／隱藏精靈",null,(s,e)=>{if(Pet.IsVisible)Pet.Hide();else Pet.Show();});menu.Items.Add("離開",null,(s,e)=>Quit());tray.ContextMenuStrip=menu;tray.DoubleClick+=(s,e)=>ShowChat();
+   var menu=new Forms.ContextMenuStrip();menu.Items.Add("開啟聊天",null,(s,e)=>ShowChat());menu.Items.Add("顯示／隱藏精靈",null,(s,e)=>{if(Pet.IsVisible)Pet.Hide();else Pet.Show();});menu.Items.Add("離開",null,(s,e)=>Quit());var discordState=new Forms.ToolStripMenuItem{Enabled=false};menu.Items.Insert(0,discordState);menu.Opening+=(s,e)=>discordState.Text="Discord · "+DiscordBot.Status;tray.ContextMenuStrip=menu;tray.DoubleClick+=(s,e)=>ShowChat();
    if(quiet)Pet.Dispatcher.BeginInvoke(new Action(async()=>await Chat.Initialize()));else ShowChat();if(!registered)Chat.Notice("Ctrl+Alt+W 已被其他程式使用；可點精靈或系統匣開啟聊天。");
   }
   IntPtr Hook(IntPtr h,int msg,IntPtr w,IntPtr l,ref bool handled){if(msg==0x312){if(w.ToInt32()==2){SafetyPolicy.StopAll();Chat.Cancel();Chat.Notice("已停止 Sunday 任務；到工具 → 權限可恢復。");}else ShowChat();handled=true;}return IntPtr.Zero;}
   public void ShowChat(){if(!Pet.IsVisible)Pet.Show();if(!Chat.Window.IsVisible){var area=SystemParameters.WorkArea;Chat.Window.Left=Math.Max(area.Left,Math.Min(Pet.Left-Chat.Window.Width-12,area.Right-Chat.Window.Width));Chat.Window.Top=Math.Max(area.Top,Math.Min(Pet.Top-Chat.Window.Height-10,area.Bottom-Chat.Window.Height));Chat.Window.Show();}Chat.Window.Activate();Chat.FocusInput();}
   public void ToggleChat(){foreach(Window child in Chat.Window.OwnedWindows)if(child.IsVisible){child.Activate();return;}if(Chat.Window.IsVisible)Chat.Window.Hide();else ShowChat();}
   public void Quit(){Quitting=true;Tasks.Dispose();Chat.Cancel();Pet.Stop();Application.Current.Shutdown();}
-  public void Dispose(){Tasks.Dispose();Memory.Dispose();Tools.Dispose();if(source!=null&&registered)UnregisterHotKey(source.Handle,1);if(source!=null&&stopRegistered)UnregisterHotKey(source.Handle,2);if(tray!=null)tray.Dispose();}
+  public void Dispose(){DiscordBot.Stop();Tasks.Dispose();Memory.Dispose();Tools.Dispose();if(source!=null&&registered)UnregisterHotKey(source.Handle,1);if(source!=null&&stopRegistered)UnregisterHotKey(source.Handle,2);if(tray!=null)tray.Dispose();}
  }
  public class PetWindow:Window {
   Host host;AnimatedSpirit spirit;DispatcherTimer timer;Point down;double startX,startY;bool dragging;double petHeight;DateTime activity=DateTime.UtcNow;public bool Busy{get;private set;}
@@ -71,7 +77,7 @@ namespace WhaleDesk {
  public partial class ChatWindow {
   readonly SundayRuntime runtime;
   public Window Window;Host host;TextBox input;TextBlock connection,progress;Button send,stop,newButton,settingsButton,toolsButton,reconnect;ComboBox sessions;StackPanel messages;ScrollViewer scroll;List<Conversation> chats;Conversation current;CancellationTokenSource cancellation;bool busy,selecting,initialized,ready;LocalClient client=new LocalClient();ModelStartup startup=new ModelStartup();DispatcherTimer elapsed;Stopwatch watch;string phase="";
-  public ChatWindow(Host h){host=h;using(var stream=File.OpenRead(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Source","Chat.xaml")))Window=(Window)XamlReader.Load(stream);Window.Topmost=true;
+  public ChatWindow(Host h){host=h;using(var stream=File.OpenRead(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Source","Chat.xaml")))Window=(Window)XamlReader.Load(stream);Window.Title+=" · "+FileVersionInfo.GetVersionInfo(typeof(Entry).Assembly.Location).ProductVersion;Window.Topmost=true;
    input=Find<TextBox>("Input");connection=Find<TextBlock>("ConnectionText");progress=Find<TextBlock>("ProgressText");send=Find<Button>("SendButton");stop=Find<Button>("StopButton");sessions=Find<ComboBox>("Sessions");messages=Find<StackPanel>("Messages");scroll=Find<ScrollViewer>("MessagesScroll");newButton=Find<Button>("NewButton");settingsButton=Find<Button>("SettingsButton");
    Find<Grid>("Header").MouseLeftButtonDown+=(s,e)=>{if(e.OriginalSource is TextBlock||e.OriginalSource is Grid)Window.DragMove();};
    Find<Button>("HideButton").Click+=(s,e)=>Window.Hide();Window.Closing+=(s,e)=>{if(!host.Quitting){e.Cancel=true;Window.Hide();}};

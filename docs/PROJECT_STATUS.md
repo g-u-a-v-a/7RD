@@ -63,7 +63,7 @@
 | 通用 UAC 代按／最高權限任意管理 | 尚未實作 | 現行使用首次核准的受限執行器，不代按安全桌面；未授權的新操作仍會要求本人處理 | AwayNative.cs:25；AwayEntry.cs；AwayPanel.cs |
 | 遊戲內操作、更新／登入／付款流程 | 尚未實作 | 畫面有相關狀態會等待或 ask_user，沒有自動完成這些操作 | AwayClient.cs:22 |
 | 遊戲自動關閉 | 尚未提供一般功能 | 固定協定只含 start/observe/click_start/status/cancel；cancel 不是終止遊戲 | AwayProtocol.cs:29；AwayBroker.cs |
-| Discord／其他通訊軟體遠端入口 | 尚未實作 | 沒有 bot 收件、身份綁定、遠端派工、回傳／發檔的完整入口 | AwayPanel.cs:4；現行工具與來源清單 |
+| Discord 私訊 | 部分實作 | 指定帳戶聊天、加密設定、選定對話與記憶、查停背景任務及固定遊戲啟動。未開放任意派工或傳檔 | DiscordBot.cs、DiscordStore.cs、DiscordPanel.cs |
 | 手機端／遠端控制面板 | 尚未實作 | 目前是本機 Windows 桌面應用；沒有對外控制 API | App.cs；Core.cs:58 |
 | 語音輸入／語音回覆 | 尚未實作 | 未找到 STT／TTS 入口與實作 | 現行 UI、建置來源與工具定義 |
 
