@@ -35,6 +35,23 @@ class AutonomyRuntimeTests {
   Check(Directory.GetFiles(Path.Combine(AutonomousTasks.Root,"Revisions"),task.Id+"-*.json").Length==1,"replanning archives the prior plan and failure context");
   brain.PlanAnswer="{\"steps\":[{\"kind\":\"codex_analyze\",\"argument\":\"send private context\",\"path\":\"\"}]}";Check(await Fails(async()=>{await new AutonomousTasks(brain,actions,new Store()).Replan(task,"試著處理",none);}),"replanning cannot expand existing cloud permission");
   task.Steps[0].Status="待核對";Check(await Fails(async()=>{await new AutonomousTasks(brain,actions,new Store()).Replan(task,"忽略不明結果重做",none);}),"replanning cannot discard an uncertain side effect");
+  // A confirmed retry may replace only the rejected, standalone model answer.
+  var revision=Make("analyze");revision.Steps[0].Argument="fixture question";
+  var judge=new Brain{RejectGoal=true};var journal=new Store();
+  var textEngine=new AutonomousTasks(judge,new AgentActions(judge,yes,new Settings()),journal);
+  await textEngine.Run(revision,yes,null,none);
+  Check(revision.Status=="未完成"&&revision.Steps[0].Verified&&revision.Steps[0].EvidenceKind=="model_answer"&&journal.Runs.Last().State=="needs_input","a verified text response alone cannot satisfy the goal");
+  var firstRun=revision.RuntimeTaskId;
+  revision.UserReply="supplement 85";revision.Status="排隊中";
+  judge.RejectGoal=false;
+  await textEngine.Run(revision,yes,null,none);
+  Check(revision.Steps[0].Attempts==2&&revision.Status=="完成"&&journal.Runs.Last().ContinuesRunId==firstRun&&journal.Runs.Last().ResultVerified,"confirmed revision of rejected single text answer runs again and preserves ancestry");
+  Check(judge.Data.Last().Contains("supplement 85")&&judge.Data.Last().Contains("fixture question")&&revision.UserReply=="","goal check receives the approved step and supplement without retaining it on success");
+  var mixed=Make("analyze","write_report");var mixedBrain=new Brain{RejectGoal=true};
+  var mixedActions=new Actions();var mixedEngine=new AutonomousTasks(mixedBrain,mixedActions,new Store());
+  await mixedEngine.Run(mixed,yes,null,none);mixedBrain.RejectGoal=false;
+  await mixedEngine.Run(mixed,yes,null,none);
+  Check(mixedActions.Calls==2&&mixedActions.Verified==4,"multi-step retry rechecks evidence without replaying actions");
   task=Make("analyze");var stale=SecureFiles.Json().Deserialize<AgentTask>(SecureFiles.Json().Serialize(task));actions=new Actions();engine=new AutonomousTasks(new Brain(),actions,new Store());await engine.Run(task,yes,()=>{},none);int executed=actions.Calls;Check(await Fails(()=>engine.Run(stale,yes,()=>{},none))&&actions.Calls==executed,"stale task views cannot replay work already performed elsewhere");
   SafetyPolicy.Save(new SafetySettings{ReadOnly=true});actions=new Actions();Check(await Fails(()=>new AutonomousTasks(new Brain(),actions,new Store()).Run(Make("analyze"),yes,()=>{},none))&&actions.Calls==0,"read-only mode remains enforced by the existing permission layer");SafetyPolicy.Save(new SafetySettings());
  }

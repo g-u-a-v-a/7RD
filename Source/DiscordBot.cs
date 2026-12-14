@@ -25,7 +25,77 @@ namespace WhaleDesk {
   }
  }
 
+ // Only the live gateway owns the sender. A job keeps no credentials or DM channel.
+ internal sealed class DiscordDelivery {
+  internal readonly Guid Session;
+  internal readonly string Owner;
+  internal readonly Func<string,Task> Send;
+  internal DiscordDelivery(Guid session,string owner,Func<string,Task> send){
+   Session=session;Owner=owner;Send=send;
+  }
+ }
+ internal sealed class DiscordCompletion {
+  readonly string taskId,owner;
+  readonly Guid session;
+  readonly Func<DiscordDelivery> current;
+  int consumed;
+  internal DiscordCompletion(string id,Func<DiscordDelivery> lookup){
+   taskId=id;current=lookup;
+   var target=current();
+   if(target!=null){owner=target.Owner;session=target.Session;}
+  }
+  internal async Task FinishAsync(string id,string run,string status){
+   if(id!=taskId||Interlocked.Exchange(ref consumed,1)!=0||status!="完成")return;
+   try{
+    // Consume consent before any I/O. Offline and uncertain deliveries are final.
+    var target=current();
+    if(target==null||session!=target.Session||owner!=target.Owner||!DiscordBot.ValidId(owner))
+     throw new InvalidOperationException();
+    await target.Send(run+" 已完成").ConfigureAwait(false);
+   }catch(Exception){
+    try{SafetyPolicy.Audit("discord-completion","UserInterface","not-sent",SecureFiles.HashText(run));}catch(Exception){}
+   }
+  }
+  internal async void Finish(string id,string run,string status){await FinishAsync(id,run,status);}
+ }
  public sealed class DiscordBot {
+  readonly Guid session=Guid.NewGuid();
+  volatile DiscordDelivery delivery;
+  static DiscordDelivery AuthorizedDelivery(){
+   var bot=current;
+   return bot==null||!bot.tasksEnabled||bot.cancel.IsCancellationRequested?null:bot.delivery;
+  }
+  internal static DiscordCompletion CaptureCompletion(string id){
+   return new DiscordCompletion(id,AuthorizedDelivery);
+  }
+  async Task DirectMessage(string key,string owner,string text,CancellationToken ct){
+   using(var http=new HttpClient(new HttpClientHandler{AllowAutoRedirect=false,UseProxy=false})){
+    http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bot",key);
+    http.DefaultRequestHeaders.UserAgent.ParseAdd("DiscordBot (https://discord.com, 1.0)");
+    http.Timeout=TimeSpan.FromSeconds(15);
+    const string api="https://discord.com/api/v10/";
+    string channel;
+    SafetyPolicy.Demand("web",ActionOrigin.UserInterface);
+    ct.ThrowIfCancellationRequested();
+    using(var body=new StringContent(Storage.Json().Serialize(new{recipient_id=owner}),Encoding.UTF8,"application/json"))
+    using(var response=await http.PostAsync(api+"users/@me/channels",body,ct).ConfigureAwait(false)){
+     response.EnsureSuccessStatusCode();
+     var dm=Storage.Json().Deserialize<DirectChannel>(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
+     if(dm.type!=1||!ValidId(dm.id)||dm.recipients==null||dm.recipients.Length!=1||dm.recipients[0].id!=owner)
+      throw new IOException();
+     channel=dm.id;
+    }
+    var json=Storage.Json().Serialize(new{content=text,allowed_mentions=new{parse=new string[0]}});
+    SafetyPolicy.Demand("web",ActionOrigin.UserInterface);
+    ct.ThrowIfCancellationRequested();
+    var live=AuthorizedDelivery();
+    if(live==null||live!=delivery||live.Owner!=owner||live.Session!=session)throw new OperationCanceledException();
+    using(var body=new StringContent(json,Encoding.UTF8,"application/json"))
+    using(var response=await http.PostAsync(api+"channels/"+channel+"/messages",body,ct).ConfigureAwait(false))
+     response.EnsureSuccessStatusCode();
+   }
+  }
+  class DirectChannel {public string id{get;set;} public int type{get;set;} public User[] recipients{get;set;}}
   static volatile DiscordBot current;
   static Host desktop;
   public static void Attach(Host host){desktop=host;}
@@ -184,7 +254,9 @@ namespace WhaleDesk {
   }
   async Task Gateway(string key,string owner,CancellationToken ct){
    using(var ws=new ClientWebSocket())
+   using(var online=CancellationTokenSource.CreateLinkedTokenSource(ct))
    using(var setup=CancellationTokenSource.CreateLinkedTokenSource(ct)){
+    try{
     setup.CancelAfter(20000);
     SafetyPolicy.Demand("web",ActionOrigin.UserInterface);
     await ws.ConnectAsync(new Uri("wss://gateway.discord.gg/?v=10&encoding=json"),setup.Token);
@@ -219,6 +291,8 @@ namespace WhaleDesk {
      if(packet.op==0&&packet.t=="READY"){
       var user=Parse<User>(Parse<Dictionary<string,object>>(packet.d)["user"]);
       Ready(user,key,owner,ct);
+      if(tasksEnabled&&ValidId(owner))
+       delivery=new DiscordDelivery(session,owner,text=>DirectMessage(key,owner,text,online.Token));
       ready=true;
       deadline=Task.Delay(Timeout.Infinite,ct);
       status="已連線 · "+user.username+(String.IsNullOrEmpty(user.discriminator)||user.discriminator=="0"?"":"#"+user.discriminator)+" · "+user.id+(owner==""?" · 僅上線，私訊未啟用":" · 僅限指定帳號私訊");
@@ -239,6 +313,7 @@ namespace WhaleDesk {
      }
      read=Receive(ws,ct);
     }
+    }finally{delivery=null;online.Cancel();}
    }
   }
 

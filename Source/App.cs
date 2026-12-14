@@ -99,7 +99,7 @@ namespace WhaleDesk {
   void New(){if(busy||preparingImage)return;draftImage=null;RefreshImageDraft();current=new Conversation();chats.Insert(0,current);Save();RefreshSessions();Render();Notice(saveError.Length>0?saveError:"紀錄只存在這台電腦 · Ctrl + Alt + W 隨時叫出");input.Focus();}
   string saveError="";
   void Save(){saveError="";try{Storage.Save(current);}catch(Exception e){saveError="紀錄儲存失敗："+e.Message;Notice(saveError);}}
-  void Render(){messages.Children.Clear();if(current.Messages.Count==0){var welcome=new StackPanel{Margin=new Thickness(4,24,4,20)};welcome.Children.Add(new TextBlock{Text="我是 Sunday，今天需要什麼協助？",FontSize=25,FontWeight=FontWeights.Bold,Foreground=Brushes.White});welcome.Children.Add(new TextBlock{Text="陪你聊天，也能幫你開程式、找檔案。\n點上方「工具」可查看程式與搜尋範圍。",Foreground=new SolidColorBrush(Color.FromRgb(180,176,202)),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,14,0,24),LineHeight=24});foreach(string prompt in new[]{"開啟記事本","找檔案 *.pdf","幫我拆解今天的待辦事項。"}){var b=new Button{Content=prompt,HorizontalContentAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,0,9)};b.Click+=(s,e)=>{input.Text=prompt;input.Focus();};welcome.Children.Add(b);}messages.Children.Add(welcome);}else foreach(var m in current.Messages){AddBubble(m.Source=="tool"?"tool":m.Source=="vision"?"vision":m.Role,(m.Role=="assistant"&&m.Source!="tool"&&m.Source!="vision"&&ActionEvidence.ClaimsExecution(m.Text)?"【模型文字：是否執行請以本機工具結果為準】\n":"")+m.Text,m.Incomplete);AddResults(m);}scroll.ScrollToEnd();}
+  void Render(){taskNotifications.Clear();messages.Children.Clear();if(current.Messages.Count==0){var welcome=new StackPanel{Margin=new Thickness(4,24,4,20)};welcome.Children.Add(new TextBlock{Text="我是 Sunday，今天需要什麼協助？",FontSize=25,FontWeight=FontWeights.Bold,Foreground=Brushes.White});welcome.Children.Add(new TextBlock{Text="陪你聊天，也能幫你開程式、找檔案。\n點上方「工具」可查看程式與搜尋範圍。",Foreground=new SolidColorBrush(Color.FromRgb(180,176,202)),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,14,0,24),LineHeight=24});foreach(string prompt in new[]{"開啟記事本","找檔案 *.pdf","幫我拆解今天的待辦事項。"}){var b=new Button{Content=prompt,HorizontalContentAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,0,9)};b.Click+=(s,e)=>{input.Text=prompt;input.Focus();};welcome.Children.Add(b);}messages.Children.Add(welcome);}else foreach(var m in current.Messages){AddBubble(m.Source=="tool"?"tool":m.Source=="vision"?"vision":m.Role,(m.Role=="assistant"&&m.Source!="tool"&&m.Source!="vision"&&ActionEvidence.ClaimsExecution(m.Text)?"【模型文字：是否執行請以本機工具結果為準】\n":"")+m.Text,m.Incomplete);AddResults(m);}scroll.ScrollToEnd();}
   TextBox AddBubble(string role,string text,bool incomplete){
    var stack=new StackPanel();stack.Children.Add(new TextBlock{Text=role=="user"?"你":role=="tool"?"本機工具 · 執行結果":role=="vision"?"Sunday · 圖片分析（未操作電腦）":"Sunday"+(incomplete?" · 未完成":""),FontSize=11,Foreground=new SolidColorBrush(Color.FromRgb(230,205,163)),Margin=new Thickness(0,0,0,7)});
    var box=new TextBox{Text=text,IsReadOnly=true,IsReadOnlyCaretVisible=false,TextWrapping=TextWrapping.Wrap,BorderThickness=new Thickness(0),Background=Brushes.Transparent,Foreground=new SolidColorBrush(Color.FromRgb(244,239,234)),Padding=new Thickness(0),FontSize=14,AcceptsReturn=true};stack.Children.Add(box);
@@ -134,7 +134,10 @@ namespace WhaleDesk {
   public void Cancel(){if(cancellation!=null)cancellation.Cancel();}
   async Task Send(){
    if(busy||preparingImage||(String.IsNullOrWhiteSpace(input.Text)&&String.IsNullOrEmpty(draftImage)))return;if(!ready){Notice("模型尚未就緒，請按上方「重新連線」。");return;}string text=String.IsNullOrWhiteSpace(input.Text)?"請描述這張圖片，指出與我可能需要處理的問題有關的內容。":input.Text.Trim();if(text.Length>1000){Notice("請將單則訊息縮短至 1,000 字以內。");return;}
-   var userMessage=new Message{Role="user",Text=text,ImageId=draftImage};draftImage=null;RefreshImageDraft();TextBox answer=null;SundayRun run=null;string notice="";
+   DiscordCompletion completion;
+   taskNotifications.TryGetValue(current.PendingTaskId??"",out completion);
+   taskNotifications.Clear();
+   var userMessage=new Message{Role="user",Text=text,ImageId=draftImage,Completion=completion};draftImage=null;RefreshImageDraft();TextBox answer=null;SundayRun run=null;string notice="";
    busy=true;host.Pet.BeginThinking();BusyControls(true);input.Clear();
    cancellation=CancellationTokenSource.CreateLinkedTokenSource(SafetyPolicy.StopToken);cancellation.CancelAfter(TimeSpan.FromMinutes(4));watch=Stopwatch.StartNew();phase="正在準備任務";elapsed.Start();progress.Text=phase;
    try{
@@ -149,6 +152,7 @@ namespace WhaleDesk {
     notice=run.Notice;if(run.ModelComplete)connection.Text="● 本機已連線  ·  "+host.Settings.Model;else if(run.ModelAttempted)connection.Text="● 本機回應未完成 · 請查看下方錯誤提示";
    }catch(Exception e){notice="未完成："+e.Message;}
    finally{
+    userMessage.Completion=null;
     host.Memory.Idle();elapsed.Stop();watch.Stop();
     if(run!=null&&run.ModelAttempted)ExperienceMemory.Current.TryObserve("chat_connection",host.Settings.Model,host.Settings,cancellation.IsCancellationRequested?"cancelled":run.ModelComplete?"observed":"failed",run.ModelComplete?"模型 API 串流完整結束；不代表內容正確。":"模型回應未完整結束。",notice);
     busy=false;host.Pet.Finish(run!=null&&(run.State=="completed"||run.State=="submitted"),cancellation.IsCancellationRequested);if(host.Tasks.Count>0)host.Pet.BeginWorking();BusyControls(false);cancellation.Dispose();cancellation=null;Render();progress.Text=notice;input.Focus();
