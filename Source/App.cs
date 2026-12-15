@@ -85,8 +85,8 @@ namespace WhaleDesk {
   internal DiaryActivity ScheduleActivity(){
    long now=DateTime.UtcNow.Ticks;
    return new DiaryActivity{
-    Chat=Volatile.Read(ref busy)||Volatile.Read(ref questionRunning)>0,Draft=now-Interlocked.Read(ref lastDraft)<5*TimeSpan.TicksPerMinute,
-    RecentChat=now-Interlocked.Read(ref lastChat)<3*TimeSpan.TicksPerMinute,
+    Chat=Volatile.Read(ref busy)||Volatile.Read(ref questionRunning)>0,Draft=IdlePolicy.RecentDraft(now-Interlocked.Read(ref lastDraft)),
+    RecentChat=IdlePolicy.RecentChat(now-Interlocked.Read(ref lastChat)),
     Jobs=Math.Max(host.Tasks.Count,SundayAutonomyRuntime.IsActive?1:0),
     Model=DiaryStore.ManualBusy||LocalClient.ModelBusy||host.Memory.IsWorking
    };
