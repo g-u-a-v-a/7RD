@@ -42,7 +42,7 @@ namespace WhaleDesk {
   [DllImport("user32.dll")]static extern bool UnregisterHotKey(IntPtr h,int id);
   public Host(){Settings=Storage.LoadSettings();Memory=new AutoMemoryService(Settings);Tools=new LocalTools(Settings);Tasks=new ChatTaskService(Settings,(r,t)=>{ShowChat();return SecureUi.Review(Chat.Window,r,t);});Pet=new PetWindow(this);Chat=new ChatWindow(this);Tools.Reviewer=(r,t)=>SecureUi.Review(Chat.Window,r,t);SecureUi.Quit=Quit;}
   public void Start(bool quiet=false){
-   Schedule=new DiarySchedule(new DiaryIdleProbe(Chat.ScheduleActivity));
+   Schedule=new DiarySchedule(new DiaryIdleProbe(Chat.ScheduleActivity),()=>new LocalDiarySummarizer(Settings));
    DiscordBot.Attach(this);DiscordBot.Restore(Settings);
    Pet.Show();source=HwndSource.FromHwnd(new WindowInteropHelper(Pet).Handle);source.AddHook(Hook);registered=RegisterHotKey(source.Handle,1,0x4003,0x57);stopRegistered=RegisterHotKey(source.Handle,2,0x4003,0x1B);
    tray=new Forms.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location),Text="Sunday · Ctrl+Alt+W",Visible=true};
@@ -93,7 +93,7 @@ namespace WhaleDesk {
    input=Find<TextBox>("Input");connection=Find<TextBlock>("ConnectionText");progress=Find<TextBlock>("ProgressText");send=Find<Button>("SendButton");stop=Find<Button>("StopButton");sessions=Find<ComboBox>("Sessions");messages=Find<StackPanel>("Messages");scroll=Find<ScrollViewer>("MessagesScroll");newButton=Find<Button>("NewButton");settingsButton=Find<Button>("SettingsButton");
    Find<Grid>("Header").MouseLeftButtonDown+=(s,e)=>{if(e.OriginalSource is TextBlock||e.OriginalSource is Grid)Window.DragMove();};
    Find<Button>("HideButton").Click+=(s,e)=>Window.Hide();Window.Closing+=(s,e)=>{if(!host.Quitting){e.Cancel=true;Window.Hide();}};
-   input.TextChanged+=(s,e)=>Interlocked.Exchange(ref lastDraft,DateTime.UtcNow.Ticks);
+   input.TextChanged+=(s,e)=>{Interlocked.Exchange(ref lastDraft,DateTime.UtcNow.Ticks);BackgroundInference.Interrupt();};
    send.Click+=async(s,e)=>await Send();stop.Click+=(s,e)=>Cancel();input.PreviewKeyDown+=async(s,e)=>{if(e.Key==Key.Enter&&(Keyboard.Modifiers&ModifierKeys.Control)!=0){e.Handled=true;await Send();}};
    toolsButton=Find<Button>("ToolsButton");toolsButton.Click+=(s,e)=>ShowTools(null);
    reconnect=Find<Button>("ReconnectButton");reconnect.Click+=async(s,e)=>await PrepareConnection();send.IsEnabled=false;

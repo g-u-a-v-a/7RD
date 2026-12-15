@@ -19,6 +19,7 @@ namespace WhaleDesk {
   public static object DecisionSchema(){return new{type="object",additionalProperties=false,required=new[]{"decision","question"},properties=new{decision=new{type="string",@enum=new[]{"execute","ask_user"}},question=new{type="string",maxLength=600}}};}
   public static string Decision(string text,out string question){var map=CodexJson.Map(SecureFiles.Json().DeserializeObject(AutonomousTasks.Unfence(text)));if(map.Count!=2||!map.ContainsKey("decision")||!map.ContainsKey("question")||map.Values.Any(x=>!(x is string)))throw new IOException("模型沒有提供有效的步驟判斷；尚未操作。");string decision=CodexJson.Text(map,"decision");question=CodexJson.Text(map,"question");if(!new[]{"execute","ask_user"}.Contains(decision)||question.Length>600||(decision=="ask_user"&&String.IsNullOrWhiteSpace(question)))throw new IOException("模型的步驟判斷無效；尚未操作。");return decision;}
   public async Task Run(AgentTask original,Func<ActionReview,CancellationToken,Task<bool>> reviewer,Action changed,CancellationToken token){
+   BackgroundInference.Interrupt();
    await gate.WaitAsync(token);
    try{
     var task=Clone(original);AutonomousTasks.Validate(task);AutonomousTasks.RequireCurrent(task);

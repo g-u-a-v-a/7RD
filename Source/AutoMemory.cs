@@ -125,16 +125,50 @@ namespace WhaleDesk {
    }
   }
  }
+ // Foreground work never waits for an HTTP response before signalling cancellation.
+ internal static class BackgroundInference {
+  static readonly SemaphoreSlim slot=new SemaphoreSlim(1,1);
+  static CancellationTokenSource diary;
+  internal static bool TryDiary(CancellationTokenSource owner){
+   if(!slot.Wait(0))return false;
+   Interlocked.Exchange(ref diary,owner);
+   return true;
+  }
+  internal static void EndDiary(){
+   Interlocked.Exchange(ref diary,null);
+   slot.Release();
+  }
+  internal static void Interrupt(){
+   var active=Volatile.Read(ref diary);
+   if(active!=null)try{active.Cancel();}catch(ObjectDisposedException){}
+  }
+  internal static async Task EnterMemory(CancellationToken token){
+   var wait=slot.WaitAsync(token);
+   if(!wait.IsCompleted)Interrupt();
+   await wait.ConfigureAwait(false);
+  }
+  internal static void EndMemory(){slot.Release();}
+  internal static async Task YieldToManual(CancellationToken token){
+   if(Volatile.Read(ref diary)==null)return;
+   await EnterMemory(token).ConfigureAwait(false);
+   EndMemory();
+  }
+ }
  public class AutoMemoryService:IDisposable {
   public readonly MemoryStore Store;readonly Settings settings;readonly IMemoryExtractor extractor;readonly object gate=new object();Timer timer;Task worker;CancellationTokenSource cancellation;bool foreground,disposed;DateTime next=DateTime.UtcNow.AddSeconds(8);string status="等待新的明確偏好與背景";
   public AutoMemoryService(Settings config,IMemoryExtractor engine=null,bool startTimer=true){settings=config;Store=new MemoryStore(Storage.Root);extractor=engine??new LocalMemoryExtractor();if(startTimer)timer=new Timer(s=>Tick(),null,8000,3000);}
   public string Status{get{lock(gate)return Store.Warning.Length>0?Store.Warning:status;}}
   internal bool IsWorking {get{lock(gate)return worker!=null&&!worker.IsCompleted;}}
-  public async Task Foreground(){Task active;lock(gate){foreground=true;if(cancellation!=null)cancellation.Cancel();active=worker;}if(active!=null)try{await active;}catch{} }
+  public async Task Foreground(){BackgroundInference.Interrupt();Task active;lock(gate){foreground=true;if(cancellation!=null)cancellation.Cancel();active=worker;}if(active!=null)try{await active;}catch{} }
   public void Idle(){lock(gate){foreground=false;next=DateTime.UtcNow.AddSeconds(8);}}
   public int Observe(Message message,string conversation){try{int count=Store.Observe(message,conversation);lock(gate)status=count>0?"已記錄 "+count+" 項明確偏好":"等待空閒時整理背景";return count;}catch(Exception e){lock(gate)status="記憶未儲存："+e.Message;return 0;}}
   public void Change(Action action){lock(gate){if(cancellation!=null)cancellation.Cancel();action();status="記憶設定已更新；待整理的舊內容已清除";}}
-  void Tick(){lock(gate){if(disposed||foreground||DateTime.UtcNow<next||(worker!=null&&!worker.IsCompleted))return;var d=Store.Snapshot();if(!d.Enabled||d.Pending.Count==0)return;var job=d.Pending[0];cancellation=new CancellationTokenSource(TimeSpan.FromSeconds(90));var token=cancellation.Token;status="正在本機整理記憶";worker=Task.Run(async()=>{try{var facts=await extractor.Extract(new Settings{Endpoint=settings.Endpoint,Model=settings.Model},job.Text,token);token.ThrowIfCancellationRequested();bool saved=Store.Apply(job,d.Revision,facts);lock(gate)status=saved?"背景整理完成，新增或更新 "+facts.Count+" 項":"舊整理結果已略過";}
+  void Tick(){lock(gate){if(disposed||foreground||DateTime.UtcNow<next||(worker!=null&&!worker.IsCompleted))return;var d=Store.Snapshot();if(!d.Enabled||d.Pending.Count==0)return;var job=d.Pending[0];cancellation=new CancellationTokenSource(TimeSpan.FromSeconds(90));var token=cancellation.Token;status="正在本機整理記憶";worker=Task.Run(async()=>{try{
+      await BackgroundInference.EnterMemory(token);
+      List<MemoryFact> facts;
+      try{facts=await extractor.Extract(new Settings{Endpoint=settings.Endpoint,Model=settings.Model},job.Text,token);}
+      finally{BackgroundInference.EndMemory();}
+      token.ThrowIfCancellationRequested();bool saved=Store.Apply(job,d.Revision,facts);lock(gate)status=saved?"背景整理完成，新增或更新 "+facts.Count+" 項":"舊整理結果已略過";}
      catch(ModelNotLoadedException){lock(gate)status="背景待整理：請先在 LM Studio 載入目前模型";}
      catch(OperationCanceledException){lock(gate)status=foreground?"聊天優先，背景整理已暫停":"整理已取消或逾時，稍後重試";}
      catch(Exception){try{Store.Failed(job.Id,d.Revision);}catch{}lock(gate)status="本次整理失敗，未寫入推測內容（最多重試一次）";}

@@ -14,20 +14,32 @@ namespace WhaleDesk {
    lock(SecureFiles.Gate){
     if(!File.Exists(PathFor(ScheduleFile)))return new DiaryScheduleState();
     var state=Read<DiaryScheduleState>(ScheduleFile);
-    if(state==null||state.Version!=1||state.Requests<0||state.Successes<0||state.Seconds<0||
+    if(state==null||state.Version!=1||(state.Automatic&&String.IsNullOrEmpty(state.Consent))||state.Requests<0||state.Successes<0||state.Seconds<0||
        state.NextUtc<0||state.NextUtc>DateTime.MaxValue.Ticks)
-     throw new IOException("排程狀態異常，保留原檔並停止模擬。");
+     throw new IOException("排程狀態異常，保留原檔並停止排程。");
     return state;
    }
   }
-  internal static void EnableSimulation(bool enabled){
+  internal static void EnableSimulation(bool enabled){SetSchedule(enabled,false);}
+  internal static void SetSchedule(bool enabled,bool automatic){
    lock(SecureFiles.Gate)using(BeginWrite()){
     if(enabled&&!Enabled)throw new IOException("請先開啟本機日記。");
     var state=Schedule();
-    state.Enabled=enabled;state.ClearQueue();state.Reason=null;
+    state.Enabled=enabled;state.Automatic=enabled&&automatic;
+    state.Consent=state.Automatic?Guid.NewGuid().ToString("N"):null;
+    state.ClearQueue();state.Reason=null;
     Write(ScheduleFile,state);
    }
    NotifySchedule();
+  }
+  // Turning the diary back on must not revive an earlier grant.
+  static void RevokeAutomatic(){
+   DiaryScheduleState state;
+   try{state=Schedule();}catch(IOException){return;} // corrupted file is already blocked
+   if(!state.Automatic)return;
+   state.Enabled=state.Automatic=false;state.Consent=null;
+   state.ClearQueue();state.Reason=null;
+   Write(ScheduleFile,state);
   }
   // Called under BeginWrite before deletion. Keep both days across midnight and restarts.
   static void SuppressClearedDay(string day){
@@ -48,7 +60,7 @@ namespace WhaleDesk {
    string stamp;
    lock(SecureFiles.Gate){
     state=Schedule();
-    if(!state.Enabled||!Enabled)return new DiaryDecision{Reason="模擬已關閉"};
+    if(!state.Enabled||!Enabled)return new DiaryDecision{Reason="排程已關閉"};
     SafetyPolicy.Demand("write",ActionOrigin.UserInterface);
     stamp=Revision(ScheduleFile);
     source=View(now.Date.AddDays(-1));
@@ -69,7 +81,7 @@ namespace WhaleDesk {
   }
  }
 
- // One-shot timer; never create a model client, consume a request, or save a summary.
+ // A legacy simulation setting never authorizes model calls.
  internal sealed class DiarySchedule:IDisposable {
   readonly object gate=new object();
   readonly IDiaryProbe probe;
@@ -78,9 +90,15 @@ namespace WhaleDesk {
   volatile bool disposed;
   bool again,halted;
   CancellationTokenRegistration stop;
-  internal DiaryDecision Last {get;private set;}
+  volatile DiaryDecision last;
+  internal DiaryDecision Last {get{return last;}}
   internal event Action Changed;
-  internal DiarySchedule(IDiaryProbe sensors){
+  readonly Func<IAutomaticSummarizer> factory;
+  readonly Func<DateTimeOffset> clock;
+  internal bool CanGenerate {get{return factory!=null;}}
+  internal DiarySchedule(IDiaryProbe sensors,Func<IAutomaticSummarizer> modelFactory=null,Func<DateTimeOffset> time=null){
+   clock=time??(()=>DateTimeOffset.Now);
+   factory=modelFactory;
    probe=sensors;
    DiaryStore.ScheduleChanged+=Reset;
    Microsoft.Win32.SystemEvents.PowerModeChanged+=PowerChanged;
@@ -89,7 +107,7 @@ namespace WhaleDesk {
   }
   static DiaryDecision Pause(string reason){return new DiaryDecision{Reason=reason,GpuSkip=reason};}
   void Publish(DiaryDecision d){
-   Last=d;
+   last=d;
    var notify=Changed;
    if(notify!=null)notify();
   }
@@ -129,17 +147,18 @@ namespace WhaleDesk {
     again=false;
     try{
      if(state==null){Publish(Pause("排程設定無法讀取，已停止"));return;}
-     if(!state.Enabled){halted=false;Publish(Pause("模擬已關閉"));return;}
+     if(!state.Enabled){halted=false;Publish(Pause("排程已關閉"));return;}
      if(!diaryEnabled){Publish(Pause("日記已停用"));return;}
-     if(halted){Publish(Pause("緊急停止後請重新勾選模擬"));return;}
+     if(halted){Publish(Pause("緊急停止後請先關閉排程再重新啟用"));return;}
      if(token.IsCancellationRequested){Halt();return;}
      stop=token.Register(Halt);
      if(token.IsCancellationRequested)return;
-     var now=DateTimeOffset.Now;
+     var now=clock();
      if(restore&&run==null&&state.Pending==DiarySchedulePolicy.Day(now.Date.AddDays(-1))&&state.NextUtc>now.UtcTicks&&
         state.NextUtc<=DiarySchedulePolicy.Local(now.Date.AddDays(1)).UtcTicks){
       var due=new DateTimeOffset(state.NextUtc,TimeSpan.Zero);
       var previous=Pause("恢復排程 · "+state.Reason);
+      previous.Automatic=state.Automatic;previous.Seconds=state.Seconds;
       previous.Next=due;previous.Pending=state.Pending;previous.Requests=state.Requests;previous.Successes=state.Successes;
       Publish(previous);Arm(due-now);return;
      }
@@ -153,17 +172,28 @@ namespace WhaleDesk {
    if(timer!=null)timer.Dispose();
    timer=new Timer(Tick,null,delay,Timeout.InfiniteTimeSpan);
   }
-  void Tick(object unused){
+  async void Tick(object unused){
    CancellationToken token;
    lock(gate){
     if(disposed||run!=null||timer==null)return;
     run=new CancellationTokenSource();token=run.Token;
    }
    DiaryDecision d;
-   try{d=DiaryStore.Decide(DateTimeOffset.Now,probe,token,()=>DateTimeOffset.Now);}
+   try{
+    d=DiaryStore.Decide(clock(),probe,token,clock);
+    if(d.Ready&&d.Automatic){
+     if(factory==null)throw new InvalidOperationException();
+     lock(gate){
+      token.ThrowIfCancellationRequested();
+      Publish(new DiaryDecision{Automatic=true,Pending=d.Pending,Reason="正在核對並生成昨日摘要…",Activity=d.Activity,
+       Gpu=d.Gpu,Checked=d.Checked,Requests=d.Requests,Seconds=d.Seconds});
+     }
+     d=await DiaryStore.RunAutomatic(d,probe,factory,token,clock).ConfigureAwait(false);
+    }
+   }
    catch{
     d=Pause("權限、來源或狀態核對失敗，延後檢查");
-    d.Next=DateTimeOffset.Now.AddMinutes(15);
+    d.Next=clock().AddMinutes(15);
    }
    lock(gate){
     run.Dispose();run=null;
@@ -172,7 +202,7 @@ namespace WhaleDesk {
     if(token.IsCancellationRequested)return;
     Publish(d);
     if(d.Next.HasValue){
-     var delay=d.Next.Value-DateTimeOffset.Now;
+     var delay=d.Next.Value-clock();
      Arm(delay<TimeSpan.FromMinutes(1)?TimeSpan.FromMinutes(1):delay);
     }
    }

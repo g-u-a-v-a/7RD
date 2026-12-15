@@ -112,6 +112,7 @@ namespace WhaleDesk {
    using(var stop=CancellationTokenSource.CreateLinkedTokenSource(cancel,SafetyPolicy.StopToken)){
     stop.CancelAfter(TimeSpan.FromSeconds(90));
     var ct=stop.Token;
+    await BackgroundInference.YieldToManual(ct).ConfigureAwait(false);
     string day=Day(expected.Date),setting;
     DiaryView snapshot;
     FileStream lease;

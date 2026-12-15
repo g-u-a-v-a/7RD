@@ -52,7 +52,10 @@ namespace WhaleDesk {
   }
   public static void SetEnabled(bool enabled){
    lock(SecureFiles.Gate)using(BeginWrite()){
-    if(Enabled!=enabled)Write("enabled",enabled);
+    if(Enabled!=enabled){
+     if(enabled)RevokeAutomatic();
+     Write("enabled",enabled);
+    }
    }
    NotifySchedule();
   }
