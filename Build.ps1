@@ -9,6 +9,7 @@ foreach($r in $refs){$arguments+=('/reference:'+$r)}
 $arguments+=@((Join-Path $PSScriptRoot 'Source\Core.cs'),(Join-Path $PSScriptRoot 'Source\App.cs'),(Join-Path $PSScriptRoot 'Source\LocalTools.cs'),(Join-Path $PSScriptRoot 'Source\OperationHelp.cs'),(Join-Path $PSScriptRoot 'Source\Toolbox.cs'))
 $arguments+=@((Join-Path $PSScriptRoot 'Source\FileIndex.cs'),(Join-Path $PSScriptRoot 'Source\FilePreview.cs'),(Join-Path $PSScriptRoot 'Source\SystemMonitor.cs'))
 $arguments+=@((Join-Path $PSScriptRoot 'Source\AutoMemory.cs'),(Join-Path $PSScriptRoot 'Source\MemoryPanel.cs'))
+$arguments+=@((Join-Path $PSScriptRoot 'Source\DiaryStore.cs'),(Join-Path $PSScriptRoot 'Source\DiaryPanel.cs'))
 $arguments+=(Join-Path $PSScriptRoot 'Source\AnimatedSpirit.cs')
 $arguments+=@('SundayRuntime.cs','SundayProviders.cs','RuntimePanel.cs','SundayTaskEngine.cs','SundayAutonomyRuntime.cs','AgentVerification.cs','TaskFiles.cs','ChatTasks.cs','TaskCards.cs','Vision.cs','VisionUi.cs','LaunchFlow.cs','LaunchUi.cs')|ForEach-Object{Join-Path $PSScriptRoot ('Source\'+$_)}
 $arguments+=@('AwayGames.cs','AwayProtocol.cs','AwayClient.cs','AwayButtonTarget.cs','AwayPanel.cs','DiscordBot.cs','DiscordStore.cs','DiscordTasks.cs','DiscordDesktop.cs','DiscordPanel.cs')|ForEach-Object{Join-Path $PSScriptRoot ('Source\'+$_)}
