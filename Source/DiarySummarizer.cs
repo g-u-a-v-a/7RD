@@ -77,7 +77,8 @@ namespace WhaleDesk {
   sealed class Entry {public Instance[] loaded_instances{get;set;}}
   sealed class Inventory {public Entry[] models{get;set;}}
   sealed class Output {public string type{get;set;}public string content{get;set;}}
-  sealed class Reply {public string model_instance_id{get;set;}public Output[] output{get;set;}}
+  sealed class Stats {public int total_output_tokens{get;set;}}
+  sealed class Reply {public Stats stats{get;set;}public string model_instance_id{get;set;}public Output[] output{get;set;}}
   static async Task<T> Send<T>(HttpClient client,HttpRequestMessage request,CancellationToken ct){
    using(request)
    using(var response=await client.SendAsync(request,ct).ConfigureAwait(false)){
@@ -90,7 +91,10 @@ namespace WhaleDesk {
   public Task<string> Generate(string input,CancellationToken token){
    return GenerateAutomatic(input,()=>{},token);
   }
-  public async Task<string> GenerateAutomatic(string input,Action beforePost,CancellationToken token){
+  public Task<string> GenerateAutomatic(string input,Action beforePost,CancellationToken token){
+   return LocalReply(input,DiaryPrompt.Instruction,beforePost,token,false);
+  }
+  internal async Task<string> LocalReply(string input,string instruction,Action beforePost,CancellationToken token,bool guarded){
    using(var client=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,UseCookies=false})){
     client.Timeout=Timeout.InfiniteTimeSpan;
     client.MaxResponseContentBufferSize=2*1024*1024;
@@ -100,19 +104,32 @@ namespace WhaleDesk {
     if(instance==null)
      throw new DiaryError(DiaryFailure.Unloaded,"指定的 Qwen 尚未載入，未送出日記。");
     // Conservative byte estimate for Qwen, plus output and prompt-template headroom.
-    int budget=Encoding.UTF8.GetByteCount(input)+Encoding.UTF8.GetByteCount(DiaryPrompt.Instruction)+512+256;
+    int budget=Encoding.UTF8.GetByteCount(input)+Encoding.UTF8.GetByteCount(instruction)+512+256;
     if(instance.config==null||instance.config.context_length<budget)
      throw new DiaryError(DiaryFailure.Permanent,"無法確認本機模型有足夠的上下文容量，無法完整整理。未截斷或傳送日記。");
     token.ThrowIfCancellationRequested();
-    var data=new{model=Model,input=input,system_prompt=DiaryPrompt.Instruction,reasoning="off",temperature=0,
+    var data=new{model=Model,input=input,system_prompt=instruction,reasoning="off",temperature=0,
      max_output_tokens=512,stream=false,store=false};
     var request=new HttpRequestMessage(HttpMethod.Post,endpoint+"/api/v1/chat");
     request.Content=new StringContent(SecureFiles.Json().Serialize(data),Encoding.UTF8,"application/json");
     token.ThrowIfCancellationRequested();
-    beforePost();
-    var reply=await Send<Reply>(client,request,token).ConfigureAwait(false);
+    Task<Reply> pending;
+    if(guarded){
+     // Serialize admission with diary mutations, never await the network under the lock.
+     lock(SecureFiles.Gate){
+      beforePost();
+      token.ThrowIfCancellationRequested();
+      pending=Send<Reply>(client,request,token);
+     }
+    }else{
+     beforePost();
+     pending=Send<Reply>(client,request,token);
+    }
+    var reply=await pending.ConfigureAwait(false);
     if(reply==null||reply.model_instance_id!=Model||reply.output==null||reply.output.Length!=1||reply.output[0].type!="message")
      throw new DiaryError(DiaryFailure.Permanent,"模型身分或回覆類型不符，未採用結果。");
+    if(guarded&&(reply.stats==null||reply.stats.total_output_tokens<=0||reply.stats.total_output_tokens>=512))
+     throw new DiaryError(DiaryFailure.Permanent,"無法確認完整回答。");
     return reply.output[0].content;
    }
   }

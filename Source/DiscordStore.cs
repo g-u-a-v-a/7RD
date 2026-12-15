@@ -48,6 +48,16 @@ namespace WhaleDesk {
   const string Login="account.dpapi";
   public bool Exists {get{return File.Exists(Path.Combine(root,Login));}}
   public DiscordProfile Load(){return Read<DiscordProfile>(Login);}
+  internal DiscordProfile BindingProfile(){
+   // File.Exists also returns false for access errors. Only a missing profile is unbound.
+   try{File.GetAttributes(Path.Combine(root,Login));}
+   catch(FileNotFoundException){return null;}
+   catch(DirectoryNotFoundException){return null;}
+   var saved=Load();
+   if(saved==null||!DiscordBot.ValidId(saved.Bot)||!DiscordBot.ValidId(saved.Owner)||String.IsNullOrWhiteSpace(saved.Token))
+    throw new InvalidDataException();
+   return saved;
+  }
   public void Save(DiscordProfile p,CancellationToken ct){
    if(!DiscordBot.ValidId(p.Bot)||!DiscordBot.ValidId(p.Owner)||String.IsNullOrWhiteSpace(p.Token))throw new ArgumentException();
    Write(Login,p,ct);

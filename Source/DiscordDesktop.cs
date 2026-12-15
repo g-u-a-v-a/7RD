@@ -8,6 +8,7 @@ namespace WhaleDesk {
  public partial class ChatWindow {
   public string DiscordConversation {get{return current.Id;}}
   public string BindDiscord(){
+   CloseQuestion();
    if(busy||preparingImage)throw new InvalidOperationException();
    SafetyPolicy.Demand("write",ActionOrigin.UserInterface);
    if(current.Messages.Count==0)Storage.Save(current);
@@ -56,6 +57,11 @@ namespace WhaleDesk {
     RefreshSessions();Render();
    }).Task;
   }
+  internal void ApplyDiscordDraft(string text){
+   CloseQuestion();
+   discordDraft=true;
+   input.Text=text;
+  }
   public Task<string> DiscordDraft(string id,string text,CancellationToken ct){
    return Window.Dispatcher.InvokeAsync(()=>{
     ct.ThrowIfCancellationRequested();
@@ -63,7 +69,7 @@ namespace WhaleDesk {
     if(text.Length==0||text.Length>1000||input.Text.Length!=0||!String.IsNullOrEmpty(draftImage))
      return "請確認桌面輸入框為空，且指令長度為 1 到 1,000 字。";
     host.ShowChat();
-    input.Text=text;
+    ApplyDiscordDraft(text);
     Notice("來自 Discord 的草稿，請核對內容再按送出。");
     return "已放入桌面輸入框，等待你核對並送出。尚未執行。";
    }).Task;

@@ -99,8 +99,10 @@ namespace WhaleDesk {
   static volatile DiscordBot current;
   static Host desktop;
   public static void Attach(Host host){desktop=host;}
+  internal static void BeginSharing(){if(desktop!=null)desktop.Chat.CloseQuestion();}
   public static string BindChat(){return desktop.Chat.BindDiscord();}
   public static string SelectedChat {get{return desktop==null?null:desktop.Chat.DiscordConversation;}}
+  internal static string ActiveChatId {get{var bot=current;return bot==null?null:bot.chatId;}}
   string chatId;
   bool tasksEnabled,gamesEnabled;
   DiscordTasks remote;
@@ -185,7 +187,8 @@ namespace WhaleDesk {
     bot.tasksEnabled=tasks;
     bot.gamesEnabled=games;
    }
-   current=bot;
+   if(bot.chatId!=null&&desktop!=null)desktop.Chat.CloseQuestion();
+   lock(SecureFiles.Gate)current=bot;
    var local=new Settings{Endpoint=settings.Endpoint,Model=settings.Model};
    Task.Run(()=>bot.Run(local,key,owner));
   }

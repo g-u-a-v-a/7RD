@@ -39,7 +39,7 @@ namespace WhaleDesk {
    SecureFiles.SingleLink(path);
    SafetyPolicy.Demand("write",ActionOrigin.UserInterface);
    SuppressClearedDay(day);
-   File.Delete(path);
+   File.Delete(path);ReferenceChange(SummaryName(day));
   }
   static bool ValidSummary(DiarySummary s,string day){
    DateTimeOffset time;

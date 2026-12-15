@@ -23,6 +23,7 @@ namespace WhaleDesk {
  internal sealed class ReferencePreview {
   internal readonly List<ReferenceDay> Days=new List<ReferenceDay>();
   internal string Content="",Notice;
+  internal readonly Dictionary<DateTime,string> Versions=new Dictionary<DateTime,string>();
   internal int Required;
  }
  // In-memory, one-window selection. Only date, version and item positions survive between renders.
@@ -131,6 +132,7 @@ namespace WhaleDesk {
      continue;
     }
     day.Selected=true;
+    if(c.Positions.Count>0)p.Versions.Add(day.Date,day.Revision+"|"+day.Digest);
     foreach(int position in c.Positions)
      rows.Add(new{date=DiarySchedulePolicy.Day(day.Date),text=day.Items[position]});
    }

@@ -45,6 +45,7 @@ namespace WhaleDesk {
    var share=Option("同步目前對話及偏好（私訊存入桌面聊天紀錄，回覆可引用本機記憶）",bound!=null&&bound==DiscordBot.SelectedChat);
    var jobs=Option("允許查背景任務進度、停止指定執行中的任務",tasks);
    var launch=Option("允許啟動本機已授權的三款遊戲及停止後續流程",games);
+   if(!preview)share.Checked+=(s,e)=>DiscordBot.BeginSharing();
    if(bound!=null&&bound!=DiscordBot.SelectedChat)Label("已綁定其他對話。重新連線時依上方選擇更新。");
    owner.TextChanged+=(s,e)=>{share.IsChecked=jobs.IsChecked=launch.IsChecked=false;};
    secret.PasswordChanged+=(s,e)=>{if(secret.SecurePassword.Length>0)share.IsChecked=jobs.IsChecked=launch.IsChecked=false;};

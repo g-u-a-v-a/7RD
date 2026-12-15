@@ -78,12 +78,14 @@ namespace WhaleDesk {
  }
  public partial class ChatWindow {
   readonly SundayRuntime runtime;
-  public Window Window;Host host;TextBox input;TextBlock connection,progress;Button send,stop,newButton,settingsButton,toolsButton,reconnect;ComboBox sessions;StackPanel messages;ScrollViewer scroll;List<Conversation> chats;Conversation current;CancellationTokenSource cancellation;bool busy,selecting,initialized,ready;LocalClient client=new LocalClient();ModelStartup startup=new ModelStartup();DispatcherTimer elapsed;Stopwatch watch;string phase="";
+  public Window Window;Host host;TextBox input;TextBlock connection,progress;Button send,stop,newButton,settingsButton,toolsButton,reconnect;ComboBox sessions;StackPanel messages;ScrollViewer scroll;List<Conversation> chats;Conversation current;
+  void SwitchConversation(Conversation value){if(current!=value)CloseQuestion();current=value;}
+  CancellationTokenSource cancellation;bool busy,selecting,initialized,ready;LocalClient client=new LocalClient();ModelStartup startup=new ModelStartup();DispatcherTimer elapsed;Stopwatch watch;string phase="";
   long lastDraft,lastChat;
   internal DiaryActivity ScheduleActivity(){
    long now=DateTime.UtcNow.Ticks;
    return new DiaryActivity{
-    Chat=Volatile.Read(ref busy),Draft=now-Interlocked.Read(ref lastDraft)<5*TimeSpan.TicksPerMinute,
+    Chat=Volatile.Read(ref busy)||Volatile.Read(ref questionRunning)>0,Draft=now-Interlocked.Read(ref lastDraft)<5*TimeSpan.TicksPerMinute,
     RecentChat=now-Interlocked.Read(ref lastChat)<3*TimeSpan.TicksPerMinute,
     Jobs=Math.Max(host.Tasks.Count,SundayAutonomyRuntime.IsActive?1:0),
     Model=DiaryStore.ManualBusy||LocalClient.ModelBusy||host.Memory.IsWorking
@@ -93,11 +95,13 @@ namespace WhaleDesk {
    input=Find<TextBox>("Input");connection=Find<TextBlock>("ConnectionText");progress=Find<TextBlock>("ProgressText");send=Find<Button>("SendButton");stop=Find<Button>("StopButton");sessions=Find<ComboBox>("Sessions");messages=Find<StackPanel>("Messages");scroll=Find<ScrollViewer>("MessagesScroll");newButton=Find<Button>("NewButton");settingsButton=Find<Button>("SettingsButton");
    Find<Grid>("Header").MouseLeftButtonDown+=(s,e)=>{if(e.OriginalSource is TextBlock||e.OriginalSource is Grid)Window.DragMove();};
    Find<Button>("HideButton").Click+=(s,e)=>Window.Hide();Window.Closing+=(s,e)=>{if(!host.Quitting){e.Cancel=true;Window.Hide();}};
-   input.TextChanged+=(s,e)=>{Interlocked.Exchange(ref lastDraft,DateTime.UtcNow.Ticks);BackgroundInference.Interrupt();};
+   Find<Button>("DiaryQuestionButton").Click+=(s,e)=>OpenQuestion();
+   Window.IsVisibleChanged+=(s,e)=>{if(!Window.IsVisible)CloseQuestion();};
+   input.TextChanged+=(s,e)=>{if(input.Text.Length==0)discordDraft=false;Interlocked.Exchange(ref lastDraft,DateTime.UtcNow.Ticks);BackgroundInference.Interrupt();};
    send.Click+=async(s,e)=>await Send();stop.Click+=(s,e)=>Cancel();input.PreviewKeyDown+=async(s,e)=>{if(e.Key==Key.Enter&&(Keyboard.Modifiers&ModifierKeys.Control)!=0){e.Handled=true;await Send();}};
    toolsButton=Find<Button>("ToolsButton");toolsButton.Click+=(s,e)=>ShowTools(null);
    reconnect=Find<Button>("ReconnectButton");reconnect.Click+=async(s,e)=>await PrepareConnection();send.IsEnabled=false;
-   newButton.Click+=(s,e)=>New();settingsButton.Click+=(s,e)=>SettingsDialog();sessions.SelectionChanged+=(s,e)=>{if(!selecting&&sessions.SelectedItem!=null){draftImage=null;RefreshImageDraft();current=(Conversation)sessions.SelectedItem;Render();Notice("紀錄只存在這台電腦 · Ctrl + Alt + W 隨時叫出");}};
+   newButton.Click+=(s,e)=>New();settingsButton.Click+=(s,e)=>SettingsDialog();sessions.SelectionChanged+=(s,e)=>{if(!selecting&&sessions.SelectedItem!=null){draftImage=null;RefreshImageDraft();SwitchConversation((Conversation)sessions.SelectedItem);Render();Notice("紀錄只存在這台電腦 · Ctrl + Alt + W 隨時叫出");}};
    runtime=new SundayRuntime(new LocalSundayModel(client),new LocalSundayTools(host.Tools,host.Tasks),new LocalSundayRunStore(),(message,id)=>host.Memory.Observe(message,id));
    try{int interrupted=new LocalSundayRunStore().RecoverInterrupted()+ChatTaskService.Recover();if(interrupted>0)Storage.Warning="上次有 "+interrupted+" 個任務中斷，已保留紀錄，沒有自動重做操作。";}catch(Exception e){Storage.Warning="任務復原檢查未完成："+e.Message;}
    chats=Storage.LoadChats();if(chats.Count==0)chats.Add(new Conversation());current=chats[0];RefreshSessions();Render();InitializeTasks();InitializeImages();
@@ -109,7 +113,7 @@ namespace WhaleDesk {
   public void FocusInput(){input.Focus();}
   public void Notice(string s){progress.Text=s;}
   void RefreshSessions(){selecting=true;sessions.ItemsSource=null;sessions.ItemsSource=chats;sessions.SelectedItem=current;selecting=false;}
-  void New(){if(busy||preparingImage)return;draftImage=null;RefreshImageDraft();current=new Conversation();chats.Insert(0,current);Save();RefreshSessions();Render();Notice(saveError.Length>0?saveError:"紀錄只存在這台電腦 · Ctrl + Alt + W 隨時叫出");input.Focus();}
+  void New(){if(busy||preparingImage)return;draftImage=null;RefreshImageDraft();SwitchConversation(new Conversation());chats.Insert(0,current);Save();RefreshSessions();Render();Notice(saveError.Length>0?saveError:"紀錄只存在這台電腦 · Ctrl + Alt + W 隨時叫出");input.Focus();}
   string saveError="";
   void Save(){saveError="";try{Storage.Save(current);}catch(Exception e){saveError="紀錄儲存失敗："+e.Message;Notice(saveError);}}
   void Render(){taskNotifications.Clear();messages.Children.Clear();if(current.Messages.Count==0){var welcome=new StackPanel{Margin=new Thickness(4,24,4,20)};welcome.Children.Add(new TextBlock{Text="我是 Sunday，今天需要什麼協助？",FontSize=25,FontWeight=FontWeights.Bold,Foreground=Brushes.White});welcome.Children.Add(new TextBlock{Text="陪你聊天，也能幫你開程式、找檔案。\n點上方「工具」可查看程式與搜尋範圍。",Foreground=new SolidColorBrush(Color.FromRgb(180,176,202)),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,14,0,24),LineHeight=24});foreach(string prompt in new[]{"開啟記事本","找檔案 *.pdf","幫我拆解今天的待辦事項。"}){var b=new Button{Content=prompt,HorizontalContentAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,0,9)};b.Click+=(s,e)=>{input.Text=prompt;input.Focus();};welcome.Children.Add(b);}messages.Children.Add(welcome);}else foreach(var m in current.Messages){AddBubble(m.Source=="tool"?"tool":m.Source=="vision"?"vision":m.Role,(m.Role=="assistant"&&m.Source!="tool"&&m.Source!="vision"&&ActionEvidence.ClaimsExecution(m.Text)?"【模型文字：是否執行請以本機工具結果為準】\n":"")+m.Text,m.Incomplete);AddResults(m);}scroll.ScrollToEnd();}
@@ -138,14 +142,15 @@ namespace WhaleDesk {
   void BusyControls(bool value){Find<Button>("ImageButton").IsEnabled=!value&&!preparingImage;Find<Button>("PasteImageButton").IsEnabled=!value&&!preparingImage;Find<Button>("RemoveImageButton").IsEnabled=!value&&!preparingImage;send.IsEnabled=!value&&!preparingImage&&ready;stop.IsEnabled=value;newButton.IsEnabled=!value;settingsButton.IsEnabled=!value;toolsButton.IsEnabled=!value;sessions.IsEnabled=!value;reconnect.IsEnabled=!value;}
   void StartupLog(string message){try{lock(SecureFiles.Gate){Directory.CreateDirectory(Storage.Root);File.AppendAllText(Path.Combine(Storage.Root,"startup.log"),DateTime.Now.ToString("s")+" "+message+Environment.NewLine,Encoding.UTF8);}}catch{}}
   async Task Check(){try{ready=await startup.IsReady(host.Settings,CancellationToken.None);connection.Text=ready?"● 本機已連線  ·  "+host.Settings.Model:"○ 模型尚未就緒 · 可按重新連線";}catch{ready=false;connection.Text="○ 尚未連線 · 可按重新連線啟動模型";}send.IsEnabled=ready&&!busy;}
-  async Task PrepareConnection(){if(busy)return;busy=true;ready=false;BusyControls(true);host.Pet.BeginWorking();cancellation=new CancellationTokenSource(TimeSpan.FromMinutes(5));watch=Stopwatch.StartNew();phase="正在準備本機模型";elapsed.Start();connection.Text="◌ "+phase;string result="";bool cancelled=false;StartupLog("BEGIN");
+  async Task PrepareConnection(){if(busy)return;CloseQuestion();busy=true;ready=false;BusyControls(true);host.Pet.BeginWorking();cancellation=new CancellationTokenSource(TimeSpan.FromMinutes(5));watch=Stopwatch.StartNew();phase="正在準備本機模型";elapsed.Start();connection.Text="◌ "+phase;string result="";bool cancelled=false;StartupLog("BEGIN");
    try{await host.Memory.Foreground();await startup.Prepare(host.Settings,message=>{phase=message;connection.Text="◌ "+message;progress.Text=message+" · 可按停止";StartupLog(message);},cancellation.Token);ready=true;connection.Text="● 本機已連線  ·  "+host.Settings.Model;result="模型已就緒 · "+watch.Elapsed.TotalSeconds.ToString("0.0")+" 秒 · 可以開始聊天";StartupLog("READY "+host.Settings.Model+" "+watch.Elapsed.TotalSeconds.ToString("0.0")+"s");ExperienceMemory.Current.TryObserve("model_startup",host.Settings.Model,host.Settings,"observed","已載入清單與本機 API 均確認指定模型可用。",result);}
    catch(OperationCanceledException){cancelled=true;connection.Text="○ 準備已停止 · 可按重新連線";result="已停止等待；LM Studio 可能仍在完成載入，重新連線時會先檢查狀態。";StartupLog("CANCELLED");}
    catch(Exception ex){connection.Text="○ 模型尚未就緒 · 可按重新連線";result=ex.Message;StartupLog("FAILED "+ex.Message);ExperienceMemory.Current.TryObserve("model_startup",host.Settings.Model,host.Settings,"failed","未通過啟動與 API 檢查。",ex.Message);}
    finally{elapsed.Stop();watch.Stop();host.Memory.Idle();busy=false;if(!host.Quitting){host.Pet.Finish(ready,cancelled);BusyControls(false);progress.Text=result;input.Focus();}cancellation.Dispose();cancellation=null;}
   }
-  public void Cancel(){if(cancellation!=null)cancellation.Cancel();}
+  public void Cancel(){CloseQuestion();if(cancellation!=null)cancellation.Cancel();}
   async Task Send(){
+   CloseQuestion();
    if(busy||preparingImage||(String.IsNullOrWhiteSpace(input.Text)&&String.IsNullOrEmpty(draftImage)))return;if(!ready){Notice("模型尚未就緒，請按上方「重新連線」。");return;}string text=String.IsNullOrWhiteSpace(input.Text)?"請描述這張圖片，指出與我可能需要處理的問題有關的內容。":input.Text.Trim();if(text.Length>1000){Notice("請將單則訊息縮短至 1,000 字以內。");return;}
    DiscordCompletion completion;
    taskNotifications.TryGetValue(current.PendingTaskId??"",out completion);

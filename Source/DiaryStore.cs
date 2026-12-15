@@ -32,6 +32,11 @@ namespace WhaleDesk {
     finally{Array.Clear(data,0,data.Length);}
    }catch(Exception ex){throw new IOException("日記無法解密或讀取，已保留原檔。請檢查 "+name+"。",ex);}
   }
+  internal static event Action<string> ReferenceChanged;
+  static void ReferenceChange(string name){
+   var changed=ReferenceChanged;
+   if(changed!=null)changed(name);
+  }
   static void Write(string name,object value) {
    byte[] data=Encoding.UTF8.GetBytes(SecureFiles.Json().Serialize(value));
    try {
@@ -39,6 +44,7 @@ namespace WhaleDesk {
     if(cipher.Length>8*1024*1024-2)throw new IOException("當日日記已達容量上限。");
     SafetyPolicy.Demand("write",ActionOrigin.UserInterface);
     SecureFiles.Save(PathFor(name),cipher);
+    ReferenceChange(name);
    }finally{Array.Clear(data,0,data.Length);}
   }
   public static bool Enabled {
@@ -81,7 +87,7 @@ namespace WhaleDesk {
     Entries(day); // Validate the original before removing either file.
     DeleteSummary(day);
     SafetyPolicy.Demand("write",ActionOrigin.UserInterface);
-    File.Delete(PathFor(day));
+    File.Delete(PathFor(day));ReferenceChange(day);
    }
    NotifySchedule();
   }

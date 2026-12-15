@@ -209,7 +209,7 @@ class DiarySummaryTests {
  }
 
  // One HTTP request per connection. No contact with a running LM Studio in the fake suite.
- static async Task<string> Serve(TcpListener listener,string content,string redirect=null){
+ internal static async Task<string> Serve(TcpListener listener,string content,string redirect=null){
   using(var conn=await listener.AcceptTcpClientAsync()){
    conn.ReceiveTimeout=5000;
    using(var stream=conn.GetStream()){
