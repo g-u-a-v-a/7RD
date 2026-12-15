@@ -36,11 +36,13 @@ namespace WhaleDesk {
   }
  }
  public class Host:IDisposable {
+  internal DiarySchedule Schedule;
   public ChatTaskService Tasks;public Settings Settings;public AutoMemoryService Memory;public LocalTools Tools;public PetWindow Pet;public ChatWindow Chat;public bool Quitting;Forms.NotifyIcon tray;HwndSource source;bool registered,stopRegistered;
   [DllImport("user32.dll")]static extern bool RegisterHotKey(IntPtr h,int id,uint mods,uint key);
   [DllImport("user32.dll")]static extern bool UnregisterHotKey(IntPtr h,int id);
   public Host(){Settings=Storage.LoadSettings();Memory=new AutoMemoryService(Settings);Tools=new LocalTools(Settings);Tasks=new ChatTaskService(Settings,(r,t)=>{ShowChat();return SecureUi.Review(Chat.Window,r,t);});Pet=new PetWindow(this);Chat=new ChatWindow(this);Tools.Reviewer=(r,t)=>SecureUi.Review(Chat.Window,r,t);SecureUi.Quit=Quit;}
   public void Start(bool quiet=false){
+   Schedule=new DiarySchedule(new DiaryIdleProbe(Chat.ScheduleActivity));
    DiscordBot.Attach(this);DiscordBot.Restore(Settings);
    Pet.Show();source=HwndSource.FromHwnd(new WindowInteropHelper(Pet).Handle);source.AddHook(Hook);registered=RegisterHotKey(source.Handle,1,0x4003,0x57);stopRegistered=RegisterHotKey(source.Handle,2,0x4003,0x1B);
    tray=new Forms.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location),Text="Sunday · Ctrl+Alt+W",Visible=true};
@@ -51,7 +53,7 @@ namespace WhaleDesk {
   public void ShowChat(){if(!Pet.IsVisible)Pet.Show();if(!Chat.Window.IsVisible){var area=SystemParameters.WorkArea;Chat.Window.Left=Math.Max(area.Left,Math.Min(Pet.Left-Chat.Window.Width-12,area.Right-Chat.Window.Width));Chat.Window.Top=Math.Max(area.Top,Math.Min(Pet.Top-Chat.Window.Height-10,area.Bottom-Chat.Window.Height));Chat.Window.Show();}Chat.Window.Activate();Chat.FocusInput();}
   public void ToggleChat(){foreach(Window child in Chat.Window.OwnedWindows)if(child.IsVisible){child.Activate();return;}if(Chat.Window.IsVisible)Chat.Window.Hide();else ShowChat();}
   public void Quit(){Quitting=true;Tasks.Dispose();Chat.Cancel();Pet.Stop();Application.Current.Shutdown();}
-  public void Dispose(){DiscordBot.Stop();Tasks.Dispose();Memory.Dispose();Tools.Dispose();if(source!=null&&registered)UnregisterHotKey(source.Handle,1);if(source!=null&&stopRegistered)UnregisterHotKey(source.Handle,2);if(tray!=null)tray.Dispose();}
+  public void Dispose(){if(Schedule!=null)Schedule.Dispose();DiscordBot.Stop();Tasks.Dispose();Memory.Dispose();Tools.Dispose();if(source!=null&&registered)UnregisterHotKey(source.Handle,1);if(source!=null&&stopRegistered)UnregisterHotKey(source.Handle,2);if(tray!=null)tray.Dispose();}
  }
  public class PetWindow:Window {
   Host host;AnimatedSpirit spirit;DispatcherTimer timer;Point down;double startX,startY;bool dragging;double petHeight;DateTime activity=DateTime.UtcNow;public bool Busy{get;private set;}
@@ -77,10 +79,21 @@ namespace WhaleDesk {
  public partial class ChatWindow {
   readonly SundayRuntime runtime;
   public Window Window;Host host;TextBox input;TextBlock connection,progress;Button send,stop,newButton,settingsButton,toolsButton,reconnect;ComboBox sessions;StackPanel messages;ScrollViewer scroll;List<Conversation> chats;Conversation current;CancellationTokenSource cancellation;bool busy,selecting,initialized,ready;LocalClient client=new LocalClient();ModelStartup startup=new ModelStartup();DispatcherTimer elapsed;Stopwatch watch;string phase="";
+  long lastDraft,lastChat;
+  internal DiaryActivity ScheduleActivity(){
+   long now=DateTime.UtcNow.Ticks;
+   return new DiaryActivity{
+    Chat=Volatile.Read(ref busy),Draft=now-Interlocked.Read(ref lastDraft)<5*TimeSpan.TicksPerMinute,
+    RecentChat=now-Interlocked.Read(ref lastChat)<3*TimeSpan.TicksPerMinute,
+    Jobs=Math.Max(host.Tasks.Count,SundayAutonomyRuntime.IsActive?1:0),
+    Model=DiaryStore.ManualBusy||LocalClient.ModelBusy||host.Memory.IsWorking
+   };
+  }
   public ChatWindow(Host h){host=h;using(var stream=File.OpenRead(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Source","Chat.xaml")))Window=(Window)XamlReader.Load(stream);Window.Title+=" · "+FileVersionInfo.GetVersionInfo(typeof(Entry).Assembly.Location).ProductVersion;Window.Topmost=true;
    input=Find<TextBox>("Input");connection=Find<TextBlock>("ConnectionText");progress=Find<TextBlock>("ProgressText");send=Find<Button>("SendButton");stop=Find<Button>("StopButton");sessions=Find<ComboBox>("Sessions");messages=Find<StackPanel>("Messages");scroll=Find<ScrollViewer>("MessagesScroll");newButton=Find<Button>("NewButton");settingsButton=Find<Button>("SettingsButton");
    Find<Grid>("Header").MouseLeftButtonDown+=(s,e)=>{if(e.OriginalSource is TextBlock||e.OriginalSource is Grid)Window.DragMove();};
    Find<Button>("HideButton").Click+=(s,e)=>Window.Hide();Window.Closing+=(s,e)=>{if(!host.Quitting){e.Cancel=true;Window.Hide();}};
+   input.TextChanged+=(s,e)=>Interlocked.Exchange(ref lastDraft,DateTime.UtcNow.Ticks);
    send.Click+=async(s,e)=>await Send();stop.Click+=(s,e)=>Cancel();input.PreviewKeyDown+=async(s,e)=>{if(e.Key==Key.Enter&&(Keyboard.Modifiers&ModifierKeys.Control)!=0){e.Handled=true;await Send();}};
    toolsButton=Find<Button>("ToolsButton");toolsButton.Click+=(s,e)=>ShowTools(null);
    reconnect=Find<Button>("ReconnectButton");reconnect.Click+=async(s,e)=>await PrepareConnection();send.IsEnabled=false;
@@ -105,7 +118,7 @@ namespace WhaleDesk {
    var box=new TextBox{Text=text,IsReadOnly=true,IsReadOnlyCaretVisible=false,TextWrapping=TextWrapping.Wrap,BorderThickness=new Thickness(0),Background=Brushes.Transparent,Foreground=new SolidColorBrush(Color.FromRgb(244,239,234)),Padding=new Thickness(0),FontSize=14,AcceptsReturn=true};stack.Children.Add(box);
    var border=new Border{Child=stack,Background=(Brush)new BrushConverter().ConvertFromString(role=="user"?"#3B3652":"#252A42"),CornerRadius=new CornerRadius(13),Padding=new Thickness(14),Margin=role=="user"?new Thickness(36,0,0,12):new Thickness(0,0,18,12)};messages.Children.Add(border);return box;
   }
-  async void ShowTools(Message show){if(busy)return;await host.Memory.Foreground();try{new Toolbox(Window,host.Tools,host.Settings,RecordManual,show,host.Memory,SendSelection).ShowDialog();Render();}finally{host.Memory.Idle();}}
+  async void ShowTools(Message show){if(busy)return;await host.Memory.Foreground();try{new Toolbox(Window,host.Tools,host.Settings,RecordManual,show,host.Memory,SendSelection,host.Schedule).ShowDialog();Render();}finally{host.Memory.Idle();}}
   void RecordManual(string prompt,ToolOutcome outcome){var call=QuickCommand.Parse(prompt);if(prompt.StartsWith("開啟檔案 ")||prompt.StartsWith("顯示位置 "))ExperienceMemory.Current.TryObserve("open_file",prompt,host.Settings,outcome.Success?"requested":"failed","只記錄已送出開啟／顯示位置的請求。",outcome.Text);else if(call!=null)ExperienceMemory.Current.ObserveTool(call,host.Settings,outcome);if(current.Messages.Count==0)current.Title=prompt.Substring(0,Math.Min(18,prompt.Length));current.Messages.Add(new Message{Role="user",Text=prompt});RecordOutcome(outcome);RefreshSessions();host.Pet.Finish(outcome.Success,false);}
   void RecordOutcome(ToolOutcome result){current.Messages.Add(new Message{Role="assistant",Source="tool",Text=result.Text,Help=result.Help,LaunchedAppId=result.LaunchedAppId,LaunchProcessId=result.LaunchProcessId,Files=result.Files,Apps=result.Apps,Knowledge=result.Knowledge,TaskId=result.TaskId,LaunchEvidence=result.LaunchEvidence});Save();Render();}
   Button ResultButton(string label,Action action){var b=new Button{Content=label,Padding=new Thickness(8,5,8,5),Margin=new Thickness(0,6,6,0),IsEnabled=!busy&&host.Settings.LocalToolsEnabled};b.Click+=(s,e)=>{try{action();}catch(Exception ex){ExperienceMemory.Current.TryObserve("tools",label,host.Settings,"failed","結果操作未完成。",ex.Message);Notice(ex.Message);}};return b;}
@@ -153,6 +166,7 @@ namespace WhaleDesk {
    }catch(Exception e){notice="未完成："+e.Message;}
    finally{
     userMessage.Completion=null;
+    Interlocked.Exchange(ref lastChat,DateTime.UtcNow.Ticks);
     host.Memory.Idle();elapsed.Stop();watch.Stop();
     if(run!=null&&run.ModelAttempted)ExperienceMemory.Current.TryObserve("chat_connection",host.Settings.Model,host.Settings,cancellation.IsCancellationRequested?"cancelled":run.ModelComplete?"observed":"failed",run.ModelComplete?"模型 API 串流完整結束；不代表內容正確。":"模型回應未完整結束。",notice);
     busy=false;host.Pet.Finish(run!=null&&(run.State=="completed"||run.State=="submitted"),cancellation.IsCancellationRequested);if(host.Tasks.Count>0)host.Pet.BeginWorking();BusyControls(false);cancellation.Dispose();cancellation=null;Render();progress.Text=notice;input.Focus();

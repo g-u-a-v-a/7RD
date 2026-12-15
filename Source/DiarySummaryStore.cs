@@ -38,6 +38,7 @@ namespace WhaleDesk {
    if(!File.Exists(path))return;
    SecureFiles.SingleLink(path);
    SafetyPolicy.Demand("write",ActionOrigin.UserInterface);
+   SuppressClearedDay(day);
    File.Delete(path);
   }
   static bool ValidSummary(DiarySummary s,string day){
@@ -84,6 +85,7 @@ namespace WhaleDesk {
    lock(SecureFiles.Gate)using(BeginWrite()){
     DeleteSummary(Day(Current(expected).Date));
    }
+   NotifySchedule();
   }
   public static void ReviewSummary(DiaryView expected,string[] edits){
    lock(SecureFiles.Gate)using(BeginWrite()){
@@ -100,9 +102,12 @@ namespace WhaleDesk {
     }
     Write(SummaryName(s.Day),s);
    }
+   NotifySchedule();
   }
 
   // The per-day lease spans inference. Never hold the general file lock across network I/O.
+  static int manualRuns;
+  internal static bool ManualBusy {get{return Volatile.Read(ref manualRuns)>0;}}
   public static async Task GenerateSummary(DiaryView expected,IDiarySummarizer model,bool regenerate,CancellationToken cancel){
    using(var stop=CancellationTokenSource.CreateLinkedTokenSource(cancel,SafetyPolicy.StopToken)){
     stop.CancelAfter(TimeSpan.FromSeconds(90));
@@ -124,7 +129,10 @@ namespace WhaleDesk {
     }
     using(lease){
      string input=DiaryPrompt.Input(snapshot.Events);
-     string output=await model.Generate(input,ct).ConfigureAwait(false);
+     string output;
+     Interlocked.Increment(ref manualRuns);
+     try{output=await model.Generate(input,ct).ConfigureAwait(false);}
+     finally{Interlocked.Decrement(ref manualRuns);}
      ct.ThrowIfCancellationRequested();
      var summary=new DiarySummary{Version=1,Day=day,Model=model.Model,Status="Generated",
       SourceDigest=snapshot.Digest,GeneratedAt=DateTimeOffset.Now.ToString("o",CultureInfo.InvariantCulture),
@@ -138,6 +146,7 @@ namespace WhaleDesk {
      }
     }
    }
+   NotifySchedule();
   }
  }
 }

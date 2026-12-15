@@ -15,7 +15,11 @@ namespace WhaleDesk {
   readonly Action<string> request;readonly AutoMemoryService memory;readonly LocalTools tools;readonly Settings settings;readonly Action<string,ToolOutcome> record;
   ListBox appList,fileList,rootList,recentList;TextBox appQuery,fileQuery;TextBlock info;Button search,stop;TabControl tabs;CancellationTokenSource cancellation;bool closing;SystemMonitor monitor;
   static Brush Ink=new SolidColorBrush(Color.FromRgb(243,237,229));
-  public Toolbox(Window owner,LocalTools engine,Settings config,Action<string,ToolOutcome> onResult,Message show=null,AutoMemoryService autoMemory=null,Action<string> modelRequest=null){
+  public Toolbox(Window owner,LocalTools engine,Settings config,Action<string,ToolOutcome> onResult,Message show=null,AutoMemoryService autoMemory=null,Action<string> modelRequest=null)
+   :this(owner,engine,config,onResult,show,autoMemory,modelRequest,null){}
+  readonly DiarySchedule schedule;
+  internal Toolbox(Window owner,LocalTools engine,Settings config,Action<string,ToolOutcome> onResult,Message show,AutoMemoryService autoMemory,Action<string> modelRequest,DiarySchedule schedule){
+   this.schedule=schedule;
    request=modelRequest;memory=autoMemory;tools=engine;settings=config;record=onResult;Title="Sunday · 本機工具";Width=900;Height=780;MinWidth=700;MinHeight=620;Owner=owner;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=new SolidColorBrush(Color.FromRgb(22,25,43));Foreground=Ink;FontFamily=owner.FontFamily;FontSize=14;
    var root=new DockPanel{Margin=new Thickness(20)};Content=root;
    var header=new DockPanel{Margin=new Thickness(0,0,0,14)};DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
@@ -68,7 +72,7 @@ namespace WhaleDesk {
    recentList=List();recentList.ItemTemplate=FilePreview.Template(tools);ScrollViewer.SetHorizontalScrollBarVisibility(recentList,ScrollBarVisibility.Disabled);p.Children.Add(recentList);
    var tab=(TabItem)tabs.Items[tabs.Items.Count-1];tabs.SelectionChanged+=(s,e)=>{if(e.OriginalSource==tabs&&tab.IsSelected)refresh();};
   }
-  void BuildMemory(){var p=Tab("記憶");if(memory!=null)p.Children.Add(new MemoryPanel(this,memory,settings));}
+  void BuildMemory(){var p=Tab("記憶");if(memory!=null)p.Children.Add(new MemoryPanel(this,memory,settings,schedule));}
   void UseFile(bool reveal){var f=fileList.SelectedItem as FileHit;if(f==null){info.Text="請先選擇檔案。";return;}if(request!=null){Close();request((reveal?"顯示檔案位置 ":"開啟檔案 ")+f.Path);return;}string result=tools.OpenFile(f.Path,reveal);info.Text=result;record((reveal?"顯示位置 ":"開啟檔案 ")+f.Name,new ToolOutcome{Success=true,Text=result+"\n"+f.Path});}
   async Task Search(){if(cancellation!=null)return;string query=fileQuery.Text;if(request!=null){Close();request("找檔案 "+query);return;}search.IsEnabled=false;stop.IsEnabled=true;cancellation=new CancellationTokenSource();info.Text="正在搜尋檔名…";
    try{var result=await tools.Search(query,"all",cancellation.Token);if(closing)return;fileList.ItemsSource=result.Files;info.Text=result.Text;record("找檔案 "+query,result);}catch(OperationCanceledException){info.Text="搜尋已停止。";}catch(Exception e){ExperienceMemory.Current.TryObserve("search_files","all:"+query,settings,"failed","搜尋操作未完成。",e.Message);info.Text="搜尋失敗："+e.Message;}finally{cancellation.Dispose();cancellation=null;search.IsEnabled=true;stop.IsEnabled=false;}

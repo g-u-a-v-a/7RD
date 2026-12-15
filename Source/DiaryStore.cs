@@ -54,6 +54,7 @@ namespace WhaleDesk {
    lock(SecureFiles.Gate)using(BeginWrite()){
     if(Enabled!=enabled)Write("enabled",enabled);
    }
+   NotifySchedule();
   }
   static bool Valid(DiaryEntry entry,string day){
    DateTimeOffset at;
@@ -79,6 +80,7 @@ namespace WhaleDesk {
     SafetyPolicy.Demand("write",ActionOrigin.UserInterface);
     File.Delete(PathFor(day));
    }
+   NotifySchedule();
   }
   static string Key(string day,string text,string taskId){
    return SecureFiles.HashText(taskId==null?"note|"+day+"|"+text:"task|"+taskId);

@@ -11,6 +11,7 @@ namespace WhaleDesk {
  // Sunday owns the lifecycle. Model output is a bounded decision, never an authorization.
  public sealed class SundayAutonomyRuntime {
   static readonly SemaphoreSlim gate=new SemaphoreSlim(1,1);
+  internal static bool IsActive {get{return gate.CurrentCount==0;}}
   readonly ITaskBrain brain;readonly IAgentActions actions;readonly ISundayRunStore store;
   public SundayAutonomyRuntime(ITaskBrain brain,IAgentActions actions,ISundayRunStore store){this.brain=brain;this.actions=actions;this.store=store;}
   static T Clone<T>(T value){return SecureFiles.Json().Deserialize<T>(SecureFiles.Json().Serialize(value));}

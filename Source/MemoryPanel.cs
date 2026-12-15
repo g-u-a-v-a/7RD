@@ -12,7 +12,8 @@ namespace WhaleDesk {
  public class MemoryPanel:DockPanel {
   readonly AutoMemoryService service;readonly Window owner;ListBox list;TextBox edit,source;TextBlock status;CheckBox enabled;DispatcherTimer timer;string signature="";
   public MemoryPanel(Window parent,AutoMemoryService memory):this(parent,memory,null){}
-  public MemoryPanel(Window parent,AutoMemoryService memory,Settings settings){owner=parent;service=memory;
+  public MemoryPanel(Window parent,AutoMemoryService memory,Settings settings):this(parent,memory,settings,null){}
+  internal MemoryPanel(Window parent,AutoMemoryService memory,Settings settings,DiarySchedule schedule){owner=parent;service=memory;
    var intro=new TextBlock{Text="讓 Sunday 記得你",FontSize=21,FontWeight=FontWeights.Bold,Foreground=Brushes.White,Margin=new Thickness(0,0,0,8)};DockPanel.SetDock(intro,Dock.Top);Children.Add(intro);
    var hint=Text("從往後的新訊息擷取明確偏好與背景，供新對話使用。模型自己的回答不會變成你的記憶。可修改、刪除；這不會訓練模型。",0);DockPanel.SetDock(hint,Dock.Top);Children.Add(hint);
    enabled=new CheckBox{Content="自動記錄並使用背景記憶",Foreground=Brushes.White,Margin=new Thickness(0,10,0,8)};DockPanel.SetDock(enabled,Dock.Top);Children.Add(enabled);
@@ -32,6 +33,7 @@ namespace WhaleDesk {
    var manual=new DockPanel{Margin=new Thickness(10)};tabs.Items.Add(new TabItem{Header="手動補充",Content=manual});var manualHint=Text("原有的背景筆記保留在這裡。此筆記獨立於自動記憶開關；留空並儲存可清除。每次聊天合計最多帶入 600 字，手動筆記優先。",0);DockPanel.SetDock(manualHint,Dock.Top);manual.Children.Add(manualHint);
    var notes=new TextBox{Text=MemoryNotes.Read(),AcceptsReturn=true,MaxLength=600,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(10),Margin=new Thickness(0,10,0,0)};var save=Button("儲存手動筆記",()=>{MemoryNotes.Save(notes.Text.Trim());MessageBox.Show(owner,"手動筆記已儲存。","Sunday");});DockPanel.SetDock(save,Dock.Bottom);manual.Children.Add(save);manual.Children.Add(notes);
    tabs.Items.Add(new TabItem{Header="本機日記",Content=new ScrollViewer{Content=new DiaryPanel(owner,settings),VerticalScrollBarVisibility=ScrollBarVisibility.Auto}});
+   if(schedule!=null)tabs.Items.Add(new TabItem{Header="空閒模擬",Content=new ScrollViewer{Content=new DiarySchedulePanel(schedule),VerticalScrollBarVisibility=ScrollBarVisibility.Auto}});
    var about=new StackPanel{Margin=new Thickness(10)};tabs.Items.Add(new TabItem{Header="記錄方式",Content=new ScrollViewer{Content=about,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}});
    about.Children.Add(Text("• 即時記錄：稱呼、回答語言、回答方式、圖片預覽偏好。\n\n• 空閒時交由本機 Qwen 整理：主機規格、工作背景、學習目標、目前專案、工作習慣。相同類別以新內容更新。\n\n• 每類最多一筆；不是每句話都會保存。問句、假設、引用、含私密憑證的訊息會略過。\n\n• 關閉後停止自動記錄與引用；既有記憶仍保留。修改、刪除或切換開關會清除待整理內容，避免舊結果寫回。\n\n• 不回頭掃描舊聊天。刪除記憶不會刪除原始聊天紀錄；同一對話裡仍可能出現在短期上下文。\n\n• 上限：12 類背景、20 則待整理訊息。新聊天最多帶入 600 字背景，依相關程度選取。\n\n• 資料儲存在程式旁的 Data 資料夾；沒有傳給雲端 GPT。此功能增加助手的外部記憶，不改動模型權重。",0));
    about.Children.Add(Button("清空自動記憶",()=>{if(MessageBox.Show(owner,"清空自動記憶與待整理內容？原始聊天、手動筆記仍會保留。","清空記憶",MessageBoxButton.YesNo)==MessageBoxResult.Yes){service.Change(()=>service.Store.Clear());Refresh(true);}}));

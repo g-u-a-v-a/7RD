@@ -129,6 +129,7 @@ namespace WhaleDesk {
   public readonly MemoryStore Store;readonly Settings settings;readonly IMemoryExtractor extractor;readonly object gate=new object();Timer timer;Task worker;CancellationTokenSource cancellation;bool foreground,disposed;DateTime next=DateTime.UtcNow.AddSeconds(8);string status="等待新的明確偏好與背景";
   public AutoMemoryService(Settings config,IMemoryExtractor engine=null,bool startTimer=true){settings=config;Store=new MemoryStore(Storage.Root);extractor=engine??new LocalMemoryExtractor();if(startTimer)timer=new Timer(s=>Tick(),null,8000,3000);}
   public string Status{get{lock(gate)return Store.Warning.Length>0?Store.Warning:status;}}
+  internal bool IsWorking {get{lock(gate)return worker!=null&&!worker.IsCompleted;}}
   public async Task Foreground(){Task active;lock(gate){foreground=true;if(cancellation!=null)cancellation.Cancel();active=worker;}if(active!=null)try{await active;}catch{} }
   public void Idle(){lock(gate){foreground=false;next=DateTime.UtcNow.AddSeconds(8);}}
   public int Observe(Message message,string conversation){try{int count=Store.Observe(message,conversation);lock(gate)status=count>0?"已記錄 "+count+" 項明確偏好":"等待空閒時整理背景";return count;}catch(Exception e){lock(gate)status="記憶未儲存："+e.Message;return 0;}}
