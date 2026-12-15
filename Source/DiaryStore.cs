@@ -11,7 +11,7 @@ namespace WhaleDesk {
   public string Id,At,Text,TaskId;
  }
 
- internal static class DiaryStore {
+ internal static partial class DiaryStore {
   static string Root {get{return SecureFiles.Inside(SecureFiles.Home,"Data/Diary");}}
   static string PathFor(string name){return SecureFiles.Inside(Root,name+".dpapi");}
   static string Day(DateTime date){return date.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);}
@@ -74,7 +74,8 @@ namespace WhaleDesk {
   public static void ClearDay(DateTime date){
    lock(SecureFiles.Gate)using(BeginWrite()){
     string day=Day(date);
-    if(Entries(day).Count==0)return;
+    Entries(day); // Validate the original before removing either file.
+    DeleteSummary(day);
     SafetyPolicy.Demand("write",ActionOrigin.UserInterface);
     File.Delete(PathFor(day));
    }

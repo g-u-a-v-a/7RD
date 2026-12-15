@@ -42,7 +42,7 @@ namespace WhaleDesk {
    ShowDay();
    status.Text="已儲存至本機日記。";
   }
-  public DiaryPanel(Window parent){
+  public DiaryPanel(Window parent,Settings settings=null){
    owner=parent;
    Margin=new Thickness(10);
    Children.Add(enabled);
@@ -80,10 +80,15 @@ namespace WhaleDesk {
    bar.Children.Add(date);
    date.SelectedDateChanged+=(s,e)=>{entries.Clear();status.Text="";};
    bar.Children.Add(Command("查詢",ShowDay));
+   bar.Children.Add(Command("每日摘要",()=>{
+    if(!date.SelectedDate.HasValue)throw new InvalidOperationException("請選擇日期。");
+    new DiarySummaryWindow(owner,date.SelectedDate.Value,settings??new Settings()).ShowDialog();
+    ShowDay();
+   }));
    bar.Children.Add(Command("清除當日",()=>{
     if(!date.SelectedDate.HasValue)throw new InvalidOperationException("請選擇日期。");
     var day=date.SelectedDate.Value;
-    if(MessageBox.Show(owner,"永久清除 "+day.ToString("yyyy-MM-dd")+" 的所有日記？聊天、任務與記憶會保留。","清除當日日記",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+    if(MessageBox.Show(owner,"永久清除 "+day.ToString("yyyy-MM-dd")+" 的所有日記與當日摘要（含手動修正）？聊天、任務與記憶會保留。","清除當日日記",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
     DiaryStore.ClearDay(day);
     ShowDay();
    }));
