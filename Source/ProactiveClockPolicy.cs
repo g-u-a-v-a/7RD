@@ -28,7 +28,7 @@ namespace WhaleDesk {
  internal enum ClockStage { Empty, Waiting, Permitted, Running, Review }
 
  // Each transition returns a new snapshot. No timer, I/O, message body, or delivery capability.
- internal sealed class ProactiveClockPolicy {
+ internal sealed partial class ProactiveClockPolicy {
   internal const int Limit=8,DailySeconds=180,RunSeconds=30,MaxOutput=128,MaxCharacters=80;
   internal const int IntervalMinutes=60,LifetimeMinutes=30,ReviewMinutes=15,PermitSeconds=30;
   internal DateTimeOffset Now {get;private set;}
@@ -141,6 +141,10 @@ namespace WhaleDesk {
    if(signals.Emergency){s.Halt("取樣中緊急停止");return s;}
    if(signals.DisabledDuringSample)return s.Switch(s.Now,false);
    if(!s.Enabled||s.Stage==ClockStage.Empty||!s.Eligible())return s;
+   return s.Decision(d,delay,consume);
+  }
+  ProactiveClockPolicy Decision(IdleDecision d,int delay,bool consume){
+   var s=this;
    if(!d.Ready){
     s.Stage=ClockStage.Waiting;
     s.Reason="延後 · "+d.Reason;

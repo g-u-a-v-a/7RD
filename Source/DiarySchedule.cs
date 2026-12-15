@@ -86,9 +86,12 @@ namespace WhaleDesk {
   readonly object gate=new object();
   readonly IDiaryProbe probe;
   Timer timer;
+  DateTimeOffset? diaryDue;
+  long generation;
+  internal readonly ProactiveClock Proactive;
   CancellationTokenSource run;
   volatile bool disposed;
-  bool again,halted;
+  bool again,halted,suspended;
   CancellationTokenRegistration stop;
   volatile DiaryDecision last;
   internal DiaryDecision Last {get{return last;}}
@@ -96,7 +99,9 @@ namespace WhaleDesk {
   readonly Func<IAutomaticSummarizer> factory;
   readonly Func<DateTimeOffset> clock;
   internal bool CanGenerate {get{return factory!=null;}}
-  internal DiarySchedule(IDiaryProbe sensors,Func<IAutomaticSummarizer> modelFactory=null,Func<DateTimeOffset> time=null){
+  internal DiarySchedule(IDiaryProbe sensors,Func<IAutomaticSummarizer> modelFactory=null,Func<DateTimeOffset> time=null,ProactiveClock proactive=null){
+   Proactive=proactive;
+   if(Proactive!=null)Proactive.Changed+=Refresh;
    clock=time??(()=>DateTimeOffset.Now);
    factory=modelFactory;
    probe=sensors;
@@ -115,15 +120,26 @@ namespace WhaleDesk {
    lock(gate){
     if(disposed)return;
     if(timer!=null){timer.Dispose();timer=null;}
-    again=false;halted=true;
+    diaryDue=null;again=false;halted=true;
     if(run!=null)run.Cancel();
     Publish(Pause("緊急停止，需手動恢復"));
    }
   }
   void PowerChanged(object sender,Microsoft.Win32.PowerModeChangedEventArgs e){
-   if(e.Mode==Microsoft.Win32.PowerModes.Resume)Reset(true);
+   if(e.Mode==Microsoft.Win32.PowerModes.Suspend){
+    lock(gate){
+     suspended=true;
+     if(run!=null)run.Cancel();
+     Refresh();
+    }
+    if(Proactive!=null)Proactive.Recover(false);
+   }else if(e.Mode==Microsoft.Win32.PowerModes.Resume){
+    if(Proactive!=null)Proactive.Recover(true);
+    lock(gate)suspended=false;
+    Reset(true);
+   }
   }
-  void ClockChanged(object sender,EventArgs e){Reset(false);}
+  void ClockChanged(object sender,EventArgs e){if(Proactive!=null)Proactive.Recover(false);Reset(false);}
   void Reset(){Reset(false);}
   readonly object resetGate=new object();
   void Reset(bool restore){
@@ -144,7 +160,7 @@ namespace WhaleDesk {
     if(disposed)return;
     if(timer!=null){timer.Dispose();timer=null;}
     if(run!=null)run.Cancel();
-    again=false;
+    diaryDue=null;again=false;
     try{
      if(state==null){Publish(Pause("排程設定無法讀取，已停止"));return;}
      if(!state.Enabled){halted=false;Publish(Pause("排程已關閉"));return;}
@@ -166,22 +182,52 @@ namespace WhaleDesk {
      if(run!=null)again=true;
      else Arm(TimeSpan.Zero);
     }catch{Publish(Pause("排程設定無法讀取，已停止"));}
+    finally{Refresh();}
    }
   }
   void Arm(TimeSpan delay){
-   if(timer!=null)timer.Dispose();
-   timer=new Timer(Tick,null,delay,Timeout.InfiniteTimeSpan);
+   diaryDue=clock()+delay;
+   Refresh();
   }
-  async void Tick(object unused){
-   CancellationToken token;
+  void Refresh(){
    lock(gate){
-    if(disposed||run!=null||timer==null)return;
+    generation++;
+    if(timer!=null){timer.Dispose();timer=null;}
+    if(disposed||run!=null||suspended)return;
+    var due=diaryDue;
+    var state=Proactive==null?null:Proactive.Last;
+    var other=state==null?null:state.Next;
+    // Coalesce close retries without delaying an expiry or using an earlier idle result.
+    bool together=other<due&&state.Stage==ClockStage.Waiting&&due<state.Expiry&&
+     (due.Value-other.Value).TotalSeconds<=2;
+    if(!together&&(!due.HasValue||other<due))due=other;
+    if(!due.HasValue)return;
+    var delay=due.Value-clock();
+    if(delay<TimeSpan.Zero)delay=TimeSpan.Zero;
+    else if(delay.TotalMilliseconds<1)delay=TimeSpan.FromMilliseconds(1);
+    timer=new Timer(Tick,generation,delay,Timeout.InfiniteTimeSpan);
+   }
+  }
+  async void Tick(object ticket){
+   CancellationToken token;
+   bool diary;
+   lock(gate){
+    if(disposed||suspended||run!=null||timer==null||(long)ticket!=generation)return;
+    diary=diaryDue<=clock();
+    if(diary)diaryDue=null;
     run=new CancellationTokenSource();token=run.Token;
    }
-   DiaryDecision d;
+   DiaryDecision d=null;
    try{
-    d=DiaryStore.Decide(clock(),probe,token,clock);
-    if(d.Ready&&d.Automatic){
+    var initial=Proactive==null?null:Proactive.Last;
+    var round=new RoundProbe(probe);
+    if(diary)d=DiaryStore.Decide(clock(),round,token,clock);
+    token.ThrowIfCancellationRequested();
+    if(Proactive!=null){
+     bool priority=d!=null&&d.Ready;
+     if(priority||initial==Proactive.Last)Proactive.Poll(round,token,priority,d!=null&&d.Failed);
+    }
+    if(d!=null&&d.Ready&&d.Automatic){
      if(factory==null)throw new InvalidOperationException();
      lock(gate){
       token.ThrowIfCancellationRequested();
@@ -192,19 +238,24 @@ namespace WhaleDesk {
     }
    }
    catch{
-    d=Pause("權限、來源或狀態核對失敗，延後檢查");
-    d.Next=clock().AddMinutes(15);
+    if(!token.IsCancellationRequested){
+     if(Proactive!=null&&d==null)Proactive.Poll(null,token,false,true);
+     if(diary){
+      d=Pause("權限、來源或狀態核對失敗，延後檢查");
+      d.Next=clock().AddMinutes(15);
+     }
+    }
    }
    lock(gate){
     run.Dispose();run=null;
     if(disposed)return;
     if(again){again=false;Arm(TimeSpan.Zero);return;}
-    if(token.IsCancellationRequested)return;
+    if(token.IsCancellationRequested||d==null){Refresh();return;}
     Publish(d);
     if(d.Next.HasValue){
      var delay=d.Next.Value-clock();
      Arm(delay<TimeSpan.FromMinutes(1)?TimeSpan.FromMinutes(1):delay);
-    }
+    }else Refresh();
    }
   }
   public void Dispose(){
@@ -217,6 +268,7 @@ namespace WhaleDesk {
     if(run!=null)run.Cancel();
    }
    stop.Dispose();
+   if(Proactive!=null){Proactive.Changed-=Refresh;Proactive.Dispose();}
   }
  }
 }
