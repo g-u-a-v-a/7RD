@@ -136,6 +136,24 @@ namespace WhaleDesk {
    Evaluate(probe,ct,priority,failure,Guid.Empty,0);
    if(state!=old)Notify();
   }
+  // Only the exact ledger snapshot that reserved this work may advance it.
+  // Persist the attempt before I/O, even when a later receipt will be uncertain.
+  internal bool UpdateSpeech(ProactiveClockPolicy expected,bool finish,bool send,int tokens,int characters){
+   bool ok;
+   lock(gate){
+    var now=time();
+    if(disposed||fault||!Last.Enabled||state!=expected||
+       state.Stage!=(finish?ClockStage.Running:ClockStage.Review))return false;
+    if(!Stable(now)){Commit(state.Block("時間異常，發言取消"));return false;}
+    if(send&&(state.Actions>=ProactiveClockPolicy.Limit||state.Attempts>ProactiveClockPolicy.Limit||
+       state.Seconds>ProactiveClockPolicy.DailySeconds||state.Reviews<=state.Actions))return false;
+    var next=finish?state.Finish(now,state.Candidate,0,tokens,characters,true):
+      state.ReportReview(now,state.Candidate,send,true);
+    Commit(next);
+    ok=Last==next&&(finish?next.Stage==ClockStage.Review:!send||next.Actions==expected.Actions+1);
+   }
+   Notify();return ok;
+  }
   // Accounting only. Never returns a delivery capability or starts work.
   internal bool Reserve(IDiaryProbe probe,CancellationToken ct,Guid id,long permit){
    if(permit<=0||id==Guid.Empty)return false;

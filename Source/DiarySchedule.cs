@@ -89,6 +89,7 @@ namespace WhaleDesk {
   DateTimeOffset? diaryDue;
   long generation;
   internal readonly ProactiveClock Proactive;
+  internal readonly SpeechGate Speech;
   CancellationTokenSource run;
   volatile bool disposed;
   bool again,halted,suspended;
@@ -101,7 +102,12 @@ namespace WhaleDesk {
   internal bool CanGenerate {get{return factory!=null;}}
   internal DiarySchedule(IDiaryProbe sensors,Func<IAutomaticSummarizer> modelFactory=null,Func<DateTimeOffset> time=null,ProactiveClock proactive=null){
    Proactive=proactive;
-   if(Proactive!=null)Proactive.Changed+=Refresh;
+   if(Proactive!=null){
+    Proactive.Changed+=Refresh;
+    Speech=new SpeechGate(Guid.NewGuid(),time);
+    Speech.AttachDiscord(Proactive,sensors,DiscordBot.SpeechSession);
+    Microsoft.Win32.SystemEvents.SessionSwitch+=SessionChanged;
+   }
    clock=time??(()=>DateTimeOffset.Now);
    factory=modelFactory;
    probe=sensors;
@@ -125,8 +131,14 @@ namespace WhaleDesk {
     Publish(Pause("緊急停止，需手動恢復"));
    }
   }
+  void SessionChanged(object sender,Microsoft.Win32.SessionSwitchEventArgs e){
+   if(e.Reason==Microsoft.Win32.SessionSwitchReason.SessionLock||e.Reason==Microsoft.Win32.SessionSwitchReason.SessionLogoff||
+      e.Reason==Microsoft.Win32.SessionSwitchReason.RemoteDisconnect||e.Reason==Microsoft.Win32.SessionSwitchReason.ConsoleDisconnect)
+    Speech.Revoke();
+  }
   void PowerChanged(object sender,Microsoft.Win32.PowerModeChangedEventArgs e){
    if(e.Mode==Microsoft.Win32.PowerModes.Suspend){
+    if(Speech!=null)Speech.Revoke();
     lock(gate){
      suspended=true;
      if(run!=null)run.Cancel();
@@ -139,7 +151,7 @@ namespace WhaleDesk {
     Reset(true);
    }
   }
-  void ClockChanged(object sender,EventArgs e){if(Proactive!=null)Proactive.Recover(false);Reset(false);}
+  void ClockChanged(object sender,EventArgs e){if(Speech!=null)Speech.Revoke();if(Proactive!=null)Proactive.Recover(false);Reset(false);}
   void Reset(){Reset(false);}
   readonly object resetGate=new object();
   void Reset(bool restore){
@@ -268,6 +280,7 @@ namespace WhaleDesk {
     if(run!=null)run.Cancel();
    }
    stop.Dispose();
+   if(Speech!=null){Microsoft.Win32.SystemEvents.SessionSwitch-=SessionChanged;Speech.Dispose();}
    if(Proactive!=null){Proactive.Changed-=Refresh;Proactive.Dispose();}
   }
  }

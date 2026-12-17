@@ -26,11 +26,19 @@ namespace WhaleDesk {
   readonly StackPanel card=new StackPanel{Margin=new Thickness(16)};
   readonly WrapPanel actions=new WrapPanel(),editing=new WrapPanel();
   readonly Button notice,approve;
+  readonly CheckBox discord=new CheckBox{Content="啟用本次 Discord 私訊發言（須逐則批准）",Foreground=Brushes.White,FontSize=15,Margin=new Thickness(0,2,0,10)};
+  readonly TextBlock delivery=Line("",14,"#F6CC83");
   SpeechDraft view;
   bool open,changing;
-  internal SpeechReviewPanel(SpeechGate gate,Guid desktop){
+  internal SpeechReviewPanel(SpeechGate gate,Guid desktop,bool fixedText=false){
    this.gate=gate;session=desktop;
-   Children.Add(toggle);Children.Add(status);
+   Children.Add(toggle);
+   if(gate.HasDiscord){
+    Children.Add(discord);
+    discord.Click+=(s,e)=>{gate.SetDiscord(discord.IsChecked==true);Render();};
+    Children.Add(delivery);
+   }
+   Children.Add(status);
    notice=ButtonFor("",()=>{open=true;Render();});
    notice.HorizontalAlignment=HorizontalAlignment.Left;Children.Add(notice);
    var frame=new Border{Background=Paint("#203249"),CornerRadius=new CornerRadius(10),Child=card,Margin=new Thickness(0,6,0,4)};
@@ -38,9 +46,9 @@ namespace WhaleDesk {
    card.Children.Add(details);card.Children.Add(body);card.Children.Add(editor);
    card.Children.Add(actions);card.Children.Add(editing);
    actions.Children.Add(ButtonFor("拒絕",()=>{gate.Reject(view);Render();}));
-   actions.Children.Add(ButtonFor("編輯",()=>{if(view==null)return;changing=true;editor.Text=view.Text;Render();editor.Focus();}));
+   if(!fixedText)actions.Children.Add(ButtonFor("編輯",()=>{if(view==null)return;changing=true;editor.Text=view.Text;Render();editor.Focus();}));
    actions.Children.Add(ButtonFor("收合",()=>{HideDraft();Render();}));
-   approve=ButtonFor("批准並模擬送至本機桌面",()=>{gate.Approve(view,session);Render();},true);
+   approve=ButtonFor("批准並模擬送至本機桌面",Approve,true);
    approve.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Enter)e.Handled=true;};
    actions.Children.Add(approve);
    editing.Children.Add(ButtonFor("取消編輯",()=>{changing=false;editor.Clear();Render();}));
@@ -52,6 +60,13 @@ namespace WhaleDesk {
    Loaded+=(s,e)=>{gate.Changed+=OnChange;Render();};
    Unloaded+=(s,e)=>{gate.Changed-=OnChange;HideDraft();};
    Render();
+  }
+  async void Approve(){
+   var shown=view;
+   if(shown==null||changing||!open)return;
+   if(shown.Address==null)gate.Approve(shown,session);
+   else await gate.ApproveDiscordAsync(shown,session).ConfigureAwait(false);
+   OnChange();
   }
   void OnChange(){
    if(Dispatcher.CheckAccess())Render();
@@ -67,13 +82,19 @@ namespace WhaleDesk {
    if(current==null||view!=null&&current.Id!=view.Id)HideDraft();
    if(current!=view&&changing){changing=false;editor.Clear();}
    toggle.IsChecked=gate.Enabled;
-   status.Text=gate.Status+"    ·    模擬送出 "+gate.Simulations+" 次    ·    提醒 "+gate.Notifications+" 次";
+   discord.IsChecked=gate.DiscordEnabled;
+   discord.IsEnabled=gate.Enabled;
+   delivery.Text=gate.DeliveryStatus??"";
+   delivery.Visibility=delivery.Text==""||delivery.Text==gate.Status?Visibility.Collapsed:Visibility.Visible;
+   actions.IsEnabled=editing.IsEnabled=!gate.Sending;
+   status.Text=gate.Status+(gate.HasDiscord?"":"    ·    模擬送出 "+gate.Simulations+" 次")+"    ·    提醒 "+gate.Notifications+" 次";
    notice.Content="待審 1 則    ›    開啟審核";
    notice.Visibility=current!=null&&!open?Visibility.Visible:Visibility.Collapsed;
    if(!open||current==null)return;
    view=current;
    ((Border)card.Parent).Visibility=Visibility.Visible;
-   details.Text=SpeechDraft.Source+"    →    "+SpeechDraft.Destination+"    ·    第 "+view.Version+" 版"+
+   approve.Content=view.Address==null?"批准並模擬送至本機桌面":"批准並送出 Discord 私訊";
+   details.Text=SpeechDraft.Source+"    →    "+view.Audience+"    ·    第 "+view.Version+" 版"+
     "\n生成 "+view.Generated.ToString("HH:mm:ss")+"    截止 "+view.Deadline.ToString("HH:mm:ss")+"    背景："+view.Background;
    body.Text=view.Text;
    editor.Visibility=editing.Visibility=changing?Visibility.Visible:Visibility.Collapsed;
