@@ -1,6 +1,6 @@
 param([string]$OutputPath = (Join-Path $PSScriptRoot 'WhaleDesk.exe'))
 $ErrorActionPreference='Stop'
-$framework='C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
+$framework=Join-Path ([Environment]::GetFolderPath('Windows')) 'Microsoft.NET\Framework64\v4.0.30319'
 $refs=@('System.dll','System.Core.dll','System.Security.dll','System.Xaml.dll','System.Net.Http.dll','System.Web.Extensions.dll','System.Drawing.dll','System.Windows.Forms.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll')|ForEach-Object {Join-Path $framework $_}
 $refs+=@('PresentationCore.dll','PresentationFramework.dll','WindowsBase.dll')|ForEach-Object {Join-Path "$framework\WPF" $_}
 $arguments=@('/nologo','/target:winexe','/platform:x64','/codepage:65001','/optimize+',('/out:'+$OutputPath))
