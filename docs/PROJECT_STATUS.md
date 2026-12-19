@@ -70,6 +70,13 @@
 | BH | `35834f5` | 建置和 Codex 測試依 Windows 系統資料夾定位 Framework64。三套共 270 項通過。 |
 | BI | `2a42e92` | 三套連線測試支援缺少先決條件時明列 SKIP 與嚴格模式。替身測試 14 項、嚴格模式 270 項通過。 |
 | BJ | `80da549` | 預設關閉的診斷暫存跨日時顯示日期，維持查詢順序。Hardening 156 項通過。 |
+| BK | `7027f47` | 精靈讀取圖示大小、儲存拖曳位置失敗時保留備援行為，Trace 只記固定文字。Hardening 163 項通過。 |
+| BL | `46f0661` | RAM 或磁碟容量無法取得時顯示「無法讀取」，保留真實剩餘 0 GB。Hardening 169 項通過。 |
+| BM | `c1b3922` | 區分 GPU 閒置和無有效讀值。專用記憶體缺少任一介面卡數值時不顯示合計。Hardening 182 項通過。 |
+| BN | `8634ec6` | CPU 取樣中斷即清除折線，恢復後從第二筆連續有效讀值重新繪製。Hardening 190 項通過。 |
+| BO | `2e19c23` | 關閉監控時等進行中的取樣結束再釋放計數器，避免阻塞使用者介面。Hardening 200 項通過。 |
+| BP | `394980b` | 釋放計數器失敗仍繼續清理，每批至多一則固定警告。引擎列舉失敗時捨棄不完整清單。Hardening 203 項通過。 |
+| BQ | `4642e59` | 監控更新失敗依權限、中斷、讀取失敗及其他錯誤顯示固定提示。先決條件 14、Codex 29、Startup 89、Hardening 207，共 339 項通過。 |
 
 本批未合併、未部署。[受限測試明細](RUN_TESTS_AUDIT.md#受限環境複驗)與[待真人驗收](CONNECTION_DIAGNOSTICS.md#待真人驗收)另列。
 
@@ -121,7 +128,7 @@
 | 開程式／一般遊戲捷徑 | 已實作 | 程式目錄、額外 exe、允許的 Steam／Epic URI；排除命令殼、安裝器等；同名要選擇 | LocalTools.cs:115,121,122,198 |
 | 程式真的啟動的驗證 | 部分實作 | 區分已提交、程序、啟動器、遊戲視窗；有 PID／開始時間／路徑證據；無法保證遊戲已登入、載入主畫面或可玩 | LocalTools.cs:163；LaunchFlow.cs:9 |
 | 找不到程式／檔案時求助 | 已實作 | 結構化待補資訊；本機模型整理追問；使用者提供正確位置後先核對候選再接續 | OperationHelp.cs；SundayRuntime.cs |
-| 系統監控 | 已實作 | CPU、RAM、磁碟、Sunday 記憶體、GPU 最忙引擎及專用顯存合計，約 2 秒更新；不是溫度／風扇／功耗監控 | SystemMonitor.cs:28,31,48 |
+| 系統監控 | 已實作 | CPU、RAM、磁碟、Sunday 記憶體、GPU 最忙引擎及專用顯存合計，約 2 秒更新。讀取失敗與真實零值分開顯示。未涵蓋溫度、風扇或功耗。 | SystemMonitor.cs 的 MonitorCapacity、MonitorSamples、CounterLifetime |
 | 權限開關、單次核准、稽核 | 已實作 | 唯讀、腳本與知識庫開關、緊急停止、內容 fingerprint、操作來源；不等於通用管理員代理 | SafetyPolicy.cs；SecurePanels.cs |
 | 本機 Python 執行／開發 | 已實作 | 隔離、無網路、受限輸入副本、結果與失敗保存；不是任意主機 PowerShell 或套件安裝工具 | SandboxRunner.cs:19；WorkService.cs:14 |
 | 工作檔寫入、版本與匯出 | 已實作 | 專用 Workspace/Projects、文字格式、寫入核對、版本副本；輸出匯出另核對目標 | WorkService.cs:25 |
