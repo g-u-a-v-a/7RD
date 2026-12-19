@@ -9,6 +9,23 @@ using Microsoft.Win32;
 
 namespace WhaleDesk {
  internal enum LoadState { Unknown, Loaded, Unloaded, Missing, Timeout, Unavailable }
+ // Each settings window owns one instance. All callbacks run on its dispatcher.
+ internal sealed class CatalogChecks {
+  object current;
+  internal void Invalidate(){current=null;}
+  internal async Task Run(Func<Task<List<string>>> read,Action<List<string>> apply,Action<Exception> failed){
+   var request=new object();
+   current=request;
+   try{
+    var models=await read();
+    if(current==request)apply(models);
+   }catch(Exception error){
+    if(current==request)failed(error);
+   }finally{
+    if(current==request)current=null;
+   }
+  }
+ }
  internal sealed class DiagnosticHistory {
   readonly Queue<KeyValuePair<DateTime,LoadState>> entries=new Queue<KeyValuePair<DateTime,LoadState>>();
   internal bool Enabled{get;private set;}

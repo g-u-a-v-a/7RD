@@ -271,7 +271,9 @@ namespace WhaleDesk {
    var row=new StackPanel{Orientation=Orientation.Horizontal};var check=new Button{Content="檢查連線",Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,0,8,10)};var start=new Button{Content="載入模型並連線",Padding=new Thickness(10,6,10,6),VerticalAlignment=VerticalAlignment.Top};row.Children.Add(check);row.Children.Add(start);
    var details=new Button{Content="連線診斷",Padding=new Thickness(10,6,10,6),Margin=new Thickness(8,0,0,10)};
    var history=new DiagnosticHistory();
-   w.Closed+=(s,e)=>history.Enable(false);
+   var checks=new CatalogChecks();
+   address.TextChanged+=(s,e)=>checks.Invalidate();
+   w.Closed+=(s,e)=>{checks.Invalidate();history.Enable(false);};
    details.Click+=async(s,e)=>{
     details.IsEnabled=false;
     try{
@@ -290,14 +292,13 @@ namespace WhaleDesk {
    row.Children.Add(details);p.Children.Add(row);p.Children.Add(info);
    check.Click+=async(s,e)=>{
     string endpoint=address.Text;
-    try{
-     var list=await client.Models(endpoint);
+    await checks.Run(()=>client.Models(endpoint),list=>{
      string selected=model.Text;model.ItemsSource=list;model.Text=list.Contains(selected)?selected:list.FirstOrDefault();
      info.Text=list.Count+" 個模型可選。";diagnostics.Record("設定測試已連線 · "+info.Text,DateTime.Now);
-    }catch(Exception ex){
+    },ex=>{
      diagnostics.Record("設定測試無法取得模型清單",DateTime.Now);
      info.Text=ManualDiagnostics.CatalogFailure(endpoint,ex);
-    }
+    });
    };
    Action saveValues=()=>{string endpoint=LocalClient.Base(address.Text);if(String.IsNullOrWhiteSpace(model.Text))throw new Exception("請填入模型名稱。");host.Settings.Endpoint=endpoint;host.Settings.Model=model.Text.Trim();host.Settings.AutoStartModel=auto.IsChecked==true;Storage.SaveSettings(host.Settings);WindowsStartup.SetEnabled(login.IsChecked==true);};
    start.Click+=async(s,e)=>{try{saveValues();w.Close();await PrepareConnection();}catch(Exception ex){info.Text=ex.Message;}};

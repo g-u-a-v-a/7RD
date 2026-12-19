@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -503,6 +504,40 @@ class HardeningTests {
  sealed class UnreadableMessage:IOException {
   public override string Message{get{throw new InvalidOperationException("unexpected exception message access");}}
  }
+ static async Task CatalogOrdering(){
+  var checks=new CatalogChecks();
+  var updates=new List<string>();
+  Action<List<string>> apply=models=>updates.Add(models.Single());
+  Action<Exception> failed=error=>updates.Add("failed");
+  foreach(bool lateError in new[]{false,true}){
+   updates.Clear();
+   var old=new TaskCompletionSource<List<string>>();
+   var first=checks.Run(()=>old.Task,apply,failed);
+   await checks.Run(()=>Task.FromResult(new List<string>{"latest"}),apply,failed);
+   if(lateError)old.SetException(new UnreadableMessage());else old.SetResult(new List<string>{"old"});
+   await first;
+   Check(updates.SequenceEqual(new[]{"latest"}),"new catalog result survives late completion, fault="+lateError);
+   updates.Clear();
+   var obsolete=new TaskCompletionSource<List<string>>();
+   var ignored=checks.Run(()=>obsolete.Task,apply,failed);
+   checks.Invalidate();
+   if(lateError)obsolete.SetException(new UnreadableMessage());else obsolete.SetResult(new List<string>{"old"});
+   await ignored;
+   Check(updates.Count==0,"address edit or window close drops pending catalog callback, fault="+lateError);
+  }
+  var older=new TaskCompletionSource<List<string>>();
+  var newer=new TaskCompletionSource<List<string>>();
+  var early=checks.Run(()=>older.Task,apply,failed);
+  var recent=checks.Run(()=>newer.Task,apply,failed);
+  older.SetResult(new List<string>{"old"});
+  await early;
+  Check(updates.Count==0&&!recent.IsCompleted,"old completion cannot clear a newer in-flight check");
+  newer.SetException(new UnreadableMessage());
+  await recent;
+  Check(updates.SequenceEqual(new[]{"failed"}),"current catalog failure delivered once");
+  await checks.Run(()=>Task.FromResult(new List<string>{"recovered"}),apply,failed);
+  Check(updates.SequenceEqual(new[]{"failed","recovered"}),"new check recovers after failure");
+ }
  static void Diagnostics(){
   const string endpoint="http://127.0.0.1:23456";
   foreach(string badAddress in new[]{null,"","http://example.invalid/private","http://localhost:1234/?fixture-secret"}){
@@ -587,6 +622,7 @@ class HardeningTests {
    ClosedConnection().GetAwaiter().GetResult();
    CodexResponses().GetAwaiter().GetResult();
    CounterClosing().GetAwaiter().GetResult();
+   CatalogOrdering().GetAwaiter().GetResult();
    BrokenDiagnostics();Worker();PetSettings();Capacity();CliMetadata();Diagnostics();Registry();RegionalFormats();
    var run=Http();
    if(Task.WhenAny(run,Task.Delay(45000)).GetAwaiter().GetResult()!=run)throw new TimeoutException("Loopback fixture timed out");
