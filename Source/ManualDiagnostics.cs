@@ -9,6 +9,27 @@ using Microsoft.Win32;
 
 namespace WhaleDesk {
  internal enum LoadState { Unknown, Loaded, Unloaded, Missing, Timeout, Unavailable }
+ internal sealed class DiagnosticHistory {
+  readonly Queue<KeyValuePair<DateTime,LoadState>> entries=new Queue<KeyValuePair<DateTime,LoadState>>();
+  internal bool Enabled{get;private set;}
+  internal void Enable(bool enabled){
+   Enabled=enabled;
+   if(!enabled)entries.Clear();
+  }
+  internal void Record(DateTime time,LoadState state){
+   if(!Enabled)return;
+   if(entries.Count==5)entries.Dequeue();
+   entries.Enqueue(new KeyValuePair<DateTime,LoadState>(time,state));
+  }
+  internal string Display(){
+   if(!Enabled)return "";
+   string text="\n\n手動診斷紀錄（本機時間，僅本次設定視窗）";
+   if(entries.Count==0)return text+"\n下次查詢開始記錄。";
+   foreach(var entry in entries)
+    text+="\n"+entry.Key.ToString("HH:mm:ss",System.Globalization.CultureInfo.InvariantCulture)+"  "+ManualDiagnostics.Label(entry.Value);
+   return text;
+  }
+ }
  internal static class ManualDiagnostics {
   static string Field(object item,string key){
    var row=item as Dictionary<string,object>;object value;
@@ -76,8 +97,7 @@ namespace WhaleDesk {
    if(error is System.IO.IOException)return "FAILED IO";
    return "FAILED other";
   }
-  internal static string Summary(string model,LoadState state){
-   string name=KnownModel(model)??"（自訂或未設定，已隱藏）";
+  internal static string Label(LoadState state){
    string label;
    switch(state){
     case LoadState.Loaded:label="已載入";break;
@@ -87,21 +107,30 @@ namespace WhaleDesk {
     case LoadState.Unavailable:label="無法取得本機清單";break;
     default:label="無法判定";break;
    }
-   return Versions()+"\nLM Studio  "+name+"\n載入狀態  "+label;
+   return label;
   }
-  internal static void Show(Window owner,string summary,string local){
+  internal static string Summary(string model,LoadState state){
+   string name=KnownModel(model)??"（自訂或未設定，已隱藏）";
+   return Versions()+"\nLM Studio  "+name+"\n載入狀態  "+Label(state);
+  }
+  internal static void Show(Window owner,string summary,string local,DiagnosticHistory history){
    var dialog=new Window{Owner=owner,Title="連線診斷",Width=550,Height=490,WindowStartupLocation=WindowStartupLocation.CenterOwner};
-   dialog.Content=Content(summary,local,Clipboard.SetText);
+   dialog.Content=Content(summary,local,Clipboard.SetText,history);
    dialog.ShowDialog();
   }
-  internal static DockPanel Content(string summary,string local,Action<string> write){
+  internal static DockPanel Content(string summary,string local,Action<string> write,DiagnosticHistory history){
    var panel=new DockPanel{Margin=new Thickness(18)};
    var copy=new Button{Content="複製診斷文字",Padding=new Thickness(12,6,12,6),HorizontalAlignment=HorizontalAlignment.Left};
    DockPanel.SetDock(copy,Dock.Bottom);panel.Children.Add(copy);
    var status=new TextBlock{Text="只複製上方摘要，略過路徑和自訂模型名稱。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,10,0,10)};
    DockPanel.SetDock(status,Dock.Bottom);panel.Children.Add(status);
-   panel.Children.Add(new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=new TextBlock{TextWrapping=TextWrapping.Wrap,
-    Text=summary+"\n\n僅供本機查看（不複製）\n"+local,Padding=new Thickness(10)}});
+   var toggle=new CheckBox{IsChecked=history.Enabled,Content=new TextBlock{Text="暫存接下來的診斷時間與狀態（最多 5 筆，取消勾選或關閉設定即清空）",TextWrapping=TextWrapping.Wrap}};
+   DockPanel.SetDock(toggle,Dock.Bottom);panel.Children.Add(toggle);
+   string text=summary+"\n\n僅供本機查看（不複製）\n"+local;
+   var body=new TextBlock{TextWrapping=TextWrapping.Wrap,Text=text+history.Display(),Padding=new Thickness(10)};
+   RoutedEventHandler update=(s,e)=>{history.Enable(toggle.IsChecked==true);body.Text=text+history.Display();};
+   toggle.Checked+=update;toggle.Unchecked+=update;
+   panel.Children.Add(new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=body});
    copy.Click+=(s,e)=>{
     try{write(summary);status.Text="已複製診斷摘要。";}
     catch(Exception){status.Text="剪貼簿無法使用，請稍後再試。";}

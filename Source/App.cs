@@ -254,14 +254,20 @@ namespace WhaleDesk {
    var info=new TextBlock{Text="支援 Qwen 9B Q4 與原本的 35B Q3 自動載入。模型已載入時沿用；不會自動卸載其他模型。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)};
    var row=new StackPanel{Orientation=Orientation.Horizontal};var check=new Button{Content="檢查連線",Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,0,8,10)};var start=new Button{Content="載入模型並連線",Padding=new Thickness(10,6,10,6),VerticalAlignment=VerticalAlignment.Top};row.Children.Add(check);row.Children.Add(start);
    var details=new Button{Content="連線診斷",Padding=new Thickness(10,6,10,6),Margin=new Thickness(8,0,0,10)};
+   var history=new DiagnosticHistory();
+   w.Closed+=(s,e)=>history.Enable(false);
    details.Click+=async(s,e)=>{
     details.IsEnabled=false;
     try{
      string selected=model.Text,endpoint=address.Text;
      var probe=ManualDiagnostics.Read(endpoint,selected);
      string report=await Task.Run(()=>diagnostics.Open(()=>CodexConnection.FindCli(true)));
-     string summary=ManualDiagnostics.Summary(selected,await probe);
-     if(w.IsVisible)ManualDiagnostics.Show(w,summary,"本次查詢模型  "+selected+"\n"+report);
+     var state=await probe;
+     string summary=ManualDiagnostics.Summary(selected,state);
+     if(w.IsVisible){
+      history.Record(DateTime.Now,state);
+      ManualDiagnostics.Show(w,summary,"本次查詢模型  "+selected+"\n"+report,history);
+     }
     }catch(Exception){info.Text="無法顯示診斷，請稍後再試。";
     }finally{details.IsEnabled=true;}
    };

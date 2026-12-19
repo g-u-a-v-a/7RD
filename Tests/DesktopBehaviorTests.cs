@@ -17,22 +17,41 @@ class DesktopBehaviorTests {
   const string privateValue="fixture-token";
   var summary=ManualDiagnostics.Summary(privateValue,LoadState.Loaded);
   int calls=0;string value=null;
+  var history=new DiagnosticHistory();
+  var time=new DateTime(2026,12,20,7,1,0);
+  history.Record(time,LoadState.Missing);
   var panel=ManualDiagnostics.Content(summary,privateValue,text=>{
    if(++calls==1)throw new IOException(privateValue);
    value=text;
-  });
+  },history);
   var copy=panel.Children.OfType<Button>().Single();
   var status=panel.Children.OfType<TextBlock>().Single();
-    status.Measure(new Size(Double.PositiveInfinity,Double.PositiveInfinity));
-    double singleLine=status.DesiredSize.Height;
-    status.Measure(new Size(150,Double.PositiveInfinity));
-    Check(status.DesiredSize.Height>singleLine,"narrow diagnostics wrap the clipboard privacy notice");
+  status.Measure(new Size(Double.PositiveInfinity,Double.PositiveInfinity));
+  double singleLine=status.DesiredSize.Height;
+  status.Measure(new Size(150,Double.PositiveInfinity));
+  Check(status.DesiredSize.Height>singleLine,"narrow diagnostics wrap the clipboard privacy notice");
   var body=panel.Children.OfType<ScrollViewer>().Single().Content as TextBlock;
   Check(calls==0&&body.Text.Contains(privateValue)&&!summary.Contains(privateValue),"manual report is visible but cannot copy local fields via text selection");
   copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
   Check(calls==1&&value==null&&status.Text.Contains("無法使用")&&!status.Text.Contains(privateValue),"busy clipboard reports a fixed message");
   copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
   Check(calls==2&&value==summary&&status.Text.Contains("已複製"),"retry writes only the approved summary");
+  var toggle=panel.Children.OfType<CheckBox>().Single();
+  Check(toggle.IsChecked==false&&history.Display()=="","history defaults off");
+  toggle.IsChecked=true;
+  Check(history.Enabled&&!history.Display().Contains("07:01:00"),"enabling does not capture earlier probes");
+  for(int i=1;i<=6;i++)history.Record(time.AddSeconds(i),LoadState.Timeout);
+  var next=ManualDiagnostics.Content(summary,privateValue,text=>value=text,history);
+  var nextBody=(TextBlock)next.Children.OfType<ScrollViewer>().Single().Content;
+  var nextToggle=next.Children.OfType<CheckBox>().Single();
+  Check(nextToggle.IsChecked==true&&!nextBody.Text.Contains("07:01:01")&&Enumerable.Range(2,5).All(i=>nextBody.Text.Contains("07:01:0"+i+"  查詢逾時")),"next dialog shows only five most recent timestamps and states");
+  value=null;
+  next.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  Check(value==summary&&!value.Contains("07:01:"),"history stays out of clipboard");
+  nextToggle.IsChecked=false;
+  Check(!history.Enabled&&!nextBody.Text.Contains("07:01:"),"disabling clears displayed history immediately");
+  nextToggle.IsChecked=true;
+  Check(!history.Display().Contains("07:01:")&&!new DiagnosticHistory().Enabled,"cleared entries cannot return in this or another settings session");
  }
  [STAThread] static void Main(string[] args){
   Storage.Root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"TestData-"+Guid.NewGuid().ToString("N"));
