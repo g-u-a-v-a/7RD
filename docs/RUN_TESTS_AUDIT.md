@@ -43,6 +43,10 @@
 
 ## 受限環境複驗
 
+完整驗收時，對 Run-Tests、Run-SandboxTests 和 Run-SecureFeatureTests 指定 `-RequireComplete`。任一報表出現 SKIP，腳本會在輸出結果後以非零退出碼結束。未指定時維持預設行為，略過項目仍會列出。Run-AwayTests 預設完整執行，請勿加上 `-RestrictedEnvironment`。受限模式會將略過原因寫入 AwayProcessTests.txt，避免沿用舊結果。
+
+AF 驗證涵蓋上述三支腳本的預設及完整模式，共 6 組。缺少 Python 或 HKCU 寫入權限時分別回傳 0 與 1。另以 Run-Tests 指定 `-TestNames ProtocolTests -RequireComplete`，11 項通過，退出碼 0。
+
 2026-12-20，R 至 V。以下為各腳本最後一次執行結果。退出碼 0 仍須查看 SKIP 行，略過項目不計入通過數。
 
 | 腳本 | 通過 | 待補驗 |

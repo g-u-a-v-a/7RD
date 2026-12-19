@@ -29,8 +29,8 @@
 - [ ] 使用既有離線、未載入、已載入狀態核對 LM Studio，確認診斷不會啟動模型或改變送出按鈕。
 - [ ] 在可覆寫剪貼簿的測試桌面，以合成自訂名稱確認複製結果沒有路徑、網址、自訂名稱、對話、日記或憑證，並檢查剪貼簿忙碌提示。
 - [ ] 在隔離副本檢查 startup.log，確認新記錄不含自訂模型名稱與例外訊息，寫入恢復後提示消失。
-- [ ] 在具備隔離 Python 的測試副本執行 Sandbox 與 SecureFeature，確認沒有 SKIP。
-- [ ] 在允許寫入測試機碼的隔離帳戶執行 Run-Tests，核對登入啟動原值不變。
+- [ ] 在具備隔離 Python 的測試副本執行 Run-SandboxTests 與 Run-SecureFeatureTests，兩者均加上 `-RequireComplete`，確認沒有 SKIP。
+- [ ] 在允許寫入測試機碼的隔離帳戶執行 `Run-Tests.ps1 -RequireComplete`，核對登入啟動原值不變。
 - [ ] 在允許工作排程器、WMI 與工作脫離的測試機，執行不帶受限參數的 Run-AwayTests，確認排程器探測與子程序測試完整通過。詳見[受限環境複驗](RUN_TESTS_AUDIT.md#受限環境複驗)。
 
 本批未合併、未部署，未測真實服務、登入或 Discord 實際傳送。
