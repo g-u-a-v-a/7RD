@@ -61,6 +61,9 @@
 | AY | `2cfd3f5` | 查詢狀態時，CLI 或 API 回傳後檢查取消，避免回報過期狀態。Startup 56 項通過。 |
 | AZ | `3014c7d` | 查詢模型目錄或服務狀態期間取消，停止後續啟動提示。Startup 58 項通過。 |
 | BA | `6f7f7ac` | 初次模型檢查失敗進入復原流程時只寫固定 Trace 警告。Startup 61、Hardening 142 項通過。 |
+| BB | `4d6cd48` | 四種無法解析的 CLI 清單維持離線，取消優先且可再次查詢。Startup 73 項通過。 |
+| BC | `efae15b` | 驗證 API 逾時、取消與 I/O 失敗後的唯讀復原。Startup 82 項通過。 |
+| BD | `6b50ca2` | Codex 啟動入口先檢查取消與已釋放狀態，避免寫設定或啟動 CLI。Hardening 145 項通過。 |
 
 本批未合併、未部署。[受限測試明細](RUN_TESTS_AUDIT.md#受限環境複驗)與[待真人驗收](CONNECTION_DIAGNOSTICS.md#待真人驗收)另列。
 
