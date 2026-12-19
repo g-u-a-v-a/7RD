@@ -110,8 +110,10 @@ namespace WhaleDesk {
    token.ThrowIfCancellationRequested();
    try{
     var models=ParseModels(await runtime.Run(new[]{"ps","--json"},12,token));
+    token.ThrowIfCancellationRequested();
     var state=runtime is StartupRuntime?await StartupRuntime.Probe(settings.Endpoint,settings.Model,token):
      await runtime.ApiHasModel(settings.Endpoint,settings.Model,token)?LocalStatus.Ready:LocalStatus.Offline;
+    token.ThrowIfCancellationRequested();
     return state==LocalStatus.Ready&&!models.Any(m=>m.identifier==settings.Model)?LocalStatus.NotLoaded:state;
    }catch(OperationCanceledException){token.ThrowIfCancellationRequested();return LocalStatus.TimedOut;}
    catch(TimeoutException){token.ThrowIfCancellationRequested();return LocalStatus.TimedOut;}

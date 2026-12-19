@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 using WhaleDesk;
 
 class FakeStartup:IStartupRuntime {
- public Action BeforeList;
+ public Action BeforeList,BeforeApiResult;
  public int ApiCalls,ReadyOnCall;
  public readonly List<int> Delays=new List<int>();
  public List<string[]> Calls=new List<string[]>();public bool Loaded,Api,Server,Missing,BackendDown,ApiNever,AfterLoadAbsent,Ambiguous;public bool CancelLoad,FailLoad;public int Port=1234,BackendStarts;public string Id=ModelStartup.Identifier,Path=ModelStartup.ModelPath,CatalogPath=ModelStartup.ModelPath,CatalogKey="qwen3.5-35b-a3b";
@@ -22,7 +22,7 @@ class FakeStartup:IStartupRuntime {
   return Task.FromResult(result);
  }
  public Task StartBackend(CancellationToken token){token.ThrowIfCancellationRequested();BackendStarts++;BackendDown=false;return Task.FromResult(true);}
- public Task<bool> ApiHasModel(string endpoint,string id,CancellationToken token){token.ThrowIfCancellationRequested();ApiCalls++;return Task.FromResult(!ApiNever&&(Api||(ReadyOnCall>0&&ApiCalls>=ReadyOnCall)));}
+ public Task<bool> ApiHasModel(string endpoint,string id,CancellationToken token){token.ThrowIfCancellationRequested();ApiCalls++;if(BeforeApiResult!=null)BeforeApiResult();return Task.FromResult(!ApiNever&&(Api||(ReadyOnCall>0&&ApiCalls>=ReadyOnCall)));}
  public Task Delay(int ms,CancellationToken token){token.ThrowIfCancellationRequested();Delays.Add(ms);return Task.FromResult(true);}
  public bool Did(string prefix){return Calls.Any(c=>String.Join(" ",c).StartsWith(prefix,StringComparison.Ordinal));}
 }
@@ -93,6 +93,15 @@ class StartupTests {
    }
   }
   inspect.BeforeList=null;
+  foreach(bool available in new[]{true,false}){
+   using(var caller=new CancellationTokenSource()){
+    var probe=new FakeStartup{Loaded=true,Api=available,BeforeApiResult=caller.Cancel};
+    bool cancelledAtResult=false;
+    try{await new ModelStartup(probe).CheckStatus(settings,caller.Token);}
+    catch(OperationCanceledException error){cancelledAtResult=error.CancellationToken==caller.Token;}
+    Check(cancelledAtResult&&probe.ApiCalls==1,"cancelled status ignores late API result: "+available);
+   }
+  }
   foreach(bool preCancelled in new[]{true,false}){
    using(var stop=new CancellationTokenSource()){
     if(preCancelled)stop.Cancel();
