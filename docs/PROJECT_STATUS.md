@@ -30,6 +30,12 @@
 | T | `1dcdd25` | Away 加上選用的受限模式，通過 123 項。完整模式仍須驗收。 |
 | U | `fd2c11a` | LM Studio 預先取消、精確名稱及異常清單測試，Hardening 通過 111 項。 |
 | V | `4f5169f` | Codex 搜尋遇到無效 PATH 項目時只記錄固定警告。Hardening 113、Codex 29 項通過。 |
+| W | `8c713cf` | 補列受限腳本的略過明細及待真人驗收項目。 |
+| X | `6074d6a` | 驗證模型載入判斷不受清單順序影響，異常項目阻止誤判。Hardening 122 項通過。 |
+| Y | `5de5f63` | 驗證 Codex 未啟動及關閉後的呼叫與取消。Hardening 128 項通過。 |
+| Z | `7b23e13` | 驗證 LM Studio 拒絕重新導向及逾時、取消後恢復。Hardening 131 項通過。 |
+| AA | `acbc6b0` | 窄視窗下複製範圍提示自動換行。DesktopBehavior 11 項通過。 |
+| AB | `d57382e` | 手動診斷紀錄預設關閉，開啟後僅在本次設定視窗內保留最近 5 筆時間與狀態。DesktopBehavior 17、Hardening 131 項通過。 |
 
 本批未合併、未部署。[受限測試明細](RUN_TESTS_AUDIT.md#受限環境複驗)與[待真人驗收](CONNECTION_DIAGNOSTICS.md#待真人驗收)另列。
 
