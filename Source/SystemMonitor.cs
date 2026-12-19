@@ -25,6 +25,36 @@ namespace WhaleDesk {
   internal string RamText{get{return Valid?((total-available)/1073741824.0).ToString("0.0")+" / "+(total/1073741824.0).ToString("0.0")+" GB":"無法讀取";}}
   internal string DiskText{get{return Valid?"剩餘 "+(available/1073741824.0).ToString("0.0")+" GB":"無法讀取";}}
  }
+ internal static class MonitorSamples {
+  static bool Valid(double value){return value>=0&&!Double.IsInfinity(value);}
+  internal static double Busiest<T>(IEnumerable<T> counters,Func<T,string> name,Func<T,double> read){
+   var usage=new Dictionary<string,double>();
+   foreach(var counter in counters){
+    try{
+     string key=Regex.Replace(name(counter),@"^pid_\d+_","");
+     double value=read(counter),previous;
+     if(!Valid(value))continue;
+     usage.TryGetValue(key,out previous);
+     usage[key]=previous+value;
+    }catch(Exception){continue;} // A process may exit between enumeration and sampling.
+   }
+   return usage.Count==0?-1:Math.Min(100,usage.Values.Max());
+  }
+  internal static double Dedicated<T>(IEnumerable<T> counters,Func<T,double> read,bool complete){
+   // The display promises a total across adapters. Never show a partial sum.
+   if(!complete)return -1;
+   double sum=0;
+   bool sampled=false;
+   foreach(var counter in counters){
+    double value;
+    try{value=read(counter);}catch(Exception){return -1;}
+    if(!Valid(value))return -1;
+    sum+=value;
+    sampled=true;
+   }
+   return sampled&&Valid(sum)?sum:-1;
+  }
+ }
  public class SystemMonitor:UserControl {
   [StructLayout(LayoutKind.Sequential)]class Memory {public uint length=(uint)Marshal.SizeOf(typeof(Memory));public uint load;public ulong total,available,totalPage,availablePage,totalVirtual,availableVirtual,extended;}
   [DllImport("kernel32.dll",SetLastError=true)]static extern bool GlobalMemoryStatusEx([In,Out]Memory memory);
@@ -41,12 +71,16 @@ namespace WhaleDesk {
   void AddCard(Grid grid,int r,int c,string title,out TextBlock value,out ProgressBar bar){var p=new StackPanel();p.Children.Add(new TextBlock{Text=title,Foreground=Brushes.Wheat,FontSize=12});value=new TextBlock{Text="採樣中…",Foreground=Brushes.White,FontSize=18,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,10)};p.Children.Add(value);bar=new ProgressBar{Minimum=0,Maximum=100,Height=5,Foreground=Brushes.PaleGoldenrod,Background=new SolidColorBrush(Color.FromRgb(58,57,78))};p.Children.Add(bar);var b=new Border{Child=p,Background=new SolidColorBrush(Color.FromRgb(35,39,63)),CornerRadius=new CornerRadius(12),Padding=new Thickness(14),Margin=new Thickness(6)};Grid.SetRow(b,r);Grid.SetColumn(b,c);grid.Children.Add(b);}
   void Counters(){try{if(cpu==null)cpu=new PerformanceCounter("Processor","% Processor Time","_Total");}catch{}
    if(sample%15!=0)return;foreach(var p in gpu.Concat(vram))p.Dispose();gpu.Clear();vram.Clear();try{foreach(string name in new PerformanceCounterCategory("GPU Engine").GetInstanceNames())gpu.Add(new PerformanceCounter("GPU Engine","Utilization Percentage",name));}catch{}
-   try{foreach(string name in new PerformanceCounterCategory("GPU Adapter Memory").GetInstanceNames())vram.Add(new PerformanceCounter("GPU Adapter Memory","Dedicated Usage",name));}catch{}
+   try{
+    foreach(string name in new PerformanceCounterCategory("GPU Adapter Memory").GetInstanceNames())vram.Add(new PerformanceCounter("GPU Adapter Memory","Dedicated Usage",name));
+    adaptersComplete=true;
+   }catch(Exception){adaptersComplete=false;}
   }
+  bool adaptersComplete;
   class Snapshot {public double Cpu=-1,Gpu=-1,Vram=-1;public MonitorCapacity Ram,Disk;public double AppMemory;}
   Snapshot Read(){Counters();var result=new Snapshot();try{if(cpu!=null)result.Cpu=cpu.NextValue();}catch{}var memory=new Memory();if(GlobalMemoryStatusEx(memory))result.Ram=new MonitorCapacity(memory.total,memory.available);
-   var usage=new Dictionary<string,double>();foreach(var counter in gpu){try{string key=Regex.Replace(counter.InstanceName,@"^pid_\d+_","");if(!usage.ContainsKey(key))usage[key]=0;usage[key]+=counter.NextValue();}catch{}}if(usage.Count>0)result.Gpu=Math.Min(100,usage.Values.Max());
-   if(vram.Count>0){result.Vram=0;foreach(var counter in vram)try{result.Vram+=counter.NextValue();}catch{}}
+   result.Gpu=MonitorSamples.Busiest(gpu,c=>c.InstanceName,c=>c.NextValue());
+   result.Vram=MonitorSamples.Dedicated(vram,c=>c.NextValue(),adaptersComplete);
    result.Disk=MonitorCapacity.Disk(()=>{
     var drive=new DriveInfo(Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows)));
     return new MonitorCapacity(checked((ulong)drive.TotalSize),checked((ulong)drive.AvailableFreeSpace));

@@ -205,6 +205,19 @@ class HardeningTests {
   }
  }
  static void Capacity(){
+  var engines=new[]{"pid_1_render","pid_2_render","pid_3_copy"};
+  Check(MonitorSamples.Busiest(engines,n=>n,n=>n.EndsWith("copy")?40:30)==60,"combine processes per engine before choosing the busiest");
+  Check(MonitorSamples.Busiest(engines,n=>n,n=>80)==100,"combined engine usage caps at 100");
+  Check(MonitorSamples.Busiest(engines,n=>n,n=>{throw new UnreadableMessage();})==-1,"failed engine samples are unavailable");
+  Check(MonitorSamples.Busiest(engines,n=>n,n=>{if(n.EndsWith("copy"))return 0;throw new IOException();})==0,"a valid idle engine survives vanished processes");
+  Check(MonitorSamples.Dedicated(new double[0],v=>v,true)==-1,"absent adapters have no total");
+  Check(MonitorSamples.Dedicated(new[]{0,0},v=>v,true)==0,"idle adapters report a real zero");
+  Check(MonitorSamples.Dedicated(new[]{3},v=>v,false)==-1,"incomplete enumeration cannot report an adapter total");
+  Check(MonitorSamples.Dedicated(new[]{3,7},v=>v,true)==10,"dedicated memory sums adapters");
+  Check(MonitorSamples.Dedicated(new[]{3,7},v=>{if(v==7)throw new UnreadableMessage();return v;},true)==-1,"partial adapter total is unavailable");
+  foreach(double bad in new[]{-1.0,Double.NaN,Double.PositiveInfinity,Double.NegativeInfinity}){
+   Check(MonitorSamples.Busiest(engines,n=>n,n=>bad)==-1&&MonitorSamples.Dedicated(new[]{1.0,bad},v=>v,true)==-1,"invalid GPU counter rejected: "+bad);
+  }
   const ulong gb=1073741824;
   var missing=default(MonitorCapacity);
   Check(missing.RamText=="無法讀取"&&missing.DiskText=="無法讀取"&&missing.Percent==0,"missing capacity is not zero GB");
