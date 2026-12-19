@@ -204,6 +204,28 @@ class HardeningTests {
    Check(disposedStart&&!connection.IsAlive,"disposed Codex connection cannot start again");
   }
  }
+ static void PetSettings(){
+  using(var listener=new WarningCapture()){
+   System.Diagnostics.Trace.Listeners.Add(listener);
+   try{
+    Check(PetPreferences.Height(()=>16)==24&&PetPreferences.Height(()=>-1)==24&&PetPreferences.Height(()=>null)==24,"pet icon size retains lower bound and null behavior");
+    Check(PetPreferences.Height(()=>256)==384&&PetPreferences.Height(()=>Int32.MaxValue)==384,"pet icon size retains upper bound");
+    Check(PetPreferences.Height(()=>"52")==78&&!listener.Received.Task.IsCompleted,"valid desktop icon setting scales without warnings");
+    Check(PetPreferences.Height(()=>"fixture-secret")==72&&listener.Received.Task.IsCompleted&&listener.Received.Task.Result=="Sunday pet: icon size unavailable","bad icon setting falls back without revealing its value");
+    Check(PetPreferences.Height(()=>{throw new UnreadableMessage();})==72,"inaccessible icon setting retains default height");
+   }finally{System.Diagnostics.Trace.Listeners.Remove(listener);}
+  }
+  using(var listener=new WarningCapture()){
+   System.Diagnostics.Trace.Listeners.Add(listener);
+   try{
+    int saves=0;
+    PetPreferences.SavePosition(()=>saves++);
+    Check(saves==1&&!listener.Received.Task.IsCompleted,"successful drag save is silent");
+    PetPreferences.SavePosition(()=>{saves++;throw new UnreadableMessage();});
+    Check(saves==2&&listener.Received.Task.IsCompleted&&listener.Received.Task.Result=="Sunday pet: position save failed","failed drag save warns once without reading exception text or retrying");
+   }finally{System.Diagnostics.Trace.Listeners.Remove(listener);}
+  }
+ }
  static void Worker(){
   using(var buffer=new StringWriter())
   using(var capture=new System.Diagnostics.TextWriterTraceListener(buffer)){
@@ -363,7 +385,7 @@ class HardeningTests {
    }
    ClosedConnection().GetAwaiter().GetResult();
    CodexResponses().GetAwaiter().GetResult();
-   Worker();CliMetadata();Diagnostics();Registry();
+   Worker();PetSettings();CliMetadata();Diagnostics();Registry();
    var run=Http();
    if(Task.WhenAny(run,Task.Delay(45000)).GetAwaiter().GetResult()!=run)throw new TimeoutException("Loopback fixture timed out");
    run.GetAwaiter().GetResult();return 0;

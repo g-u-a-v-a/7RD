@@ -1,3 +1,4 @@
+#define TRACE
 using System;
 using System.IO;
 using System.Text;
@@ -120,16 +121,31 @@ namespace WhaleDesk {
   public void Quit(){Quitting=true;Tasks.Dispose();Chat.Cancel();Pet.Stop();Application.Current.Shutdown();}
   public void Dispose(){if(Schedule!=null)Schedule.Dispose();DiscordBot.Stop();Tasks.Dispose();Memory.Dispose();Tools.Dispose();if(source!=null&&registered)UnregisterHotKey(source.Handle,1);if(source!=null&&stopRegistered)UnregisterHotKey(source.Handle,2);if(tray!=null)tray.Dispose();}
  }
+ internal static class PetPreferences {
+  internal static double Height(Func<object> read){
+   int size;
+   try{size=Convert.ToInt32(read());}
+   catch(Exception){Warn("icon size unavailable");size=48;}
+   return 1.5*Math.Max(16,Math.Min(256,size));
+  }
+  internal static void SavePosition(Action save){
+   try{save();}catch(Exception){Warn("position save failed");}
+  }
+  static void Warn(string label){
+   // Trace listeners must not interrupt startup or a drag gesture.
+   try{Trace.TraceWarning("{0}: {1}","Sunday pet",label);}catch(Exception){}
+  }
+ }
  public class PetWindow:Window {
   Host host;AnimatedSpirit spirit;DispatcherTimer timer;Point down;double startX,startY;bool dragging;double petHeight;DateTime activity=DateTime.UtcNow;public bool Busy{get;private set;}
   public PetWindow(Host h){host=h;Title="Sunday · 桌面精靈";WindowStyle=WindowStyle.None;AllowsTransparency=true;Background=Brushes.Transparent;Topmost=true;ShowInTaskbar=false;ResizeMode=ResizeMode.NoResize;ShowActivated=false;
-   int iconSize=48;try{object value=Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\Shell\Bags\1\Desktop","IconSize",48);iconSize=Convert.ToInt32(value);}catch{}petHeight=1.5*Math.Max(16,Math.Min(256,iconSize));
+   petHeight=PetPreferences.Height(()=>Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\Shell\Bags\1\Desktop","IconSize",48));
    spirit=new AnimatedSpirit();Content=spirit;SizePet();spirit.AssetsReady+=()=>{SizePet();Clamp();};Cursor=Cursors.Hand;ToolTip="Sunday · 點我展開／收起聊天 · 拖曳移動 · 右鍵選單";
    var area=SystemParameters.WorkArea;Left=h.Settings.PetX<0?area.Right-Width-28:h.Settings.PetX;Top=h.Settings.PetY<0?area.Bottom-Height-25:h.Settings.PetY;Clamp();
    var menu=new ContextMenu();var chat=new MenuItem{Header="和 Sunday 聊天"};chat.Click+=(s,e)=>h.ShowChat();menu.Items.Add(chat);var pet=new MenuItem{Header="輕觸精靈"};pet.Click+=(s,e)=>Touch();menu.Items.Add(pet);var hide=new MenuItem{Header="暫時隱藏（快捷鍵可叫回）"};hide.Click+=(s,e)=>Hide();menu.Items.Add(hide);var quit=new MenuItem{Header="離開 Sunday"};quit.Click+=(s,e)=>h.Quit();menu.Items.Add(quit);ContextMenu=menu;
    MouseLeftButtonDown+=(s,e)=>{down=PointToScreen(e.GetPosition(this));startX=Left;startY=Top;dragging=false;CaptureMouse();};
    MouseMove+=(s,e)=>{if(!IsMouseCaptured||e.LeftButton!=MouseButtonState.Pressed)return;Point now=PointToScreen(e.GetPosition(this));var mat=PresentationSource.FromVisual(this).CompositionTarget.TransformFromDevice;Vector d=mat.Transform(now-down);if(d.Length>5)dragging=true;if(dragging){Left=startX+d.X;Top=startY+d.Y;}};
-   MouseLeftButtonUp+=(s,e)=>{if(!IsMouseCaptured)return;ReleaseMouseCapture();Wake();if(dragging){Clamp();host.Settings.PetX=Left;host.Settings.PetY=Top;try{Storage.SaveSettings(host.Settings);}catch{}}else{Touch();host.ToggleChat();}};
+   MouseLeftButtonUp+=(s,e)=>{if(!IsMouseCaptured)return;ReleaseMouseCapture();Wake();if(dragging){Clamp();host.Settings.PetX=Left;host.Settings.PetY=Top;PetPreferences.SavePosition(()=>Storage.SaveSettings(host.Settings));}else{Touch();host.ToggleChat();}};
    timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};timer.Tick+=(s,e)=>{if(IsVisible&&!Busy&&(DateTime.UtcNow-activity).TotalSeconds>=60&&spirit.State!="rest")spirit.Loop("rest");};timer.Start();
   }
   void SizePet(){Width=petHeight*spirit.Aspect+8;Height=petHeight+8;}
