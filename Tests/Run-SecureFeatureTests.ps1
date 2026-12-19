@@ -1,4 +1,4 @@
-param([string]$WorkDirectory=(Join-Path $env:TEMP 'SundaySecureFeatures'))
+param([string]$WorkDirectory=(Join-Path $env:TEMP 'SundaySecureFeatures'),[switch]$RequireComplete)
 $ErrorActionPreference='Stop'
 $appDir=Split-Path $PSScriptRoot -Parent
 $testHome=Join-Path $WorkDirectory ('Home-'+[Guid]::NewGuid().ToString('N'))
@@ -9,7 +9,9 @@ $testArgs=@($arguments | Where-Object {$_ -notmatch '^/(out|target):'})
 $exe=Join-Path $WorkDirectory 'SecureFeatureTests.exe'
 & "$framework\csc.exe" /target:exe /main:SecureFeatureTests "/out:$exe" @testArgs (Join-Path $PSScriptRoot 'SecureFeatureTests.cs')
 if($LASTEXITCODE -ne 0){throw 'Secure feature tests compilation failed'}
-& $exe (Join-Path $appDir 'SecureFeatureTests.txt') $testHome
+$report=Join-Path $appDir 'SecureFeatureTests.txt'
+& $exe $report $testHome
 $result=$LASTEXITCODE
-Get-Content -LiteralPath (Join-Path $appDir 'SecureFeatureTests.txt')
+Get-Content -LiteralPath $report
 if($result -ne 0){throw 'Secure feature tests failed'}
+if($RequireComplete -and (Select-String -LiteralPath $report -Pattern '^SKIP:' -Quiet)){throw 'Incomplete test suite: SecureFeatureTests'}
