@@ -14,6 +14,25 @@ using System.Windows.Threading;
 using Path=System.IO.Path;
 
 namespace WhaleDesk {
+ // Called only on the dispatcher. Closing must never block it waiting for a worker.
+ internal sealed class CounterLifetime {
+  readonly Action release;
+  bool reading;
+  internal bool Closed{get;private set;}
+  internal CounterLifetime(Action release){this.release=release;}
+  internal async Task<T> Read<T>(Func<Task<T>> read){
+   if(Closed)throw new ObjectDisposedException("SystemMonitor");
+   if(reading)throw new InvalidOperationException("Counter read already in progress");
+   reading=true;
+   try{return await read();}
+   finally{reading=false;if(Closed)release();}
+  }
+  internal void Close(){
+   if(Closed)return;
+   Closed=true;
+   if(!reading)release();
+  }
+ }
  internal struct MonitorCapacity {
   readonly ulong total,available;
   internal MonitorCapacity(ulong total,ulong available){this.total=total;this.available=available;}
@@ -78,13 +97,14 @@ namespace WhaleDesk {
   [DllImport("kernel32.dll",SetLastError=true)]static extern bool GlobalMemoryStatusEx([In,Out]Memory memory);
   readonly LocalTools tools;readonly Settings settings;DispatcherTimer timer;bool busy,active;PerformanceCounter cpu;List<PerformanceCounter> gpu=new List<PerformanceCounter>();List<PerformanceCounter> vram=new List<PerformanceCounter>();int sample;
   TextBlock cpuText,ramText,gpuText,diskText,details;ProgressBar cpuBar,ramBar,gpuBar,diskBar;Polyline history;Queue<double> points=new Queue<double>();
-  public SystemMonitor(LocalTools t,Settings s){tools=t;settings=s;var root=new StackPanel();Content=root;
+  readonly CounterLifetime lifetime;
+  public SystemMonitor(LocalTools t,Settings s){tools=t;settings=s;lifetime=new CounterLifetime(ReleaseCounters);var root=new StackPanel();Content=root;
    var grid=new Grid();grid.ColumnDefinitions.Add(new ColumnDefinition());grid.ColumnDefinitions.Add(new ColumnDefinition());grid.RowDefinitions.Add(new RowDefinition());grid.RowDefinitions.Add(new RowDefinition());root.Children.Add(grid);
    AddCard(grid,0,0,"CPU",out cpuText,out cpuBar);AddCard(grid,0,1,"記憶體 RAM",out ramText,out ramBar);AddCard(grid,1,0,"GPU",out gpuText,out gpuBar);AddCard(grid,1,1,"系統磁碟",out diskText,out diskBar);
    root.Children.Add(new TextBlock{Text="CPU 使用率 · 最近約 60 秒",Foreground=Brushes.Wheat,Margin=new Thickness(6,14,0,6)});
    var graph=new Canvas{Height=60,Background=new SolidColorBrush(Color.FromRgb(29,32,53)),Margin=new Thickness(6)};history=new Polyline{Stroke=Brushes.PaleGoldenrod,StrokeThickness=2};graph.Children.Add(history);root.Children.Add(graph);
    details=new TextBlock{Text="正在讀取系統狀態…",TextWrapping=TextWrapping.Wrap,Foreground=Brushes.LightGray,FontSize=12,Margin=new Thickness(6,8,6,0),LineHeight=20};root.Children.Add(details);
-   timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};timer.Tick+=async(a,b)=>await Update();Loaded+=async(a,b)=>{active=true;timer.Start();await Update();};Unloaded+=(a,b)=>{active=false;timer.Stop();};
+   timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};timer.Tick+=async(a,b)=>await Update();Loaded+=async(a,b)=>{if(lifetime.Closed)return;active=true;timer.Start();await Update();};Unloaded+=(a,b)=>{active=false;timer.Stop();};
   }
   void AddCard(Grid grid,int r,int c,string title,out TextBlock value,out ProgressBar bar){var p=new StackPanel();p.Children.Add(new TextBlock{Text=title,Foreground=Brushes.Wheat,FontSize=12});value=new TextBlock{Text="採樣中…",Foreground=Brushes.White,FontSize=18,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,10)};p.Children.Add(value);bar=new ProgressBar{Minimum=0,Maximum=100,Height=5,Foreground=Brushes.PaleGoldenrod,Background=new SolidColorBrush(Color.FromRgb(58,57,78))};p.Children.Add(bar);var b=new Border{Child=p,Background=new SolidColorBrush(Color.FromRgb(35,39,63)),CornerRadius=new CornerRadius(12),Padding=new Thickness(14),Margin=new Thickness(6)};Grid.SetRow(b,r);Grid.SetColumn(b,c);grid.Children.Add(b);}
   bool cpuPrimed;
@@ -111,7 +131,7 @@ namespace WhaleDesk {
    });
    using(var process=Process.GetCurrentProcess())result.AppMemory=process.WorkingSet64/1048576.0;sample++;return result;
   }
-  async Task Update(){if(busy)return;busy=true;try{var data=await Task.Run(()=>Read());if(!active)return;
+  async Task Update(){if(busy||!active)return;busy=true;try{var data=await lifetime.Read(()=>Task.Run(()=>Read()));if(!active)return;
     cpuText.Text=MonitorSamples.RecordCpu(points,data.Cpu,ref cpuPrimed);
     cpuBar.Value=points.Count==0?0:data.Cpu;
     history.Points=new PointCollection(points.Select((v,i)=>new Point(i*18,56-v*.5)));
@@ -121,6 +141,7 @@ namespace WhaleDesk {
     string model=StartupRuntime.Label(await StartupRuntime.Probe(settings.Endpoint,settings.Model,System.Threading.CancellationToken.None),settings.Model);
     if(active)details.Text=model+"\n檔案索引 "+tools.Index.Count+" 筆 · 新檔 "+tools.Index.NewCount+" 筆\nSunday使用 "+data.AppMemory.ToString("0")+" MB · 每約 2 秒更新\nGPU 顯示最忙引擎；專用記憶體合計所有介面卡。";
    }catch(Exception e){if(active)details.Text="監控更新失敗："+e.Message;}finally{busy=false;}}
-  public void DisposeCounters(){active=false;timer.Stop();if(cpu!=null)cpu.Dispose();foreach(var counter in gpu.Concat(vram))counter.Dispose();}
+  public void DisposeCounters(){active=false;timer.Stop();lifetime.Close();}
+  void ReleaseCounters(){if(cpu!=null)cpu.Dispose();foreach(var counter in gpu.Concat(vram))counter.Dispose();}
  }
 }

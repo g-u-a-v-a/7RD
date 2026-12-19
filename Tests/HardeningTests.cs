@@ -204,6 +204,32 @@ class HardeningTests {
    Check(disposedStart&&!connection.IsAlive,"disposed Codex connection cannot start again");
   }
  }
+ static async Task CounterClosing(){
+  foreach(bool fail in new[]{false,true}){
+   int releases=0;
+   var lifetime=new CounterLifetime(()=>releases++);
+   var pending=new TaskCompletionSource<int>();
+   var reading=lifetime.Read(()=>pending.Task);
+   bool blocked=false;
+   try{await lifetime.Read(()=>Task.FromResult(1));}catch(InvalidOperationException){blocked=true;}
+   Check(blocked&&!reading.IsCompleted,"overlapping counter reads blocked, fault="+fail);
+   lifetime.Close();lifetime.Close();
+   Check(lifetime.Closed&&releases==0&&!reading.IsCompleted,"close defers release while sampling, fault="+fail);
+   if(fail)pending.SetException(new IOException("fixture"));else pending.SetResult(42);
+   bool observed=false;
+   try{observed=await reading==42&&!fail;}catch(IOException){observed=fail;}
+   lifetime.Close();
+   Check(observed&&releases==1,"counter completion preserves outcome and releases once, fault="+fail);
+   bool ran=false,rejected=false;
+   try{await lifetime.Read(()=>{ran=true;return Task.FromResult(1);});}catch(ObjectDisposedException){rejected=true;}
+   Check(rejected&&!ran&&releases==1,"no counter access after close, fault="+fail);
+  }
+  int immediate=0;
+  var idle=new CounterLifetime(()=>immediate++);
+  Check(await idle.Read(()=>Task.FromResult(1))==1&&await idle.Read(()=>Task.FromResult(2))==2&&immediate==0,"open monitor reuses counters across readings");
+  idle.Close();idle.Close();
+  Check(immediate==1,"idle monitor releases immediately and only once");
+ }
  static void Capacity(){
   var points=new System.Collections.Generic.Queue<double>();
   bool primed=false;
@@ -426,6 +452,7 @@ class HardeningTests {
    }
    ClosedConnection().GetAwaiter().GetResult();
    CodexResponses().GetAwaiter().GetResult();
+   CounterClosing().GetAwaiter().GetResult();
    Worker();PetSettings();Capacity();CliMetadata();Diagnostics();Registry();
    var run=Http();
    if(Task.WhenAny(run,Task.Delay(45000)).GetAwaiter().GetResult()!=run)throw new TimeoutException("Loopback fixture timed out");
