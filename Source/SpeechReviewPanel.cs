@@ -96,6 +96,7 @@ namespace WhaleDesk {
    approve.Content=view.Local?"批准並暫時顯示":view.Address==null?"批准並模擬送至本機桌面":"批准並送出 Discord 私訊";
    details.Text=(view.Local||view.GeneratedDiscord?"主動搭話":SpeechDraft.Source)+"    →    "+view.Audience+"    ·    第 "+view.Version+" 版"+
     "\n生成 "+view.Generated.ToString("HH:mm:ss")+"    截止 "+view.Deadline.ToString("HH:mm:ss")+"    背景："+view.Background;
+   if(view.Address!=null)details.Text+="\n按下批准後，請保持滑鼠靜止且暫停鍵盤操作，直到顯示結果。新輸入會取消傳送。";
    body.Text=view.Text;
    editor.Visibility=editing.Visibility=changing?Visibility.Visible:Visibility.Collapsed;
    body.Visibility=actions.Visibility=changing?Visibility.Collapsed:Visibility.Visible;

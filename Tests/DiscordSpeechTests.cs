@@ -83,7 +83,7 @@ class DiscordSpeechTests {
   var previous=SynchronizationContext.Current;
   SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
   try{
-   foreach(string mode in new[]{"T17 T18 no private data","T43 T44 quota","T45 identity","T45 preflight","T19 binding","T09 cooldown","T47 stop","T40 expiry","T28 unknown","T33 quiet"}){
+   foreach(string mode in new[]{"T17 T18 no private data","T43 T44 quota","T45 identity","T45 preflight","T19 binding","T09 cooldown","T47 stop","T40 expiry","T28 unknown","T33 quiet","input-channel","input-gpu","input-stable","input-failure"}){
     Test(mode,l=>{
      string binding="old",captured=null;
      l.Gate.SetDiscord(false);
@@ -114,6 +114,20 @@ class DiscordSpeechTests {
       Check(draft!=null&&draft.GeneratedDiscord&&!draft.Local&&draft.Address==l.Session.Address);
       Check(l.Api.Messages==0&&l.Api.Channels==0&&l.Api.Lookups==1&&captured==ConversationText.Input("桌面任務已完成"));
       Check(!c.Gate.Approve(draft,c.Session)&&!l.Gate.Edit(draft,"日記內容")&&!l.Gate.Edit(draft,"投資"));
+      if(mode.StartsWith("input-")){
+       var signal=l.Probe.Signal;
+       signal.IdleMinutes=0;signal.NoteInput(123);
+       if(mode=="input-stable"){
+        Check(l.Send(draft)&&l.Api.Messages==1&&l.Clock.Last.DiscordClaims==1&&!l.Send(draft));return;
+       }
+       if(mode=="input-channel")l.Api.BeforeChannel=()=>signal.NoteInput(124);
+       else if(mode=="input-gpu")l.Probe.AtGpu=()=>signal.NoteInput(124);
+       else l.Probe.AtGpu=()=>signal.Failure="前景視窗偵測失敗";
+       Check(!l.Send(draft)&&l.Api.Messages==0&&l.Gate.Pending==null&&!l.Send(draft));
+       Check(l.Clock.Last.DiscordClaims==0&&l.Clock.Last.Attempts==1&&l.Clock.Last.Earliest>l.Time);
+       Console.WriteLine(mode+" "+l.Gate.DeliveryStatus);
+       Check(l.Gate.DeliveryStatus.Contains(mode=="input-failure"?"前景視窗偵測失敗":"批准後有新輸入"));return;
+      }
       if(mode.Contains("binding")){
        binding="new";c.Tick();Check(l.Gate.Pending==null&&!l.Send(draft)&&l.Api.Messages==0);return;
       }

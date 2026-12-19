@@ -8,6 +8,7 @@ namespace WhaleDesk {
   public bool Chat,Draft,Model,Locked,RecentChat,ShellBusy;
   public int Jobs;
   public double? IdleMinutes;
+  internal bool ApprovalInputChanged;
   internal uint? LastInputTick {get;private set;}
   internal void NoteInput(uint tick){LastInputTick=tick;}
   public bool? FullScreen;
@@ -28,6 +29,7 @@ namespace WhaleDesk {
    if(FullScreen==true)return "前景全螢幕";
    if(ShellBusy)return "Windows 忙線、簡報或勿擾狀態";
    if(!FullScreen.HasValue||!IdleMinutes.HasValue||Double.IsNaN(IdleMinutes.Value)||Double.IsInfinity(IdleMinutes.Value)||IdleMinutes.Value<0||Jobs<0)return "活動偵測失敗";
+   if(ApprovalInputChanged)return "批准後有新輸入（含滑鼠移動），已取消";
    return IdleMinutes<5?"最近 5 分鐘有輸入":null;
   }
  }

@@ -17,9 +17,11 @@ namespace WhaleDesk {
     click=initial.LastInputTick;
    }
    public DiaryActivity Activity(){
-    var current=inner.Activity();
-    if(current.LastInputTick!=click)throw new SpeechBlocked("批准後有新輸入，已取消");
-    return current.ForApproval();
+    // IdlePolicy treats exceptions as sensor failures. Report a changed tick as
+    // a busy signal on the approval snapshot only, never on the shared probe.
+    var current=inner.Activity().ForApproval();
+    current.ApprovalInputChanged=current.LastInputTick!=click;
+    return current;
    }
    public DiaryResources Resources(CancellationToken ct){return inner.Resources(ct);}
    public double Gpu(CancellationToken ct){return inner.Gpu(ct);}
