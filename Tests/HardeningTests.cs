@@ -146,6 +146,34 @@ class HardeningTests {
   catch(OperationCanceledException){caller=true;}
   Check(caller,"explicit cancellation is not timeout");
  }
+ sealed class BrokenListener:System.Diagnostics.TraceListener {
+  internal int Attempts;
+  public override void Write(string message){Attempts++;throw new IOException("fixture listener unavailable");}
+  public override void WriteLine(string message){Write(message);}
+  public override void TraceEvent(System.Diagnostics.TraceEventCache cache,string source,System.Diagnostics.TraceEventType type,int id,string format,params object[] args){
+   Write(format);
+  }
+ }
+ static void BrokenDiagnostics(){
+  using(var listener=new BrokenListener()){
+   System.Diagnostics.Trace.Listeners.Add(listener);
+   try{
+    int stops=0;
+    StartupRuntime.TryStopCommand(()=>{stops++;throw new UnreadableMessage();});
+    Check(stops==1&&listener.Attempts==1,"broken Trace listener cannot cause a second LM command stop");
+    CodexConnection.ReportCleanup(CodexConnection.Cleanup(()=>false,()=>{throw new UnreadableMessage();}));
+    Check(listener.Attempts==3,"broken Trace listener cannot suppress the second Codex cleanup attempt to warn");
+    Check(PetPreferences.Height(()=>{throw new UnreadableMessage();})==72&&listener.Attempts==4,"broken Trace listener preserves icon fallback");
+    int saves=0;
+    PetPreferences.SavePosition(()=>{saves++;throw new UnreadableMessage();});
+    Check(saves==1&&listener.Attempts==5,"broken Trace listener does not repeat a position write");
+    var failed=new FixtureCounter{Fail=true};
+    var good=new FixtureCounter();
+    CounterLifetime.Release(new[]{failed,good});
+    Check(listener.Attempts==6&&failed.Calls==1&&good.Calls==1,"broken Trace listener cannot interrupt counter cleanup");
+   }finally{System.Diagnostics.Trace.Listeners.Remove(listener);}
+  }
+ }
  sealed class WarningCapture:System.Diagnostics.TraceListener {
   internal readonly TaskCompletionSource<string> Received=new TaskCompletionSource<string>();
   public override void Write(string message){}
@@ -478,7 +506,7 @@ class HardeningTests {
    ClosedConnection().GetAwaiter().GetResult();
    CodexResponses().GetAwaiter().GetResult();
    CounterClosing().GetAwaiter().GetResult();
-   Worker();PetSettings();Capacity();CliMetadata();Diagnostics();Registry();
+   BrokenDiagnostics();Worker();PetSettings();Capacity();CliMetadata();Diagnostics();Registry();
    var run=Http();
    if(Task.WhenAny(run,Task.Delay(45000)).GetAwaiter().GetResult()!=run)throw new TimeoutException("Loopback fixture timed out");
    run.GetAwaiter().GetResult();return 0;
