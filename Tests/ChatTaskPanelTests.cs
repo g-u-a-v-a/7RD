@@ -14,7 +14,19 @@ class ChatTaskPanelTests {
   await Send(host,"建立任務：找出選定圖片並列出檔名。");host.Chat.Window.UpdateLayout();Check(Desc<Button>(host.Chat.Window).Any(b=>Convert.ToString(b.Content)=="執行計畫"),"chat renders a plan card with a model-mediated execution button");Check(Desc<TextBlock>(host.Chat.Window).Any(t=>t.Text.Contains("篩選檔案"))&&!Desc<TextBlock>(host.Chat.Window).Any(t=>t.Text.Contains("select_files")),"task card explains file filtering in user-facing Traditional Chinese");
   await Send(host,"執行計畫");await actions.Enter.Task;host.Chat.Window.Hide();Invoke(host.Chat,"New");var other=Current(host);actions.Hold.SetResult(true);await host.Tasks.Wait(c.PendingTaskId);await Task.Delay(80);Check(AutonomousTasks.Read(c.PendingTaskId).Status=="完成"&&!host.Chat.Window.IsVisible,"background execution completes while the chat window is hidden");Check(!other.Messages.Any(m=>m.AutonomousTaskId==c.PendingTaskId)&&c.Messages.Last().AutonomousTaskId==c.PendingTaskId,"completion is delivered only to the originating conversation after switching chats");Check(Storage.LoadChats().Any(x=>x.Id==c.Id&&x.Messages.Count(m=>m.AutonomousTaskId==c.PendingTaskId)>=3),"task notifications persist with the original conversation");
   host.Chat.Window.Show();((Button)host.Chat.Window.FindName("TasksButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));var center=app.Windows.Cast<Window>().Single(w=>w.Title=="Sunday · 背景任務");center.UpdateLayout();var list=Desc<ListBox>(center).Single();list.SelectedIndex=0;Capture(center,(int)center.ActualWidth,(int)center.ActualHeight,Path.Combine(root,"task-center.png"));Check(((AgentTask)list.SelectedItem).Status=="完成","task center reflects the persisted background result");Click(center,"回到任務對話");host.Chat.Window.UpdateLayout();Check(Current(host).Id==c.Id,"task center returns to the correct originating chat");Check(Desc<Image>(host.Chat.Window).Any(i=>i.Source is BitmapSource&&((BitmapSource)i.Source).PixelWidth==200),"verified image appears as a thumbnail directly on the task result card");Capture(host.Chat.Window,(int)host.Chat.Window.ActualWidth,(int)host.Chat.Window.ActualHeight,Path.Combine(root,"task-card.png"));Click(host.Chat.Window,"預覽結果");var preview=app.Windows.Cast<Window>().Single(w=>w.Title.Contains("sunrise.png"));Check(preview.Content is Image,"image preview opens inside the assistant without launching a program");preview.Close();
-  ((Button)host.Chat.Window.FindName("TasksButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));center=app.Windows.Cast<Window>().Single(w=>w.Title=="Sunday · 背景任務");bool options=false;app.Dispatcher.BeginInvoke(new Action(()=>{var w=app.Windows.Cast<Window>().Single(x=>x.Title=="Sunday · 聊天任務設定");w.UpdateLayout();options=Desc<Button>(w).Any(b=>Convert.ToString(b.Content)=="只使用指定檔案")&&Desc<CheckBox>(w).Count()==3;w.Close();}));Click(center,"新任務設定");Check(options,"task settings expose file scope and separate web, script, Codex choices");center.Close();
+  ((Button)host.Chat.Window.FindName("TasksButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  center=app.Windows.Cast<Window>().Single(w=>w.Title=="Sunday · 背景任務");
+  // Queue the inspection before ShowDialog enters its nested dispatcher loop.
+  var inspect=app.Dispatcher.InvokeAsync(()=>{
+   var w=app.Windows.Cast<Window>().Single(x=>x.Title=="Sunday · 聊天任務設定");
+   try{
+    w.UpdateLayout();
+    return Desc<Button>(w).Any(b=>Convert.ToString(b.Content)=="只使用指定檔案")&&Desc<CheckBox>(w).Count()==3;
+   }finally{w.Close();}
+  });
+  Click(center,"新任務設定");
+  Check(await inspect.Task,"task settings expose file scope and separate web, script, Codex choices");
+  center.Close();
   DiscordBot.Attach(host);
   Invoke(host.Chat,"New");
   var shared=Current(host);
