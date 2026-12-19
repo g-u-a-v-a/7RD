@@ -1,5 +1,12 @@
-param([switch]$Installed)
+param([switch]$Installed,[switch]$RequireComplete)
 $ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'ConnectionTestPrerequisites.ps1')
+$reason=Get-ConnectionTestSkipReason HardeningTests
+if($reason){
+ Write-Output $reason
+ if($RequireComplete){throw 'Incomplete test suite: HardeningTests'}
+ return
+}
 $root=Split-Path $PSScriptRoot -Parent
 $work=Join-Path $env:TEMP ('SundayHardening-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $work | Out-Null

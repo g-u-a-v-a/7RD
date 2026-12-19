@@ -1,0 +1,29 @@
+$ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'ConnectionTestPrerequisites.ps1')
+$work=Join-Path $env:TEMP ('Sunday prerequisites '+[guid]::NewGuid().ToString('N'))
+$base=Join-Path $work 'Microsoft.NET\Framework64\v4.0.30319'
+New-Item -ItemType Directory -Path (Join-Path $base 'WPF') -Force | Out-Null
+if((Get-ConnectionTestSkipReason Fixture '') -ne 'SKIP: Fixture requires Windows'){throw 'Missing Windows'}
+Write-Output 'PASS missing Windows'
+foreach($file in 'csc.exe','WPF\PresentationCore.dll','WPF\PresentationFramework.dll','WPF\WindowsBase.dll','WPF\UIAutomationClient.dll','WPF\UIAutomationTypes.dll'){
+ if((Get-ConnectionTestSkipReason Fixture $work) -ne "SKIP: Fixture requires .NET Framework 4.x (Framework64 missing $file)"){throw "Missing $file"}
+ Write-Output "PASS missing $file"
+ New-Item -ItemType File -Path (Join-Path $base $file) | Out-Null
+}
+if(Get-ConnectionTestSkipReason Fixture $work){throw 'Unexpected skip'}
+Write-Output 'PASS complete fixture'
+# Exercise only the early return in isolated copies. No build script or live app is present.
+Set-Content -LiteralPath (Join-Path $work 'ConnectionTestPrerequisites.ps1') -Value 'function Get-ConnectionTestSkipReason($Suite) { "SKIP: $Suite fixture" }'
+foreach($suite in 'StartupTests','CodexTests','HardeningTests'){
+ $script=Join-Path $work "Run-$suite.ps1"
+ Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Run-$suite.ps1") -Destination $script
+ $options=@{}
+ if($suite -ne 'HardeningTests'){$options=@{WorkDirectory=$work;ReportInWorkDirectory=$true}}
+ $result=& $script @options
+ if($result -ne "SKIP: $suite fixture"){throw "Missing skip for $suite"}
+ if($options.Count -and (Get-Content -LiteralPath (Join-Path $work "$suite.txt")) -ne $result){throw "Wrong report for $suite"}
+ Write-Output "PASS $suite skip"
+ try{& $script @options -RequireComplete | Out-Null;throw 'Strict mode returned'}
+ catch{if($_.Exception.Message -ne "Incomplete test suite: $suite"){throw}}
+ Write-Output "PASS $suite strict"
+}
