@@ -160,6 +160,10 @@ class HardeningTests {
    stop.Cancel();
    foreach(var phase in new[]{"before start","after dispose"}){
     Check(!connection.IsAlive,"Codex inactive "+phase);
+    bool startCancelled=false;
+    try{await connection.Start(stop.Token);}
+    catch(OperationCanceledException e){startCancelled=e.CancellationToken==stop.Token;}
+    Check(startCancelled&&!connection.IsAlive,"Codex startup respects pre-cancellation "+phase);
     bool cancelled=false,closed=false;
     try{await connection.Call("fixture",null,stop.Token);}
     catch(OperationCanceledException e){cancelled=e.CancellationToken==stop.Token;}
@@ -169,6 +173,10 @@ class HardeningTests {
     Check(closed,"Codex rejects requests "+phase);
     connection.Dispose();
    }
+   bool disposedStart=false;
+   try{await connection.Start(CancellationToken.None);}
+   catch(ObjectDisposedException){disposedStart=true;}
+   Check(disposedStart&&!connection.IsAlive,"disposed Codex connection cannot start again");
   }
  }
  static void Worker(){

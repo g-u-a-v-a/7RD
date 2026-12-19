@@ -121,7 +121,12 @@ namespace WhaleDesk {
   // Dedicated configuration and OS credential store; never read or copy tokens.
   public static string Configuration(){return "approval_policy = \"never\"\napprovals_reviewer = \"user\"\ndefault_permissions = \"sunday-read\"\ncli_auth_credentials_store = \"keyring\"\nweb_search = \"disabled\"\nproject_doc_max_bytes = 0\n[history]\npersistence = \"none\"\n[shell_environment_policy]\ninherit = \"all\"\nexperimental_use_profile = false\n[features]\napps = false\nplugins = false\nhooks = false\nmemories = false\nshell_snapshot = false\nmulti_agent = false\nmulti_agent_v2 = false\nskip_host_skill_discovery = true\n[windows]\nsandbox = \"mxc\"\n[permissions.sunday-read.filesystem]\n\":minimal\" = \"read\"\n[permissions.sunday-read.filesystem.\":workspace_roots\"]\n\".\" = \"read\"\n[permissions.sunday-read.network]\nenabled = false\n[permissions.sunday-work.filesystem]\n\":minimal\" = \"read\"\n[permissions.sunday-work.filesystem.\":workspace_roots\"]\n\".\" = \"write\"\n\".codex\" = \"deny\"\n\".agents\" = \"deny\"\n\".git\" = \"deny\"\n[permissions.sunday-work.network]\nenabled = false\n";}
   public async Task Start(CancellationToken token){
-   if(process!=null)return;SecureFiles.NoLinks(Home);Directory.CreateDirectory(Home);string dir=Path.Combine(Home,"Empty");Directory.CreateDirectory(dir);SecureFiles.NoLinks(dir);
+   token.ThrowIfCancellationRequested();
+   lock(gate){
+    if(disposed)throw new ObjectDisposedException("CodexConnection");
+    if(process!=null)return;
+   }
+   SecureFiles.NoLinks(Home);Directory.CreateDirectory(Home);string dir=Path.Combine(Home,"Empty");Directory.CreateDirectory(dir);SecureFiles.NoLinks(dir);
    string cfg=Path.Combine(Home,"config.toml");File.WriteAllText(cfg,Configuration(),new UTF8Encoding(false));
    var psi=new ProcessStartInfo(FindCli(),"app-server --stdio"){WorkingDirectory=dir,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
    psi.EnvironmentVariables.Clear();foreach(string key in new[]{"SystemRoot","SystemDrive","WINDIR","ComSpec","PATH","PATHEXT","TEMP","TMP","USERPROFILE","LOCALAPPDATA","APPDATA","ProgramFiles","ProgramFiles(x86)","ProgramData","USERNAME","USERDOMAIN","HOMEDRIVE","HOMEPATH"}){string value=Environment.GetEnvironmentVariable(key);if(value!=null)psi.EnvironmentVariables[key]=value;}psi.EnvironmentVariables["CODEX_HOME"]=Home;
