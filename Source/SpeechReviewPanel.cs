@@ -40,7 +40,7 @@ namespace WhaleDesk {
    actions.Children.Add(ButtonFor("拒絕",()=>{gate.Reject(view);Render();}));
    actions.Children.Add(ButtonFor("編輯",()=>{if(view==null)return;changing=true;editor.Text=view.Text;Render();editor.Focus();}));
    actions.Children.Add(ButtonFor("收合",()=>{HideDraft();Render();}));
-   approve=ButtonFor("批准並模擬送至本機桌面",()=>{gate.Approve(view,session);Render();},true);
+   approve=ButtonFor(gate.Live?"批准並暫時顯示":"批准並模擬送至本機桌面",()=>{gate.Approve(view,session);Render();},true);
    approve.PreviewKeyDown+=(s,e)=>{if(e.Key==Key.Enter)e.Handled=true;};
    actions.Children.Add(approve);
    editing.Children.Add(ButtonFor("取消編輯",()=>{changing=false;editor.Clear();Render();}));
@@ -67,13 +67,13 @@ namespace WhaleDesk {
    if(current==null||view!=null&&current.Id!=view.Id)HideDraft();
    if(current!=view&&changing){changing=false;editor.Clear();}
    toggle.IsChecked=gate.Enabled;
-   status.Text=gate.Status+"    ·    模擬送出 "+gate.Simulations+" 次    ·    提醒 "+gate.Notifications+" 次";
+   status.Text=gate.Status+(gate.Live?"    ·    顯示 ":"    ·    模擬送出 ")+gate.Simulations+" 次    ·    提醒 "+gate.Notifications+" 次";
    notice.Content="待審 1 則    ›    開啟審核";
    notice.Visibility=current!=null&&!open?Visibility.Visible:Visibility.Collapsed;
    if(!open||current==null)return;
    view=current;
    ((Border)card.Parent).Visibility=Visibility.Visible;
-   details.Text=SpeechDraft.Source+"    →    "+SpeechDraft.Destination+"    ·    第 "+view.Version+" 版"+
+   details.Text=(gate.Live?"主動搭話 → 本機桌面":SpeechDraft.Source+"    →    "+SpeechDraft.Destination)+"    ·    第 "+view.Version+" 版"+
     "\n生成 "+view.Generated.ToString("HH:mm:ss")+"    截止 "+view.Deadline.ToString("HH:mm:ss")+"    背景："+view.Background;
    body.Text=view.Text;
    editor.Visibility=editing.Visibility=changing?Visibility.Visible:Visibility.Collapsed;

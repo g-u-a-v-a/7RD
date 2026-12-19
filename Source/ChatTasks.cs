@@ -1,10 +1,11 @@
-﻿using System;using System.IO;using System.Linq;using System.Text.RegularExpressions;using System.Collections.Generic;using System.Threading;using System.Threading.Tasks;
+using System;using System.IO;using System.Linq;using System.Text.RegularExpressions;using System.Collections.Generic;using System.Threading;using System.Threading.Tasks;
 namespace WhaleDesk {
  public class ChatTaskOptions {public string Folder{get;set;}public List<string> SelectedNames{get;set;}public bool Web{get;set;}public bool Scripts{get;set;}public bool Codex{get;set;}public string CodexModel{get;set;}}
  public sealed class ChatTaskService:IDisposable {
   class Job {public DiscordCompletion Completion;public readonly string Run=Guid.NewGuid().ToString("N");public AgentTask Task;public CancellationTokenSource Stop;public TaskCompletionSource<bool> Done=new TaskCompletionSource<bool>();}
   readonly Settings settings;readonly Func<ActionReview,CancellationToken,Task<bool>> reviewer;readonly Func<ITaskBrain> brains;readonly Func<ITaskBrain,IAgentActions> actions;
   readonly object sync=new object();readonly Queue<Job> queue=new Queue<Job>();readonly Dictionary<string,Job> jobs=new Dictionary<string,Job>();bool pumping,disposed;
+  internal event Action<string,string> DesktopCompleted;
   public event Action<AgentTask,bool> Changed;public string Error{get;private set;}
   public ChatTaskService(Settings s,Func<ActionReview,CancellationToken,Task<bool>> review,Func<ITaskBrain> brain=null,Func<ITaskBrain,IAgentActions> action=null){settings=s;reviewer=review;brains=brain??(()=>new LocalTaskBrain(s));actions=action??(b=>new AgentActions(b,review,s));}
   AutonomousTasks Engine(){var b=brains();return new AutonomousTasks(b,actions(b));}
@@ -40,6 +41,8 @@ namespace WhaleDesk {
   public void Enqueue(AgentTask task){Enqueue(task,null);}
   void Enqueue(AgentTask task,DiscordCompletion completion){lock(sync){if(disposed)throw new ObjectDisposedException("ChatTaskService");if(jobs.ContainsKey(task.Id))throw new IOException("任務已在執行中。");if(jobs.Count>=8)throw new IOException("背景佇列已達8個，請先完成或停止部分任務。");AutonomousTasks.Validate(task);AutonomousTasks.RequireCurrent(task);if(task.Status=="完成")throw new IOException("已完成任務不重跑。");var snapshot=SecureFiles.Json().Deserialize<AgentTask>(SecureFiles.Json().Serialize(task));snapshot.Status="排隊中";SecureFiles.Save(AutonomousTasks.RecordPath(snapshot.Id),snapshot);var job=new Job{Completion=completion,Task=snapshot,Stop=CancellationTokenSource.CreateLinkedTokenSource(SafetyPolicy.StopToken)};jobs.Add(task.Id,job);queue.Enqueue(job);BackgroundInference.Interrupt();task.Status="排隊中";if(!pumping){pumping=true;Pump();}}}
   async void Pump(){await Task.Yield();while(true){Job job;lock(sync){if(queue.Count==0){pumping=false;return;}job=queue.Dequeue();}try{job.Stop.Token.ThrowIfCancellationRequested();Notify(job.Task,false);await Engine().Run(job.Task,reviewer,()=>Notify(job.Task,false),job.Stop.Token);
+    if(job.Completion==null&&!job.Stop.IsCancellationRequested&&job.Task.Status=="完成"&&DesktopCompleted!=null)
+     DesktopCompleted(job.Task.Id,job.Task.ConversationId);
     if(job.Completion!=null&&!job.Stop.IsCancellationRequested)job.Completion.Finish(job.Task.Id,job.Run,job.Task.Status);
    }catch(Exception e){Error=e.Message;try{var latest=AutonomousTasks.Read(job.Task.Id);if(latest.Status=="排隊中"){latest.Status=job.Stop.IsCancellationRequested?"已停止":"未完成";latest.Question=e.Message;SecureFiles.Save(AutonomousTasks.RecordPath(latest.Id),latest);}job.Task=latest;}catch(Exception io){Error=io.Message;}}finally{lock(sync){jobs.Remove(job.Task.Id);}job.Stop.Dispose();Notify(job.Task,true);job.Done.TrySetResult(true);}}}
   void Notify(AgentTask task,bool terminal){try{if(Changed!=null)Changed(SecureFiles.Json().Deserialize<AgentTask>(SecureFiles.Json().Serialize(task)),terminal);}catch(Exception e){Error="任務通知未顯示："+e.Message;}}

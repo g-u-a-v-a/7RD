@@ -88,6 +88,7 @@ namespace WhaleDesk {
   Timer timer;
   DateTimeOffset? diaryDue;
   long generation;
+  internal DesktopConversation Conversation;
   internal readonly ProactiveClock Proactive;
   CancellationTokenSource run;
   volatile bool disposed;
@@ -268,6 +269,7 @@ namespace WhaleDesk {
     if(run!=null)run.Cancel();
    }
    stop.Dispose();
+   if(Conversation!=null)Conversation.Dispose();
    if(Proactive!=null){Proactive.Changed-=Refresh;Proactive.Dispose();}
   }
  }

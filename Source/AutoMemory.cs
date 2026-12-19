@@ -129,7 +129,18 @@ namespace WhaleDesk {
  internal static class BackgroundInference {
   static readonly SemaphoreSlim slot=new SemaphoreSlim(1,1);
   static CancellationTokenSource diary;
+  static CancellationTokenSource conversation;
+  internal static bool TryConversation(CancellationTokenSource owner){
+   if(!slot.Wait(0))return false;
+   Interlocked.Exchange(ref conversation,owner);return true;
+  }
+  internal static void EndConversation(){Interlocked.Exchange(ref conversation,null);slot.Release();}
+  static void InterruptConversation(){
+   var active=Volatile.Read(ref conversation);
+   if(active!=null)try{active.Cancel();}catch(ObjectDisposedException){}
+  }
   internal static bool TryDiary(CancellationTokenSource owner){
+   InterruptConversation();
    if(!slot.Wait(0))return false;
    Interlocked.Exchange(ref diary,owner);
    return true;
@@ -139,6 +150,7 @@ namespace WhaleDesk {
    slot.Release();
   }
   internal static void Interrupt(){
+   InterruptConversation();
    var active=Volatile.Read(ref diary);
    if(active!=null)try{active.Cancel();}catch(ObjectDisposedException){}
   }
@@ -149,7 +161,7 @@ namespace WhaleDesk {
   }
   internal static void EndMemory(){slot.Release();}
   internal static async Task YieldToManual(CancellationToken token){
-   if(Volatile.Read(ref diary)==null)return;
+   if(Volatile.Read(ref diary)==null&&Volatile.Read(ref conversation)==null)return;
    await EnterMemory(token).ConfigureAwait(false);
    EndMemory();
   }

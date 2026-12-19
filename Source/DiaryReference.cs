@@ -66,7 +66,7 @@ namespace WhaleDesk {
    try{if(diaryEnabled())return null;}catch{}
    Close();return "日記未啟用或無法讀取。";
   }
-  ReferenceDay Read(DateTime date){
+  internal ReferenceDay Read(DateTime date){
    var day=new ReferenceDay{Date=date};
    try{
     var v=view(date);

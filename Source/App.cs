@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Text;
 using System.Linq;
@@ -43,6 +43,13 @@ namespace WhaleDesk {
   public Host(){Settings=Storage.LoadSettings();Memory=new AutoMemoryService(Settings);Tools=new LocalTools(Settings);Tasks=new ChatTaskService(Settings,(r,t)=>{ShowChat();return SecureUi.Review(Chat.Window,r,t);});Pet=new PetWindow(this);Chat=new ChatWindow(this);Tools.Reviewer=(r,t)=>SecureUi.Review(Chat.Window,r,t);SecureUi.Quit=Quit;}
   public void Start(bool quiet=false){
    Schedule=new DiarySchedule(new DiaryIdleProbe(Chat.ScheduleActivity),()=>new LocalDiarySummarizer(Settings),null,new ProactiveClock());
+   var conversation=Schedule.Conversation=new DesktopConversation(Schedule.Proactive,new DiaryIdleProbe(Chat.ScheduleActivity),
+    DesktopConversation.Local(Settings),()=>String.IsNullOrEmpty(DiscordBot.ActiveChatId)&&String.IsNullOrEmpty((DiscordStore.Desktop().BindingProfile()??new DiscordProfile()).ChatId));
+   conversation.Reminder=()=>{if(tray!=null&&!Quitting)tray.ShowBalloonTip(5000,"Sunday","有一則待審搭話，請開啟記憶 → 主動搭話",Forms.ToolTipIcon.Info);};
+   Tasks.DesktopCompleted+=(id,chat)=>Pet.Dispatcher.BeginInvoke(new Action(()=>{
+    if(!Quitting&&conversation.Tasks&&DiaryQuestion.Binding(chat,DiscordBot.ActiveChatId,()=>DiscordStore.Desktop().BindingProfile())==false)
+     conversation.Offer(ConversationItem.TaskDone(id,"完成",false));
+   }));
    DiscordBot.Attach(this);DiscordBot.Restore(Settings);
    Pet.Show();source=HwndSource.FromHwnd(new WindowInteropHelper(Pet).Handle);source.AddHook(Hook);registered=RegisterHotKey(source.Handle,1,0x4003,0x57);stopRegistered=RegisterHotKey(source.Handle,2,0x4003,0x1B);
    tray=new Forms.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location),Text="Sunday · Ctrl+Alt+W",Visible=true};

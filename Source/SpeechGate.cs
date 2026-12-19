@@ -8,21 +8,23 @@ using System.Threading;
 using System.Threading.Tasks;
 
 namespace WhaleDesk {
- // Only synthetic desktop material is supported. No delivery delegate, network or history.
+ // Immutable local desktop draft. No network or chat history.
  internal sealed class SpeechDraft {
   internal readonly Guid Id,Candidate,Desktop;
   internal readonly string Text,Background;
+  internal readonly bool Local;
   internal readonly DateTimeOffset Generated,Deadline;
   internal readonly int Version;
   internal const string Source="合成草稿",Destination="本機桌面（模擬）";
   internal SpeechDraft(Guid id,Guid candidate,Guid desktop,string text,string background,
-    DateTimeOffset generated,DateTimeOffset deadline,int version){
+    DateTimeOffset generated,DateTimeOffset deadline,int version,bool local=false){
+   Local=local;
    Id=id;Candidate=candidate;Desktop=desktop;Text=text;Background=background;
    Generated=generated;Deadline=deadline;Version=version;
   }
   internal ActionReview Request(){
    // Structured fields prevent ambiguities between text, audience and version.
-   var binding=SecureFiles.Json().Serialize(new{Id,Candidate,Desktop,Source,Destination,Version,Text,Background,
+   var binding=SecureFiles.Json().Serialize(new{Id,Candidate,Desktop,Source=Local?"主動搭話":Source,Destination=Local?"本機桌面":Destination,Version,Text,Background,
     generated=Generated.UtcTicks,expires=Deadline.UtcTicks});
    return new ActionReview("speech",Id.ToString("N"),binding,"",ActionOrigin.UserInterface);
   }
@@ -30,6 +32,12 @@ namespace WhaleDesk {
 
  internal enum SimulationReceipt { Accepted, Offline, RateLimited, Timeout, Lost }
  internal sealed class SpeechGate:IDisposable {
+  internal ProactiveClock Ledger;
+  internal int InputCount;
+  internal Action<string> Outcome;
+  internal string Displayed;
+  internal Func<bool> Current;
+  internal bool Live {get{return Ledger!=null;}}
   readonly SimulationReceipt receipt;
   readonly object sync=new object();
   readonly Func<DateTimeOffset> now;
@@ -72,7 +80,9 @@ namespace WhaleDesk {
    if(alarm!=null){alarm.Dispose();alarm=null;}
    Status=reason;
    if(old==null)return;
+   var previous=Accounting;
    Accounting=Accounting.ReportReview(now(),old.Candidate,false);
+   if(Live){Ledger.Settle(previous,Accounting);Outcome(result);}
    Audit(old.Id,result);
   }
   void CheckTime(){
@@ -80,6 +90,7 @@ namespace WhaleDesk {
     enabled=false;Clear("緊急停止，請解除後重新啟用","stopped");
    }
    if(pending==null)return;
+   if(Live&&(!Ledger.Last.Enabled||!Current())){Clear("來源或授權已變更","revoked");return;}
    var time=now();
    var age=elapsed()-started;
    if(time.Offset!=wall.Offset||time<wall||age<TimeSpan.Zero||Math.Abs(((time-wall)-age).TotalSeconds)>30)
@@ -117,7 +128,7 @@ namespace WhaleDesk {
       stop.ThrowIfCancellationRequested();
       // StopAll holds the policy lock. Never wait for this gate or the UI in that callback.
       registration=stop.Register(()=>ThreadPool.QueueUserWorkItem(_=>Recheck()));
-      enabled=true;Status="已啟用，等待合成草稿";
+      enabled=true;Status=Live?"等待桌面候選":"已啟用，等待合成草稿";
      }catch{Status="目前權限不允許啟用";}
     }
    }
@@ -135,7 +146,7 @@ namespace WhaleDesk {
   bool Valid(string text,string background){
    return Safe(text)&&Length(text)<=ProactiveClockPolicy.MaxCharacters&&Safe(background);
   }
-  // A simulation fixture must have consumed the clock permit already.
+  // The producer must consume a clock permit before submission.
   internal bool Submit(ProactiveClockPolicy run,Guid candidate,Guid target,string text,string background,int tokens){
    bool accepted=false;
    lock(sync){
@@ -152,13 +163,14 @@ namespace WhaleDesk {
       Accounting=run.Finish(time,candidate,0,Math.Max(0,tokens),0);
       Status="草稿未通過檢查，已丟棄";Audit(id,"blocked");return false;
      }
-     var review=run.Finish(time,candidate,0,tokens,Length(text));
+     var review=run.Finish(time,candidate,InputCount,tokens,Length(text));
      if(review.Stage!=ClockStage.Review){Accounting=review;Status="時機無效，未入列";return false;}
      SafetyPolicy.SpeechAudit(id,"queued");
      stop.ThrowIfCancellationRequested();
+     if(Live&&(!Current()||review.Reviews>4||!Ledger.Settle(run,review)))return false;
      Accounting=review;
      wall=time;started=elapsed();
-     pending=new SpeechDraft(id,candidate,desktop,text,background,time,review.Next.Value,1);
+     pending=new SpeechDraft(id,candidate,desktop,text,background,time,review.Next.Value,1,Live);
      CheckTime();
      if(pending==null)return false;
      Arm();Notifications++;Status="等待桌面本人審核";accepted=true;
@@ -181,7 +193,7 @@ namespace WhaleDesk {
      }
      SafetyPolicy.SpeechAudit(view.Id,"edited");
      CheckTime();if(pending!=view)return false;
-     pending=new SpeechDraft(view.Id,view.Candidate,desktop,text,view.Background,view.Generated,view.Deadline,checked(view.Version+1));
+     pending=new SpeechDraft(view.Id,view.Candidate,desktop,text,view.Background,view.Generated,view.Deadline,checked(view.Version+1),Live);
      Status="已更新，請核對新版後另按批准";saved=true;
     }catch{Clear("修訂失敗，草稿已撤銷","edit-failed");}
    }
@@ -215,19 +227,24 @@ namespace WhaleDesk {
      CheckTime();
      if(pending!=view)return false;
      SafetyPolicy.Demand("speech",ActionOrigin.UserInterface);
-     SafetyPolicy.SpeechAudit(view.Id,"simulation-claimed");
+     SafetyPolicy.SpeechAudit(view.Id,Live?"desktop-claimed":"simulation-claimed");
      CheckTime();
      if(pending!=view)return false;
      var result=Accounting.ReportReview(now(),view.Candidate,true);
      if(result.Actions!=Accounting.Actions+1){Clear("已過期，未送出","expired");return false;}
      SafetyPolicy.ConsumeSimulation(permit,view.Request(),stop);
+     if(Live&&(!Current()||!Ledger.Settle(Accounting,result))){Clear("已失效","revoked");return false;}
      Accounting=result;Simulations++;
      pending=null;
      alarm.Dispose();alarm=null;
      sent=receipt==SimulationReceipt.Accepted;
      bool failed=receipt==SimulationReceipt.Offline||receipt==SimulationReceipt.RateLimited;
      Status=sent?"已批准並模擬送出，沒有傳送訊息":failed?"模擬未送達，不重試":"模擬結果未知，不重試";
-     Audit(view.Id,sent?"simulated":failed?"not-sent":"unknown");
+     if(Live){
+      Outcome("approved");stop.ThrowIfCancellationRequested();
+      if(!Current())return false;
+      Displayed=view.Text;Status="已批准 · 僅本機暫時顯示";Audit(view.Id,"displayed");
+     }else Audit(view.Id,sent?"simulated":failed?"not-sent":"unknown");
     }catch{Clear("已撤銷或檢查失敗，未送出","failed");}
    }
    Notify();return sent;

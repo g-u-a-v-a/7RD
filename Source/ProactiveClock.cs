@@ -136,6 +136,14 @@ namespace WhaleDesk {
    Evaluate(probe,ct,priority,failure,Guid.Empty,0);
    if(state!=old)Notify();
   }
+  internal bool Settle(ProactiveClockPolicy expected,ProactiveClockPolicy next){
+   lock(gate){
+    if(disposed||fault||state!=expected||!Last.Enabled||!Stable(time()))return false;
+    Commit(next);
+    if(state!=next)return false;
+   }
+   Notify();return true;
+  }
   // Accounting only. Never returns a delivery capability or starts work.
   internal bool Reserve(IDiaryProbe probe,CancellationToken ct,Guid id,long permit){
    if(permit<=0||id==Guid.Empty)return false;

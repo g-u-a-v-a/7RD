@@ -77,7 +77,7 @@ namespace WhaleDesk {
   sealed class Entry {public Instance[] loaded_instances{get;set;}}
   sealed class Inventory {public Entry[] models{get;set;}}
   sealed class Output {public string type{get;set;}public string content{get;set;}}
-  sealed class Stats {public int total_output_tokens{get;set;}}
+  sealed class Stats {public int input_tokens{get;set;}public int total_output_tokens{get;set;}}
   sealed class Reply {public Stats stats{get;set;}public string model_instance_id{get;set;}public Output[] output{get;set;}}
   static async Task<T> Send<T>(HttpClient client,HttpRequestMessage request,CancellationToken ct){
    using(request)
@@ -94,7 +94,7 @@ namespace WhaleDesk {
   public Task<string> GenerateAutomatic(string input,Action beforePost,CancellationToken token){
    return LocalReply(input,DiaryPrompt.Instruction,beforePost,token,false);
   }
-  internal async Task<string> LocalReply(string input,string instruction,Action beforePost,CancellationToken token,bool guarded){
+  internal async Task<string> LocalReply(string input,string instruction,Action beforePost,CancellationToken token,bool guarded,Action<int,int> usage=null){
    using(var client=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,UseCookies=false})){
     client.Timeout=Timeout.InfiniteTimeSpan;
     client.MaxResponseContentBufferSize=2*1024*1024;
@@ -109,7 +109,7 @@ namespace WhaleDesk {
      throw new DiaryError(DiaryFailure.Permanent,"無法確認本機模型有足夠的上下文容量，無法完整整理。未截斷或傳送日記。");
     token.ThrowIfCancellationRequested();
     var data=new{model=Model,input=input,system_prompt=instruction,reasoning="off",temperature=0,
-     max_output_tokens=512,stream=false,store=false};
+     max_output_tokens=usage==null?512:128,stream=false,store=false};
     var request=new HttpRequestMessage(HttpMethod.Post,endpoint+"/api/v1/chat");
     request.Content=new StringContent(SecureFiles.Json().Serialize(data),Encoding.UTF8,"application/json");
     token.ThrowIfCancellationRequested();
@@ -130,6 +130,10 @@ namespace WhaleDesk {
      throw new DiaryError(DiaryFailure.Permanent,"模型身分或回覆類型不符，未採用結果。");
     if(guarded&&(reply.stats==null||reply.stats.total_output_tokens<=0||reply.stats.total_output_tokens>=512))
      throw new DiaryError(DiaryFailure.Permanent,"無法確認完整回答。");
+    if(usage!=null){
+     if(reply.stats==null||reply.stats.input_tokens<=0||reply.stats.input_tokens>1024)throw new InvalidDataException();
+     usage(reply.stats.input_tokens,reply.stats.total_output_tokens);
+    }
     return reply.output[0].content;
    }
   }
