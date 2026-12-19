@@ -14,6 +14,17 @@ using System.Windows.Threading;
 using Path=System.IO.Path;
 
 namespace WhaleDesk {
+ internal struct MonitorCapacity {
+  readonly ulong total,available;
+  internal MonitorCapacity(ulong total,ulong available){this.total=total;this.available=available;}
+  internal static MonitorCapacity Disk(Func<MonitorCapacity> read){
+   try{return read();}catch(Exception){return default(MonitorCapacity);}
+  }
+  bool Valid{get{return total>0&&available<=total;}}
+  internal double Percent{get{return Valid?100.0*(total-available)/total:0;}}
+  internal string RamText{get{return Valid?((total-available)/1073741824.0).ToString("0.0")+" / "+(total/1073741824.0).ToString("0.0")+" GB":"無法讀取";}}
+  internal string DiskText{get{return Valid?"剩餘 "+(available/1073741824.0).ToString("0.0")+" GB":"無法讀取";}}
+ }
  public class SystemMonitor:UserControl {
   [StructLayout(LayoutKind.Sequential)]class Memory {public uint length=(uint)Marshal.SizeOf(typeof(Memory));public uint load;public ulong total,available,totalPage,availablePage,totalVirtual,availableVirtual,extended;}
   [DllImport("kernel32.dll",SetLastError=true)]static extern bool GlobalMemoryStatusEx([In,Out]Memory memory);
@@ -32,17 +43,20 @@ namespace WhaleDesk {
    if(sample%15!=0)return;foreach(var p in gpu.Concat(vram))p.Dispose();gpu.Clear();vram.Clear();try{foreach(string name in new PerformanceCounterCategory("GPU Engine").GetInstanceNames())gpu.Add(new PerformanceCounter("GPU Engine","Utilization Percentage",name));}catch{}
    try{foreach(string name in new PerformanceCounterCategory("GPU Adapter Memory").GetInstanceNames())vram.Add(new PerformanceCounter("GPU Adapter Memory","Dedicated Usage",name));}catch{}
   }
-  class Snapshot {public double Cpu=-1,Gpu=-1,Vram=-1;public ulong Total,Available;public long DiskTotal,DiskFree;public double AppMemory;}
-  Snapshot Read(){Counters();var result=new Snapshot();try{if(cpu!=null)result.Cpu=cpu.NextValue();}catch{}var memory=new Memory();if(GlobalMemoryStatusEx(memory)){result.Total=memory.total;result.Available=memory.available;}
+  class Snapshot {public double Cpu=-1,Gpu=-1,Vram=-1;public MonitorCapacity Ram,Disk;public double AppMemory;}
+  Snapshot Read(){Counters();var result=new Snapshot();try{if(cpu!=null)result.Cpu=cpu.NextValue();}catch{}var memory=new Memory();if(GlobalMemoryStatusEx(memory))result.Ram=new MonitorCapacity(memory.total,memory.available);
    var usage=new Dictionary<string,double>();foreach(var counter in gpu){try{string key=Regex.Replace(counter.InstanceName,@"^pid_\d+_","");if(!usage.ContainsKey(key))usage[key]=0;usage[key]+=counter.NextValue();}catch{}}if(usage.Count>0)result.Gpu=Math.Min(100,usage.Values.Max());
    if(vram.Count>0){result.Vram=0;foreach(var counter in vram)try{result.Vram+=counter.NextValue();}catch{}}
-   try{var drive=new DriveInfo(Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows)));result.DiskTotal=drive.TotalSize;result.DiskFree=drive.AvailableFreeSpace;}catch{}
+   result.Disk=MonitorCapacity.Disk(()=>{
+    var drive=new DriveInfo(Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows)));
+    return new MonitorCapacity(checked((ulong)drive.TotalSize),checked((ulong)drive.AvailableFreeSpace));
+   });
    using(var process=Process.GetCurrentProcess())result.AppMemory=process.WorkingSet64/1048576.0;sample++;return result;
   }
   async Task Update(){if(busy)return;busy=true;try{var data=await Task.Run(()=>Read());if(!active)return;cpuText.Text=data.Cpu<0?"無法讀取":sample<2?"採樣中…":data.Cpu.ToString("0.0")+" %";cpuBar.Value=Math.Max(0,data.Cpu);
-    ramText.Text=((data.Total-data.Available)/1073741824.0).ToString("0.0")+" / "+(data.Total/1073741824.0).ToString("0.0")+" GB";ramBar.Value=data.Total==0?0:100.0*(data.Total-data.Available)/data.Total;
+    ramText.Text=data.Ram.RamText;ramBar.Value=data.Ram.Percent;
     gpuText.Text=(data.Gpu<0?"使用率無法讀取":data.Gpu.ToString("0.0")+" %")+"\n專用記憶體 "+(data.Vram<0?"—":(data.Vram/1073741824.0).ToString("0.00")+" GB");gpuBar.Value=Math.Max(0,data.Gpu);
-    diskText.Text="剩餘 "+(data.DiskFree/1073741824.0).ToString("0.0")+" GB";diskBar.Value=data.DiskTotal==0?0:100.0*(data.DiskTotal-data.DiskFree)/data.DiskTotal;
+    diskText.Text=data.Disk.DiskText;diskBar.Value=data.Disk.Percent;
     if(sample>1){points.Enqueue(Math.Max(0,Math.Min(100,data.Cpu)));while(points.Count>30)points.Dequeue();history.Points=new PointCollection(points.Select((v,i)=>new Point(i*18,56-v*.5)));}
     string model=StartupRuntime.Label(await StartupRuntime.Probe(settings.Endpoint,settings.Model,System.Threading.CancellationToken.None),settings.Model);
     if(active)details.Text=model+"\n檔案索引 "+tools.Index.Count+" 筆 · 新檔 "+tools.Index.NewCount+" 筆\nSunday使用 "+data.AppMemory.ToString("0")+" MB · 每約 2 秒更新\nGPU 顯示最忙引擎；專用記憶體合計所有介面卡。";

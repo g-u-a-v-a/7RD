@@ -204,6 +204,21 @@ class HardeningTests {
    Check(disposedStart&&!connection.IsAlive,"disposed Codex connection cannot start again");
   }
  }
+ static void Capacity(){
+  const ulong gb=1073741824;
+  var missing=default(MonitorCapacity);
+  Check(missing.RamText=="無法讀取"&&missing.DiskText=="無法讀取"&&missing.Percent==0,"missing capacity is not zero GB");
+  var invalid=new MonitorCapacity(gb,gb+1);
+  Check(invalid.Percent==0&&invalid.RamText=="無法讀取"&&invalid.DiskText=="無法讀取","inconsistent capacity cannot underflow");
+  var failed=MonitorCapacity.Disk(()=>{throw new UnreadableMessage();});
+  Check(failed.Percent==0&&failed.DiskText=="無法讀取","failed disk query cannot appear full or reveal exception details");
+  var full=MonitorCapacity.Disk(()=>new MonitorCapacity(gb,0));
+  Check(full.Percent==100&&full.DiskText=="剩餘 "+0.0.ToString("0.0")+" GB","a full disk still reports zero available");
+  var free=new MonitorCapacity(gb,gb);
+  Check(free.Percent==0&&free.DiskText=="剩餘 "+1.0.ToString("0.0")+" GB","empty disk is distinguishable from missing data");
+  var ram=new MonitorCapacity(4*gb,gb);
+  Check(ram.Percent==75&&ram.RamText==String.Format("{0:0.0} / {1:0.0} GB",3,4),"valid RAM preserves used and total display");
+ }
  static void PetSettings(){
   using(var listener=new WarningCapture()){
    System.Diagnostics.Trace.Listeners.Add(listener);
@@ -385,7 +400,7 @@ class HardeningTests {
    }
    ClosedConnection().GetAwaiter().GetResult();
    CodexResponses().GetAwaiter().GetResult();
-   Worker();PetSettings();CliMetadata();Diagnostics();Registry();
+   Worker();PetSettings();Capacity();CliMetadata();Diagnostics();Registry();
    var run=Http();
    if(Task.WhenAny(run,Task.Delay(45000)).GetAwaiter().GetResult()!=run)throw new TimeoutException("Loopback fixture timed out");
    run.GetAwaiter().GetResult();return 0;
