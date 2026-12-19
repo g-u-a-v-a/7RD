@@ -129,7 +129,13 @@ namespace WhaleDesk {
    string endpoint=LocalClient.Base(settings.Endpoint),id=settings.Model;string expected=id==ExecutorIdentifier?ExecutorPath:ModelPath;string label=id==ExecutorIdentifier?"Qwen 9B Q4":"Qwen 35B Q3";var uri=new Uri(endpoint);if(String.IsNullOrWhiteSpace(id)||id.Length>200||id.Any(Char.IsControl))throw new IOException("請在設定填入有效的模型識別名稱。");
    if(uri.Host!="127.0.0.1"&&uri.Host!="localhost")throw new IOException("自動啟動請使用 http://127.0.0.1 加上本機服務連接埠。");
    progress("正在檢查 LM Studio");List<LmsModel> loaded=null;
-   try{loaded=ParseModels(await runtime.Run(new[]{"ps","--json"},12,token));}catch(OperationCanceledException){throw;}catch(FileNotFoundException){throw;}catch{}
+   try{loaded=ParseModels(await runtime.Run(new[]{"ps","--json"},12,token));}
+   catch(OperationCanceledException){throw;}
+   catch(FileNotFoundException){throw;}
+   catch(Exception){
+    token.ThrowIfCancellationRequested();
+    try{Trace.TraceWarning("LM Studio startup: initial model check failed");}catch(Exception){}
+   }
    if(loaded==null){
     token.ThrowIfCancellationRequested();
     progress("正在啟動 LM Studio");await runtime.StartBackend(token);

@@ -95,6 +95,22 @@ class StartupTests {
    }
   }
   inspect.BeforeList=null;
+  using(var traceBuffer=new StringWriter())
+  using(var listener=new System.Diagnostics.TextWriterTraceListener(traceBuffer)){
+   System.Diagnostics.Trace.Listeners.Add(listener);
+   try{
+    var recovery=new FakeStartup{Loaded=true,Api=true};
+    recovery.BeforeList=()=>{if(recovery.Calls.Count==1)throw new IOException("fixture-private-path",new Exception("fixture-private-inner"));};
+    await new ModelStartup(recovery).Prepare(settings,s=>{},CancellationToken.None);
+    var warning=traceBuffer.ToString();
+    const string label="LM Studio startup: initial model check failed";
+    Check(recovery.BackendStarts==1&&warning.Contains(label)&&warning.IndexOf(label)==warning.LastIndexOf(label),"initial check emits one warning and recovers");
+    Check(!warning.Contains("fixture-private")&&!warning.Contains("IOException"),"initial check warning omits error details");
+    traceBuffer.GetStringBuilder().Clear();
+    await new ModelStartup(recovery).Prepare(settings,s=>{},CancellationToken.None);
+    Check(traceBuffer.ToString().Length==0,"warm start does not emit a recovery warning");
+   }finally{System.Diagnostics.Trace.Listeners.Remove(listener);}
+  }
   foreach(string command in new[]{"ls --json","server status --json"}){
    using(var caller=new CancellationTokenSource()){
     var fixture=new FakeStartup{Loaded=command=="server status --json"};
