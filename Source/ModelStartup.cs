@@ -1,3 +1,4 @@
+#define TRACE
 using System;
 using System.IO;
 using System.Linq;
@@ -31,7 +32,7 @@ namespace WhaleDesk {
      if(p.ExitCode!=0){string detail=errors.Result.Length>0?errors.Result:output.Result;detail=System.Text.RegularExpressions.Regex.Replace(detail,@"\x1B\[[0-?]*[ -/]*[@-~]","").Trim();throw new IOException("LM Studio："+detail.Substring(0,Math.Min(700,detail.Length)));}return output.Result.Trim().TrimStart('\uFEFF');
     }catch(OperationCanceledException){
      ObserveAfterCancellation(completed);
-     try{if(!p.HasExited)p.Kill();}catch{}
+     TryStopCommand(()=>{if(!p.HasExited)p.Kill();});
      if(token.IsCancellationRequested)throw new OperationCanceledException(token);
      throw new TimeoutException("LM Studio 準備逾時。可按「重新連線」再試。");
     }
@@ -39,6 +40,13 @@ namespace WhaleDesk {
   }
   internal static void ObserveAfterCancellation(Task completed){
    ConnectionWorker.Observe(completed,"LM Studio command cleanup");
+  }
+  internal static void TryStopCommand(Action stop){
+   try{stop();}
+   catch(Exception){
+    // Cleanup must not replace the caller's cancellation or timeout.
+    try{Trace.TraceWarning("{0}: {1}","LM Studio command","stop failed");}catch(Exception){}
+   }
   }
   public async Task StartBackend(CancellationToken token){token.ThrowIfCancellationRequested();string[] candidates={Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"AMD","AI_Bundle","LMStudio","LM Studio","LM Studio.exe"),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","LM Studio","LM Studio.exe"),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"LM Studio","LM Studio.exe")};string app=candidates.FirstOrDefault(File.Exists);
    if(app!=null){using(var p=Process.Start(new ProcessStartInfo(app,"--run-as-service"){UseShellExecute=false,CreateNoWindow=true})){}return;}

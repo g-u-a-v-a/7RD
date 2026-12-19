@@ -173,6 +173,16 @@ class HardeningTests {
  }
  static void Worker(){
   using(var listener=new WarningCapture()){
+   System.Diagnostics.Trace.Listeners.Add(listener);
+   try{
+    int attempts=0;
+    StartupRuntime.TryStopCommand(()=>{attempts++;});
+    Check(attempts==1&&!listener.Received.Task.IsCompleted,"successful cleanup does not warn");
+    StartupRuntime.TryStopCommand(()=>{attempts++;throw new UnreadableMessage();});
+    Check(attempts==2&&listener.Received.Task.IsCompleted&&listener.Received.Task.Result=="LM Studio command: stop failed","failed cleanup reports once without retrying or accessing exception details");
+   }finally{System.Diagnostics.Trace.Listeners.Remove(listener);}
+  }
+  using(var listener=new WarningCapture()){
    var output=new TaskCompletionSource<string>();
    var errors=new TaskCompletionSource<string>();
    System.Diagnostics.Trace.Listeners.Add(listener);
