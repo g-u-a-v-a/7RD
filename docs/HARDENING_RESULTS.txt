@@ -1,0 +1,75 @@
+2026-12-19 | fix/desktop-hardening | base 36efd1a | isolated checkout-index and Build.ps1 -OutputPath
+35 suites passed. Counts below are per suite, including repeated coverage. No live Discord delivery.
+
+Hardening 30
+Conversation 101
+DiscordSpeech 54
+SpeechGate 30
+ClockIntegration 9
+ProactiveClock 83
+DiaryQuestion 44
+DiaryReference 51
+Diary 28
+DiarySummary 37
+DiarySchedule 49
+DiaryAutomatic 30
+Memory 39
+Runtime 69
+DiscordCompletion 16
+DiscordSmoke 51
+ChatTask 60
+ModelFirst 34
+Animation 35
+Autonomy 221
+Away 130
+Bilibili 29
+Codex 29
+GoogleSearch 17
+P1 51
+TaskEngine 77
+Stage5 56
+SandboxTests 11
+DesktopBehaviorTests 7
+SecureFeatureTests 59
+StartupTests 30
+ProtocolTests 11
+LocalToolsTests 31
+MemoryTests 39
+ExperienceTests 38
+
+Tests\Run-HardeningTests.ps1
+PASS numeric versions and alternative publishers
+PASS ARM64 native first
+PASS x86 excludes incompatible binaries
+PASS unknown native architecture
+PASS missing registry
+PASS reject malformed package 0
+PASS reject malformed package 1
+PASS reject malformed package 2
+PASS reject malformed package 3
+PASS reject malformed package 4
+PASS reject malformed package 5
+PASS reject malformed package 6
+PASS reject malformed package 7
+PASS reject malformed package 8
+PASS reject malformed package 9
+PASS reject malformed package 10
+PASS reject malformed package 11
+PASS reject malformed package 12
+PASS reject unsigned binary
+PASS loopback Ready
+PASS loopback NotLoaded
+PASS loopback Invalid
+PASS silent HTTP server times out
+PASS caller cancellation preserved
+PASS offline API Offline
+PASS offline status
+PASS connected but not loaded
+PASS timeout status
+PASS TaskCanceledException timeout
+PASS explicit cancellation is not timeout
+
+Tests\Run-HardeningTests.ps1 -Installed (read only, no launch)
+PASS installed signed CLI x64
+ARM64 and x86 package selection simulated. Windows x64 only for installed CLI check.
+Closed-port test allows 12s for Windows connection refusal. Production probe uses 4s. Silent socket test uses 150ms.

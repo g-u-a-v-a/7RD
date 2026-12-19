@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -17,6 +17,7 @@ namespace WhaleDesk {
   Task<bool> ApiHasModel(string endpoint,string identifier,CancellationToken token);
   Task Delay(int milliseconds,CancellationToken token);
  }
+ internal enum LocalStatus { Offline, NotLoaded, Ready, TimedOut, Invalid }
  public class StartupRuntime:IStartupRuntime {
   readonly string cli=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".lmstudio","bin","lms.exe");
   public Task<string> Run(string[] args,int seconds,CancellationToken token){if(!File.Exists(cli))throw new FileNotFoundException("找不到 LM Studio 的 lms.exe，請先啟動或安裝 LM Studio。");return RunProcess(cli,args,seconds,token);}
@@ -35,9 +36,39 @@ namespace WhaleDesk {
    if(app!=null){using(var p=Process.Start(new ProcessStartInfo(app,"--run-as-service"){UseShellExecute=false,CreateNoWindow=true})){}return;}
    await Run(new[]{"daemon","up"},60,token);
   }
-  public async Task<bool> ApiHasModel(string endpoint,string id,CancellationToken token){using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)){timeout.CancelAfter(TimeSpan.FromSeconds(4));try{
-    using(var http=new HttpClient(new HttpClientHandler{UseProxy=false})){using(var response=await http.GetAsync(LocalClient.Base(endpoint)+"/v1/models",timeout.Token)){if(!response.IsSuccessStatusCode)return false;string json=await response.Content.ReadAsStringAsync();var data=Storage.Json().Deserialize<ApiModels>(json);return data!=null&&data.data!=null&&data.data.Any(m=>m.id==id);}}
-   }catch(OperationCanceledException){token.ThrowIfCancellationRequested();return false;}catch(HttpRequestException){return false;}catch(ArgumentException){return false;}}}
+  public async Task<bool> ApiHasModel(string endpoint,string id,CancellationToken token){
+   var state=await Probe(endpoint,id,token);
+   if(state==LocalStatus.TimedOut)throw new TimeoutException("LM Studio 本機 API 回應逾時。");
+   return state==LocalStatus.Ready;
+  }
+  internal static async Task<LocalStatus> Probe(string endpoint,string id,CancellationToken token,int milliseconds=4000){
+   token.ThrowIfCancellationRequested();
+   using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)){
+    timeout.CancelAfter(milliseconds);
+    try{
+     using(var http=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}))
+     using(var response=await http.GetAsync(LocalClient.Base(endpoint)+"/v1/models",timeout.Token)){
+      if(!response.IsSuccessStatusCode)return LocalStatus.Invalid;
+      var data=Storage.Json().Deserialize<ApiModels>(await response.Content.ReadAsStringAsync());
+      token.ThrowIfCancellationRequested();
+      if(data==null||data.data==null||data.data.Any(m=>m==null||String.IsNullOrWhiteSpace(m.id)))return LocalStatus.Invalid;
+      return data.data.Any(m=>m.id==id)?LocalStatus.Ready:LocalStatus.NotLoaded;
+     }
+    }catch(OperationCanceledException){token.ThrowIfCancellationRequested();return LocalStatus.TimedOut;}
+    catch(HttpRequestException){token.ThrowIfCancellationRequested();return timeout.IsCancellationRequested?LocalStatus.TimedOut:LocalStatus.Offline;}
+    catch(ArgumentException){return LocalStatus.Invalid;}
+    catch(InvalidOperationException){return LocalStatus.Invalid;}
+   }
+  }
+  internal static string Label(LocalStatus state,string model){
+   switch(state){
+    case LocalStatus.Ready:return "● 本機已連線  ·  "+model;
+    case LocalStatus.NotLoaded:return "○ 本機服務已連線，模型尚未就緒 · 可按重新連線";
+    case LocalStatus.TimedOut:return "○ LM Studio 回應逾時 · 請確認服務後重新連線";
+    case LocalStatus.Invalid:return "○ 本機 API 回應異常 · 請檢查位址及驗證設定";
+    default:return "○ 本機服務尚未連線 · 可按重新連線啟動模型";
+   }
+  }
   public class ApiModels {public ApiModel[] data{get;set;}} public class ApiModel {public string id{get;set;}}
   public Task Delay(int milliseconds,CancellationToken token){return Task.Delay(milliseconds,token);}
  }
@@ -50,8 +81,22 @@ namespace WhaleDesk {
   public ModelStartup():this(new StartupRuntime()){} public ModelStartup(IStartupRuntime value){runtime=value;}
   static List<LmsModel> ParseModels(string value){var items=Storage.Json().Deserialize<List<LmsModel>>(value);if(items==null||items.Any(m=>m==null))throw new IOException("LM Studio 模型清單格式不正確。");return items;}
   static bool SamePath(string a,string b){return String.Equals((a??"").Replace('\\','/'),b,StringComparison.OrdinalIgnoreCase);}
-  public async Task<bool> IsReady(Settings settings,CancellationToken token){var models=ParseModels(await runtime.Run(new[]{"ps","--json"},12,token));return models.Any(m=>m.identifier==settings.Model)&&await runtime.ApiHasModel(settings.Endpoint,settings.Model,token);}
+  internal async Task<LocalStatus> CheckStatus(Settings settings,CancellationToken token){
+   try{
+    var models=ParseModels(await runtime.Run(new[]{"ps","--json"},12,token));
+    var state=runtime is StartupRuntime?await StartupRuntime.Probe(settings.Endpoint,settings.Model,token):
+     await runtime.ApiHasModel(settings.Endpoint,settings.Model,token)?LocalStatus.Ready:LocalStatus.Offline;
+    return state==LocalStatus.Ready&&!models.Any(m=>m.identifier==settings.Model)?LocalStatus.NotLoaded:state;
+   }catch(OperationCanceledException){token.ThrowIfCancellationRequested();return LocalStatus.TimedOut;}
+   catch(TimeoutException){return LocalStatus.TimedOut;}
+   catch(IOException){return LocalStatus.Offline;}
+  }
+  public async Task<bool> IsReady(Settings settings,CancellationToken token){return await CheckStatus(settings,token)==LocalStatus.Ready;}
   public async Task Prepare(Settings settings,Action<string> progress,CancellationToken token){
+   try{await PrepareCore(settings,progress,token);}
+   catch(TaskCanceledException ex){token.ThrowIfCancellationRequested();throw new TimeoutException("LM Studio 準備逾時。可按「重新連線」再試。",ex);}
+  }
+  async Task PrepareCore(Settings settings,Action<string> progress,CancellationToken token){
    string endpoint=LocalClient.Base(settings.Endpoint),id=settings.Model;string expected=id==ExecutorIdentifier?ExecutorPath:ModelPath;string label=id==ExecutorIdentifier?"Qwen 9B Q4":"Qwen 35B Q3";var uri=new Uri(endpoint);if(String.IsNullOrWhiteSpace(id)||id.Length>200||id.Any(Char.IsControl))throw new IOException("請在設定填入有效的模型識別名稱。");
    if(uri.Host!="127.0.0.1"&&uri.Host!="localhost")throw new IOException("自動啟動請使用 http://127.0.0.1 加上本機服務連接埠。");
    progress("正在檢查 LM Studio");List<LmsModel> loaded=null;
