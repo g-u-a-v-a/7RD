@@ -21,6 +21,9 @@
 | K | `8f68cb6` | 動畫預覽圖預設寫入測試目錄，可用 `-PreviewPath` 指定。兩種模式各 35 項通過。 |
 | L | `d441821` | 驗證背景錯誤不含訊息或網址。Hardening 88 項通過。 |
 | M | `20af3ce` | 以合成檔頭驗證 CLI 架構、版本缺失與讀取失敗。Hardening 94 項通過。 |
+| N | `957bf6c` | 補上 I 至 M 的驗收結果與隔離副本回歸統計。 |
+| O | `bdfb0cc` | 新寫入的 startup.log 改用固定失敗分類，隱藏自訂模型名稱。Hardening 100、Startup 30、DesktopBehavior 10 項通過。 |
+| P | `12e363e` | 啟動記錄寫入失敗時顯示固定提示，後續成功寫入即清除。Hardening 103、Startup 30、DesktopBehavior 10 項通過。 |
 
 以下為原有連線檢查和主線盤點。
 
