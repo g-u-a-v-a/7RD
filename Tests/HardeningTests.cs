@@ -205,6 +205,19 @@ class HardeningTests {
   }
  }
  static void Capacity(){
+  var points=new System.Collections.Generic.Queue<double>();
+  bool primed=false;
+  Check(MonitorSamples.Cpu(()=>Double.NaN)==-1&&MonitorSamples.Cpu(()=>Double.PositiveInfinity)==-1&&MonitorSamples.Cpu(()=>-3)==-1,"invalid CPU readings cannot reach the chart");
+  Check(MonitorSamples.Cpu(()=>102)==100&&MonitorSamples.Cpu(()=>0)==0,"CPU percentage respects both chart limits");
+  Check(MonitorSamples.RecordCpu(points,0,ref primed)=="採樣中…"&&points.Count==0,"initial CPU rate waits for a second sample");
+  Check(MonitorSamples.RecordCpu(points,0,ref primed)==0.0.ToString("0.0")+" %"&&points.Single()==0,"genuine idle is recorded");
+  for(int i=1;i<=32;i++)MonitorSamples.RecordCpu(points,i,ref primed);
+  Check(points.Count==30&&points.Peek()==3&&points.Last()==32,"CPU chart retains thirty consecutive readings");
+  double failedCpu=MonitorSamples.Cpu(()=>{throw new UnreadableMessage();});
+  Check(MonitorSamples.RecordCpu(points,failedCpu,ref primed)=="無法讀取"&&!primed&&points.Count==0,"CPU failure breaks chart continuity without a fabricated zero");
+  Check(MonitorSamples.RecordCpu(points,11,ref primed)=="採樣中…"&&points.Count==0,"CPU recovery primes before charting");
+  MonitorSamples.RecordCpu(points,42,ref primed);
+  Check(points.Single()==42,"CPU recovery starts a fresh series");
   var engines=new[]{"pid_1_render","pid_2_render","pid_3_copy"};
   Check(MonitorSamples.Busiest(engines,n=>n,n=>n.EndsWith("copy")?40:30)==60,"combine processes per engine before choosing the busiest");
   Check(MonitorSamples.Busiest(engines,n=>n,n=>80)==100,"combined engine usage caps at 100");

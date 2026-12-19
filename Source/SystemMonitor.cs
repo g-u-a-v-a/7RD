@@ -27,6 +27,24 @@ namespace WhaleDesk {
  }
  internal static class MonitorSamples {
   static bool Valid(double value){return value>=0&&!Double.IsInfinity(value);}
+  internal static double Cpu(Func<double> read){
+   try{
+    double value=read();
+    return Valid(value)?Math.Min(100,value):-1;
+   }catch(Exception){return -1;}
+  }
+  internal static string RecordCpu(Queue<double> points,double value,ref bool primed){
+   if(!Valid(value)){
+    primed=false;
+    points.Clear();
+    return "無法讀取";
+   }
+   // A rate counter needs two consecutive samples, including after a gap.
+   if(!primed){primed=true;return "採樣中…";}
+   points.Enqueue(value);
+   while(points.Count>30)points.Dequeue();
+   return value.ToString("0.0")+" %";
+  }
   internal static double Busiest<T>(IEnumerable<T> counters,Func<T,string> name,Func<T,double> read){
    var usage=new Dictionary<string,double>();
    foreach(var counter in counters){
@@ -69,7 +87,8 @@ namespace WhaleDesk {
    timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};timer.Tick+=async(a,b)=>await Update();Loaded+=async(a,b)=>{active=true;timer.Start();await Update();};Unloaded+=(a,b)=>{active=false;timer.Stop();};
   }
   void AddCard(Grid grid,int r,int c,string title,out TextBlock value,out ProgressBar bar){var p=new StackPanel();p.Children.Add(new TextBlock{Text=title,Foreground=Brushes.Wheat,FontSize=12});value=new TextBlock{Text="採樣中…",Foreground=Brushes.White,FontSize=18,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,10)};p.Children.Add(value);bar=new ProgressBar{Minimum=0,Maximum=100,Height=5,Foreground=Brushes.PaleGoldenrod,Background=new SolidColorBrush(Color.FromRgb(58,57,78))};p.Children.Add(bar);var b=new Border{Child=p,Background=new SolidColorBrush(Color.FromRgb(35,39,63)),CornerRadius=new CornerRadius(12),Padding=new Thickness(14),Margin=new Thickness(6)};Grid.SetRow(b,r);Grid.SetColumn(b,c);grid.Children.Add(b);}
-  void Counters(){try{if(cpu==null)cpu=new PerformanceCounter("Processor","% Processor Time","_Total");}catch{}
+  bool cpuPrimed;
+  void Counters(){
    if(sample%15!=0)return;foreach(var p in gpu.Concat(vram))p.Dispose();gpu.Clear();vram.Clear();try{foreach(string name in new PerformanceCounterCategory("GPU Engine").GetInstanceNames())gpu.Add(new PerformanceCounter("GPU Engine","Utilization Percentage",name));}catch{}
    try{
     foreach(string name in new PerformanceCounterCategory("GPU Adapter Memory").GetInstanceNames())vram.Add(new PerformanceCounter("GPU Adapter Memory","Dedicated Usage",name));
@@ -78,7 +97,12 @@ namespace WhaleDesk {
   }
   bool adaptersComplete;
   class Snapshot {public double Cpu=-1,Gpu=-1,Vram=-1;public MonitorCapacity Ram,Disk;public double AppMemory;}
-  Snapshot Read(){Counters();var result=new Snapshot();try{if(cpu!=null)result.Cpu=cpu.NextValue();}catch{}var memory=new Memory();if(GlobalMemoryStatusEx(memory))result.Ram=new MonitorCapacity(memory.total,memory.available);
+  Snapshot Read(){Counters();var result=new Snapshot();
+   result.Cpu=MonitorSamples.Cpu(()=>{
+    if(cpu==null)cpu=new PerformanceCounter("Processor","% Processor Time","_Total");
+    return cpu.NextValue();
+   });
+   var memory=new Memory();if(GlobalMemoryStatusEx(memory))result.Ram=new MonitorCapacity(memory.total,memory.available);
    result.Gpu=MonitorSamples.Busiest(gpu,c=>c.InstanceName,c=>c.NextValue());
    result.Vram=MonitorSamples.Dedicated(vram,c=>c.NextValue(),adaptersComplete);
    result.Disk=MonitorCapacity.Disk(()=>{
@@ -87,11 +111,13 @@ namespace WhaleDesk {
    });
    using(var process=Process.GetCurrentProcess())result.AppMemory=process.WorkingSet64/1048576.0;sample++;return result;
   }
-  async Task Update(){if(busy)return;busy=true;try{var data=await Task.Run(()=>Read());if(!active)return;cpuText.Text=data.Cpu<0?"無法讀取":sample<2?"採樣中…":data.Cpu.ToString("0.0")+" %";cpuBar.Value=Math.Max(0,data.Cpu);
+  async Task Update(){if(busy)return;busy=true;try{var data=await Task.Run(()=>Read());if(!active)return;
+    cpuText.Text=MonitorSamples.RecordCpu(points,data.Cpu,ref cpuPrimed);
+    cpuBar.Value=points.Count==0?0:data.Cpu;
+    history.Points=new PointCollection(points.Select((v,i)=>new Point(i*18,56-v*.5)));
     ramText.Text=data.Ram.RamText;ramBar.Value=data.Ram.Percent;
     gpuText.Text=(data.Gpu<0?"使用率無法讀取":data.Gpu.ToString("0.0")+" %")+"\n專用記憶體 "+(data.Vram<0?"—":(data.Vram/1073741824.0).ToString("0.00")+" GB");gpuBar.Value=Math.Max(0,data.Gpu);
     diskText.Text=data.Disk.DiskText;diskBar.Value=data.Disk.Percent;
-    if(sample>1){points.Enqueue(Math.Max(0,Math.Min(100,data.Cpu)));while(points.Count>30)points.Dequeue();history.Points=new PointCollection(points.Select((v,i)=>new Point(i*18,56-v*.5)));}
     string model=StartupRuntime.Label(await StartupRuntime.Probe(settings.Endpoint,settings.Model,System.Threading.CancellationToken.None),settings.Model);
     if(active)details.Text=model+"\n檔案索引 "+tools.Index.Count+" 筆 · 新檔 "+tools.Index.NewCount+" 筆\nSunday使用 "+data.AppMemory.ToString("0")+" MB · 每約 2 秒更新\nGPU 顯示最忙引擎；專用記憶體合計所有介面卡。";
    }catch(Exception e){if(active)details.Text="監控更新失敗："+e.Message;}finally{busy=false;}}
