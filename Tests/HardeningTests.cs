@@ -67,6 +67,15 @@ class HardeningTests {
    Check(ManualDiagnostics.Parse(native,"other")==LoadState.Unloaded,"installed without instances");
    Check(ManualDiagnostics.Parse(native,"absent")==LoadState.Missing,"missing model distinct from unloaded");
    Check(ManualDiagnostics.Parse("{}", "q")==LoadState.Unknown,"unsupported API cannot imply unloaded");
+   Check(ManualDiagnostics.Parse("{\"models\":[]}", "q")==LoadState.Missing,"empty native inventory is valid");
+   const string alias="{\"key\":\"vendor/model\",\"loaded_instances\":[{\"id\":\"q\"}]}";
+   const string idle="{\"key\":\"q\",\"loaded_instances\":[]}";
+   foreach(var rows in new[]{alias+","+idle,idle+","+alias})
+    Check(ManualDiagnostics.Parse("{\"models\":["+rows+"]}","q")==LoadState.Loaded,"instance evidence survives an unloaded key in either order");
+   foreach(var invalidRow in new[]{"null","{}","{\"key\":\" \",\"loaded_instances\":[]}","{\"key\":\"q\",\"loaded_instances\":null}",
+    "{\"key\":\"other\",\"loaded_instances\":[null]}","{\"key\":\"other\",\"loaded_instances\":[{\"id\":false}]}"}){
+    Check(ManualDiagnostics.Parse("{\"models\":["+alias+","+invalidRow+"]}","q")==LoadState.Unknown,"malformed trailing native row invalidates earlier match: "+invalidRow);
+   }
    Check(ManualDiagnostics.Parse("{\"models\":[{\"key\":\"q\",\"loaded_instances\":[{}]}]}","q")==LoadState.Unknown,"malformed instance");
    var invalid=DiarySummaryTests.Serve(server,"{");
    Check(await ManualDiagnostics.Read(url,"q")==LoadState.Unknown,"malformed JSON isolated");await invalid;
