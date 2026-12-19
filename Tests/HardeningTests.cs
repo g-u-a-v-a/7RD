@@ -67,12 +67,12 @@ class HardeningTests {
    Check(ManualDiagnostics.Parse(native,"other")==LoadState.Unloaded,"installed without instances");
    Check(ManualDiagnostics.Parse(native,"absent")==LoadState.Missing,"missing model distinct from unloaded");
    Check(ManualDiagnostics.Parse("{}", "q")==LoadState.Unknown,"unsupported API cannot imply unloaded");
-   Check(ManualDiagnostics.Parse("{\"models\":[]}", "q")==LoadState.Missing,"empty native inventory is valid");
+   Check(ManualDiagnostics.Parse(native," ")==LoadState.Unknown,"native parser rejects blank selection");
    const string alias="{\"key\":\"vendor/model\",\"loaded_instances\":[{\"id\":\"q\"}]}";
    const string idle="{\"key\":\"q\",\"loaded_instances\":[]}";
    foreach(var rows in new[]{alias+","+idle,idle+","+alias})
     Check(ManualDiagnostics.Parse("{\"models\":["+rows+"]}","q")==LoadState.Loaded,"instance evidence survives an unloaded key in either order");
-   foreach(var invalidRow in new[]{"null","{}","{\"key\":\" \",\"loaded_instances\":[]}","{\"key\":\"q\",\"loaded_instances\":null}",
+   foreach(var invalidRow in new[]{"42","{}","{\"key\":\" \",\"loaded_instances\":[]}","{\"key\":\"q\",\"loaded_instances\":null}",
     "{\"key\":\"other\",\"loaded_instances\":[null]}","{\"key\":\"other\",\"loaded_instances\":[{\"id\":false}]}"}){
     Check(ManualDiagnostics.Parse("{\"models\":["+alias+","+invalidRow+"]}","q")==LoadState.Unknown,"malformed trailing native row invalidates earlier match: "+invalidRow);
    }
@@ -81,6 +81,10 @@ class HardeningTests {
    Check(await ManualDiagnostics.Read(url,"q")==LoadState.Unknown,"malformed JSON isolated");await invalid;
    var redirect=DiarySummaryTests.Serve(server,"",url+"/other");
    Check(await ManualDiagnostics.Read(url,"q",500)==LoadState.Unavailable,"no redirect follow");await redirect;
+   var redirectedList=DiarySummaryTests.Serve(server,"{\"data\":[{\"id\":\"qwen\"}]}",url+"/other");
+   Check(await StartupRuntime.Probe(url,"qwen",CancellationToken.None,1500)==LocalStatus.Invalid,"redirect body cannot establish readiness");
+   await redirectedList;
+   Check(!server.Pending(),"startup probe does not follow redirect");
    Check(await ManualDiagnostics.Read("https://example.invalid","q")==LoadState.Unknown&&!server.Pending(),"reject remote diagnostics");
    foreach(string address in new[]{url+"/chat",url+"?token=fixture",url+"#private",url.Replace("://","://user:fixture@"),url.Replace("http:","https:")})
     Check(await ManualDiagnostics.Read(address,"q",300)==LoadState.Unknown&&!server.Pending(),"unsafe endpoint rejected before network access");
@@ -120,6 +124,9 @@ class HardeningTests {
      Check(cancelled,"caller cancellation preserved");
     }
    }
+   var retry=DiarySummaryTests.Serve(server,"{\"data\":[{\"id\":\"qwen\"}]}");
+   Check(await StartupRuntime.Probe(url,"qwen",CancellationToken.None)==LocalStatus.Ready,"fresh probe recovers after timeout and cancellation");
+   await retry;
   }finally{server.Stop();}
   Check(await ManualDiagnostics.Read(url,"q",12000)==LoadState.Unavailable,"offline native API leaves load state undetermined");
   var offline=await StartupRuntime.Probe(url,"qwen",CancellationToken.None,12000);
