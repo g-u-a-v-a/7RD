@@ -16,9 +16,30 @@
 
 預設關閉。在「連線診斷」勾選暫存後，關閉診斷視窗，保留設定視窗。下次按「連線診斷」時，往下捲動可查看最近 5 筆本機時間與載入狀態，最新一筆在最下方。每次手動查詢算一筆，變更模型或服務位址後仍接續記錄，無法依模型區分。
 
+最近 5 筆若跨日，每筆會顯示年月日和時間。全部回到同一天後只顯示時分秒。即使本機時鐘回撥，仍按查詢順序排列。
+
 紀錄只保留在記憶體，沒有模型名稱、路徑、網址或回應內容。複製摘要不含紀錄。取消勾選或關閉設定視窗即清空，下次開啟設定時要重新勾選。
 
+## 離線複驗
+
+在隔離工作樹根目錄執行下列 PowerShell 命令。請保留 `-ReportInWorkDirectory`，以免覆蓋根目錄的同名報告。Hardening 使用獨立暫存目錄和回送測試伺服器，預設不做已安裝 CLI 的檢查。
+
+```powershell
+$work = Join-Path $env:TEMP ('Sunday checks ' + [guid]::NewGuid().ToString('N'))
+& .\Tests\Run-ConnectionPrerequisiteTests.ps1
+& .\Tests\Run-CodexTests.ps1 -WorkDirectory (Join-Path $work 'Codex') -ReportInWorkDirectory -RequireComplete
+& .\Tests\Run-StartupTests.ps1 -WorkDirectory (Join-Path $work 'Startup') -ReportInWorkDirectory -RequireComplete
+& .\Tests\Run-HardeningTests.ps1 -RequireComplete
+```
+
+三套連線測試會先檢查 Windows、Framework64 編譯器和必要的 WPF 元件。缺少任一項時列出 `SKIP:` 與原因，加上 `-RequireComplete` 時還會拋出錯誤。編譯錯誤和測試失敗仍直接報錯。先決條件測試用替身驗證略過與嚴格模式。
+
+Codex 關閉連線時，若關閉工作物件或停止程序失敗，Trace 會分別記下 `Codex cleanup: job close failed` 或 `Codex cleanup: process stop failed`。警告不含例外訊息、命令輸出或路徑。
+
 ## 待真人驗收
+
+- [ ] 用隔離副本的合成跨年紀錄檢查窄視窗換行與複製摘要，無需調整系統時鐘。
+- [ ] 在 Windows 安裝於其他磁碟的測試機執行上述命令，確認能找到 Framework64，且三套測試沒有 SKIP。
 
 - [ ] 使用替身 CLI 延遲回覆，核對 Codex 逾時與手動取消提示。確認不會自動重送，上一筆遲到的結果也不會出現在下一筆。
 

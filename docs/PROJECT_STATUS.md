@@ -65,6 +65,11 @@
 | BC | `efae15b` | 驗證 API 逾時、取消與 I/O 失敗後的唯讀復原。Startup 82 項通過。 |
 | BD | `6b50ca2` | Codex 啟動入口先檢查取消與已釋放狀態，避免寫設定或啟動 CLI。Hardening 145 項通過。 |
 | BE | `02ede9c` | 獨立測試 Codex 回應逾時、遲到回應、取消及錯誤傳遞。隔離複驗 Startup 82、Codex 29、Hardening 149，共 260 項通過。 |
+| BF | `c0aa54e` | Codex 釋放工作物件與停止程序失敗時分別記錄固定警告。Hardening 152 項通過。 |
+| BG | `02ea000` | 多模型清單依識別碼精確比對，移除目標後清除就緒狀態。Startup 89 項通過。 |
+| BH | `35834f5` | 建置和 Codex 測試依 Windows 系統資料夾定位 Framework64。三套共 270 項通過。 |
+| BI | `2a42e92` | 三套連線測試支援缺少先決條件時明列 SKIP 與嚴格模式。替身測試 14 項、嚴格模式 270 項通過。 |
+| BJ | `80da549` | 預設關閉的診斷暫存跨日時顯示日期，維持查詢順序。Hardening 156 項通過。 |
 
 本批未合併、未部署。[受限測試明細](RUN_TESTS_AUDIT.md#受限環境複驗)與[待真人驗收](CONNECTION_DIAGNOSTICS.md#待真人驗收)另列。
 
