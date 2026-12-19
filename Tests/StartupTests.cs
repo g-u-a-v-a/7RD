@@ -156,6 +156,19 @@ class StartupTests {
     Check(traceBuffer.ToString().Length==0,"warm start does not emit a recovery warning");
    }finally{System.Diagnostics.Trace.Listeners.Remove(listener);}
   }
+  foreach(string lateList in new[]{"[]","{","null","[null]","[{\"identifier\":\"wrong\"}]"}){
+   using(var caller=new CancellationTokenSource()){
+    var fixture=new FakeStartup();
+    fixture.BeforeCommandResult=cmd=>{
+     if(cmd=="ps --json"&&fixture.Loaded){fixture.ListOverride=lateList;caller.Cancel();}
+    };
+    var messages=new List<string>();
+    bool cancelledAfterLoad=false;
+    try{await new ModelStartup(fixture).Prepare(settings,messages.Add,caller.Token);}
+    catch(OperationCanceledException error){cancelledAfterLoad=error.CancellationToken==caller.Token;}
+    Check(cancelledAfterLoad&&fixture.Calls.Count==4&&fixture.ApiCalls==0&&messages.Count==3,"cancel wins over stale post-load model list: "+lateList);
+   }
+  }
   foreach(string command in new[]{"ls --json","server status --json"}){
    using(var caller=new CancellationTokenSource()){
     var fixture=new FakeStartup{Loaded=command=="server status --json"};

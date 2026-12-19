@@ -163,7 +163,10 @@ namespace WhaleDesk {
     var catalog=ParseModels(catalogJson);var file=catalog.FirstOrDefault(m=>m.type=="llm"&&SamePath(m.path,expected));if(file==null)throw new FileNotFoundException("找不到已下載的 "+label+" 模型。請在 LM Studio 檢查模型資料夾。");
     if(String.IsNullOrWhiteSpace(file.modelKey)||catalog.Count(m=>m.modelKey==file.modelKey)!=1)throw new IOException("模型識別碼對應多個版本，請先在 LM Studio 載入指定的量化版本。");
     progress("正在載入 "+label+"，請稍候");await runtime.Run(new[]{"load",file.modelKey,"--identifier",id,"--context-length",id==ExecutorIdentifier?"8192":"4096","--parallel","1","--gpu",id==ExecutorIdentifier?"0.75":"0.35","--yes"},240,token);
-    loaded=ParseModels(await runtime.Run(new[]{"ps","--json"},15,token));selected=loaded.FirstOrDefault(m=>m.identifier==id);
+    token.ThrowIfCancellationRequested();
+    var loadedJson=await runtime.Run(new[]{"ps","--json"},15,token);
+    token.ThrowIfCancellationRequested();
+    loaded=ParseModels(loadedJson);selected=loaded.FirstOrDefault(m=>m.identifier==id);
     if(selected==null)throw new IOException("載入指令已結束，但模型尚未就緒。可按「重新連線」檢查。");
    }
    if((id==Identifier||id==ExecutorIdentifier)&&!SamePath(selected.path,expected))throw new IOException("目前模型識別名稱指向不同模型，請在 LM Studio 檢查後再連線。");
