@@ -52,6 +52,30 @@ class DesktopBehaviorTests {
   Check(!history.Enabled&&!nextBody.Text.Contains("07:01:"),"disabling clears displayed history immediately");
   nextToggle.IsChecked=true;
   Check(!history.Display().Contains("07:01:")&&!new DiagnosticHistory().Enabled,"cleared entries cannot return in this or another settings session");
+  var midnight=new DateTime(2027,1,1);
+  history.Record(midnight.AddSeconds(-1),LoadState.Timeout);
+  history.Record(midnight,LoadState.Loaded);
+  value=null;
+  var crossDay=ManualDiagnostics.Content(summary,privateValue,text=>value=text,history);
+  var scroll=crossDay.Children.OfType<ScrollViewer>().Single();
+  var dated=(TextBlock)scroll.Content;
+  int before=dated.Text.IndexOf("2026-12-31 23:59:59  查詢逾時",StringComparison.Ordinal);
+  int after=dated.Text.IndexOf("2027-01-01 00:00:00  已載入",StringComparison.Ordinal);
+  Check(before>=0&&after>before&&value==null,"cross-year local entries retain query order without copying");
+  var option=crossDay.Children.OfType<CheckBox>().Single();
+  var caption=(TextBlock)option.Content;
+  caption.Measure(new Size(Double.PositiveInfinity,Double.PositiveInfinity));
+  double oneLine=caption.DesiredSize.Height;
+  caption.Measure(new Size(145,Double.PositiveInfinity));
+  Check(caption.DesiredSize.Height>oneLine,"history option wraps at narrow widths");
+  crossDay.Measure(new Size(280,300));
+  crossDay.Arrange(new Rect(0,0,280,300));
+  crossDay.UpdateLayout();
+  Check(scroll.ViewportHeight>0&&scroll.ScrollableHeight>0,"small diagnostics panel keeps the local report scrollable");
+  crossDay.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  Check(value==summary&&!value.Contains("23:59:59")&&!value.Contains("00:00:00"),"cross-year dates and times stay out of the copied summary");
+  option.IsChecked=false;
+  Check(!dated.Text.Contains("2026-12-31")&&!dated.Text.Contains("2027-01-01")&&dated.Text.Contains(privateValue),"disabling history removes dates without hiding the local report");
  }
  [STAThread] static void Main(string[] args){
 #if DIAGNOSTICS_ONLY
