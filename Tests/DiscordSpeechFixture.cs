@@ -12,7 +12,7 @@ internal sealed class FakeDiscord:HttpMessageHandler {
  internal const string Bot="111111111111111111",Owner="222222222222222222",Channel="333333333333333333";
  internal string Who=Bot,To=Owner;
  internal bool Group,BotRecipient,NotBot,Lost,WrongReceipt,Hold;
- internal int Code=200,Messages,Lookups,Channels;
+ internal int IdentityCode=200,Code=200,Messages,Lookups,Channels;
  internal Action BeforeChannel;
  internal readonly TaskCompletionSource<bool> Posted=new TaskCompletionSource<bool>();
  internal readonly TaskCompletionSource<bool> Release=new TaskCompletionSource<bool>();
@@ -26,7 +26,7 @@ internal sealed class FakeDiscord:HttpMessageHandler {
      request.Headers.Authorization.Parameter!="fixture-only")throw new IOException();
   string path=request.RequestUri.AbsolutePath;
   if(path=="/api/v10/users/@me"&&request.Method==HttpMethod.Get){
-   Lookups++;return Reply(new{id=Who,bot=!NotBot});
+   Lookups++;return Reply(new{id=Who,bot=!NotBot},IdentityCode);
   }
   string json=await request.Content.ReadAsStringAsync();
   if(path=="/api/v10/users/@me/channels"&&request.Method==HttpMethod.Post){

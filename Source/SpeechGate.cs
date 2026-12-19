@@ -77,7 +77,7 @@ namespace WhaleDesk {
    if(old==null)return;
    if(old.Address!=null){
     if(flight!=null)flight.Cancel();
-    ledger.UpdateSpeech(Accounting,false,false,0,0);
+    if(result!="session"||!Refund(old))ledger.UpdateSpeech(Accounting,false,false,0,0);
    }
    Accounting=Accounting.ReportReview(now(),old.Candidate,false);
    Audit(old.Id,result,old.Address!=null);
@@ -186,6 +186,7 @@ namespace WhaleDesk {
      if(pending==null)return false;
      Arm();Notifications++;Status="等待桌面本人審核";accepted=true;
     }catch{
+     if(route!=null)ledger.RefundIdentityFailure(run);
      Clear("檢查或稽核失敗，未入列","blocked");
      Accounting=run.Finish(time,candidate,0,0,0);
     }

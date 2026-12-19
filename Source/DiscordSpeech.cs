@@ -65,15 +65,33 @@ namespace WhaleDesk {
   static StringContent Json(object data){
    return new StringContent(SecureFiles.Json().Serialize(data),Encoding.UTF8,"application/json");
   }
-  // Neither request contains the draft. Only a freshly verified one-to-one DM can be used.
-  internal async Task<string> Resolve(CancellationToken ct){
+  // Shared by the optional preview preflight and the mandatory check after approval.
+  // Never display the response body, HTTP headers or exception message.
+  internal async Task VerifyIdentity(CancellationToken ct){
    Validate(ct);
    using(var client=Client()){
     using(var response=await client.GetAsync(api+"users/@me",ct).ConfigureAwait(false)){
-     if(!response.IsSuccessStatusCode)throw new SpeechBlocked("無法核對 Bot 身分");
-     var user=SecureFiles.Json().Deserialize<DiscordBot.User>(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
-     if(user==null||!user.bot||user.id!=Address.Bot)throw new SpeechBlocked("Bot 身分不符");
+     if(!response.IsSuccessStatusCode){
+      int code=(int)response.StatusCode;
+      string reason=code==401?"登入憑證遭拒，請核對安裝位置與 Bot 登入設定":
+       code==403?"Discord 拒絕存取，請檢查連線環境":
+       code==429?"Discord 限流，請稍後再手動檢查":
+       code>=500?"Discord 服務暫時異常，請稍後再手動檢查":"請求未成功，請檢查連線";
+      throw new SpeechBlocked("Bot 身分核對 HTTP "+code+" · "+reason);
+     }
+     var body=await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+     DiscordBot.User user;
+     try{user=SecureFiles.Json().Deserialize<DiscordBot.User>(body);}
+     catch{throw new SpeechBlocked("Bot 身分回應格式錯誤");}
+     if(user==null||!user.bot||!DiscordBot.ValidId(user.id)||user.id!=Address.Bot)
+      throw new SpeechBlocked("Bot 身分不符，請重新選擇正確的安裝位置");
     }
+   }
+   Validate(ct);
+  }
+  internal async Task<string> Resolve(CancellationToken ct){
+   await VerifyIdentity(ct).ConfigureAwait(false);
+   using(var client=Client()){
     Validate(ct);
     using(var body=Json(new{recipient_id=Address.Owner}))
     using(var response=await client.PostAsync(api+"users/@me/channels",body,ct).ConfigureAwait(false)){

@@ -18,9 +18,11 @@ internal static class DiscordSpeechPreview {
   var session=new CancellationTokenSource();
   var http=new FakeDiscord();
   DiscordSpeechSession bot=null;
-  bool used=false;
+  Guid issued=Guid.Empty;
+
   using(var clock=new ProactiveClock(now,ticks))
   using(var gate=new SpeechGate(Guid.NewGuid(),now,ticks,t=>live&&t!=SpeechFixture.Text&&t!=SpeechFixture.Context)){
+   Func<bool> used=()=>issued!=Guid.Empty&&issued!=gate.RefundedDraft;
    Func<DiscordSpeechSession> fake=()=>new DiscordSpeechSession(FakeDiscord.Bot,FakeDiscord.Owner,"fixture-only",session.Token,()=>true,null,http);
    if(!live)bot=fake();
    gate.AttachDiscord(clock,live?(IDiaryProbe)new DiaryIdleProbe(()=>new DiaryActivity()):new FakeActivity(),()=>bot);
@@ -31,12 +33,12 @@ internal static class DiscordSpeechPreview {
     Content=new ScrollViewer{Content=root,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
    root.Children.Add(SpeechReviewPanel.Line(live?"真實 Discord 私訊  /  最多一則":"Discord 私訊  /  離線模擬",24,live?"#FFCA8A":"#91E8D9"));
    root.Children.Add(SpeechReviewPanel.Line(live?
-    "只有按下「批准並送出 Discord 私訊」才會連線並嘗試送出。請先核對 Bot 與收件者。批准後請暫停輸入，等待核對完成。只讀取選定安裝位置的已儲存 Bot 設定。":
+    "先唯讀預檢 Bot，通過才建立草稿。只有按下「批准並送出 Discord 私訊」才會嘗試送出。請先核對 Bot 與收件者。批准後請暫停輸入，等待核對完成。只讀取選定安裝位置的已儲存 Bot 設定。":
     "使用合成帳號與本機假傳送端，按批准也不會連到 Discord。每次測試後可前進 60 分鐘，模擬下一個機會。",14));
    var account=SpeechReviewPanel.Line(live?"尚未選取已儲存的指定帳號":"假 Bot 與假收件者已就緒",14);
    if(live){
     root.Children.Add(SpeechReviewPanel.ButtonFor("選擇已設定 Discord 的 WhaleDesk.exe（不啟動）",()=>{
-     if(used||gate.Sending)return;
+     if(used()||gate.Sending||gate.Checking)return;
      var open=new OpenFileDialog{Filter="Sunday|WhaleDesk.exe",CheckFileExists=true,Title="選擇已有指定私訊帳號的 Sunday 安裝檔"};
      if(open.ShowDialog(window)!=true)return;
      gate.SetDiscord(false);session.Cancel();session.Dispose();session=new CancellationTokenSource();bot=null;
@@ -57,13 +59,11 @@ internal static class DiscordSpeechPreview {
    root.Children.Add(panel);
    var note=SpeechReviewPanel.Line("",14);
    var controls=new WrapPanel();
-   var add=SpeechReviewPanel.ButtonFor("加入合成草稿",()=>{
-    if(used||bot==null||!gate.DiscordEnabled||gate.Sending||gate.Pending!=null||!clock.Last.Enabled)return;
-    var run=SpeechFixture.Prepare(clock);
-    if(run!=null&&gate.SubmitDiscord(run,bot.Address,SpeechFixture.Text,SpeechFixture.Context,44)){
-     used=live;
-     if(live)account.Text="本次實測名額已使用，拒絕或到期不補送。";
-    }
+   var add=SpeechReviewPanel.ButtonFor(live?"唯讀預檢 Bot 並加入合成草稿":"加入合成草稿",async ()=>{
+    if(used()||bot==null||!gate.DiscordEnabled||gate.Sending||gate.Checking||gate.Pending!=null||!clock.Last.Enabled)return;
+    bool ok=await gate.PrepareDiscordAsync(bot.Address,()=>SpeechFixture.Prepare(clock),SpeechFixture.Text,SpeechFixture.Context,44);
+    var draft=gate.Pending;
+    if(ok&&live&&draft!=null)issued=draft.Id;
     panel.Render();
    });
    controls.Children.Add(add);
@@ -84,9 +84,10 @@ internal static class DiscordSpeechPreview {
    root.Children.Add(controls);root.Children.Add(note);
    Action refresh=()=>{
     enable.IsChecked=clock.Last.Enabled;
-    add.IsEnabled=!used&&bot!=null&&gate.DiscordEnabled&&gate.Pending==null&&!gate.Sending&&clock.Last.Enabled;
+    add.IsEnabled=!used()&&!gate.Checking&&bot!=null&&gate.DiscordEnabled&&gate.Pending==null&&!gate.Sending&&clock.Last.Enabled;
     note.Text="隔離額度  ·  嘗試 "+clock.Last.Attempts+"/8    呈交 "+clock.Last.Reviews+"    送出核銷 "+clock.Last.Actions+
-     (live?"":"    假傳送端收到 "+http.Messages+" 次")+"\n"+clock.Last.Reason;
+     (live?(used()?"    本次名額已占用":"    尚可預檢"):"    假傳送端收到 "+http.Messages+" 次")+"\n"+
+     (clock.Last.Earliest>now()?"下次可用時間 "+clock.Last.Earliest.Value.ToString("MM/dd HH:mm:ss"):clock.Last.Reason);
    };
    Action update=()=>root.Dispatcher.BeginInvoke(refresh);
    clock.Changed+=update;gate.Changed+=update;refresh();

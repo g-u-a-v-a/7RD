@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Net.Http;
 
 namespace WhaleDesk {
  internal sealed partial class SpeechGate {
@@ -28,7 +29,16 @@ namespace WhaleDesk {
   Func<DiscordSpeechSession> connection;
   DiscordSpeechSession destination;
   CancellationTokenRegistration lost;
-  CancellationTokenSource flight;
+  CancellationTokenSource flight,checking;
+  internal bool Checking {get{lock(sync)return checking!=null;}}
+  internal Guid RefundedDraft {get;private set;}
+  bool Refund(SpeechDraft draft){
+   if(!ledger.RefundIdentityFailure(Accounting))return false;
+   RefundedDraft=draft.Id;
+   Accounting=ledger.Last;
+   Status+="，已退還本次名額與間隔";
+   return true;
+  }
   internal Guid Desktop {get{return desktop;}}
   internal bool HasDiscord {get{return connection!=null;}}
   internal bool DiscordEnabled {get{lock(sync)return Enabled&&Current();}}
@@ -44,6 +54,7 @@ namespace WhaleDesk {
   }
   void Disconnect(){
    lost.Dispose();destination=null;
+   if(checking!=null)checking.Cancel();
    if(flight!=null)flight.Cancel();
   }
   internal bool SetDiscord(bool value){
@@ -69,10 +80,43 @@ namespace WhaleDesk {
    }
    Notify();return DiscordEnabled;
   }
-  internal bool SubmitDiscord(ProactiveClockPolicy run,SpeechAddress target,string text,string background,int tokens){
-   if(run==null||target==null||!HasDiscord)return false;
-   bool ok=SubmitCore(run,run.Candidate,desktop,text,background,tokens,target);
-   Notify();return ok;
+  // An explicit desktop request can check identity, but cannot open a DM or send.
+  internal async Task<bool> PrepareDiscordAsync(SpeechAddress target,Func<ProactiveClockPolicy> prepare,string text,string background,int tokens){
+   DiscordSpeechSession bound;
+   CancellationTokenSource check;
+   lock(sync){
+    CheckTime();
+    if(!enabled||pending!=null||flight!=null||checking!=null||!Current()||
+       destination.Address!=target||!ledger.Last.Enabled)return false;
+    bound=destination;
+    check=checking=CancellationTokenSource.CreateLinkedTokenSource(stop,bound.Lifetime);
+    Status="正在唯讀核對 Bot，尚未使用名額";
+    DeliveryStatus=null;
+   }
+   Notify();
+   string error=null;
+   try{
+    await bound.VerifyIdentity(check.Token).ConfigureAwait(false);
+    lock(sync){
+     check.Token.ThrowIfCancellationRequested();
+     if(!enabled||!Current()||destination!=bound||pending!=null||!ledger.Last.Enabled)
+      throw new SpeechBlocked("預檢期間連線或權限已變更");
+     var run=prepare();
+     if(run==null){Status="身分核對成功，生物鐘未放行 · "+ledger.Last.Reason;return false;}
+     return SubmitCore(run,run.Candidate,desktop,text,background,tokens,target);
+    }
+   }catch(SpeechBlocked e){error=e.Message;}
+   catch(OperationCanceledException){error="預檢已取消或連線逾時";}
+   catch(HttpRequestException){error="無法連線至 Discord，請檢查網路";}
+   catch{error="無法驗證已儲存設定、權限或連線";}
+   finally{
+    lock(sync){
+     checking=null;check.Dispose();
+     if(error!=null&&enabled)Status=error+"，未建立草稿";
+    }
+    Notify();
+   }
+   return false;
   }
   void CheckRoute(SpeechDraft draft,DiscordSpeechSession bound,CancellationToken ct){
    ct.ThrowIfCancellationRequested();
@@ -105,8 +149,8 @@ namespace WhaleDesk {
      operation.CancelAfter(TimeSpan.FromSeconds(25));
      flight=operation;DeliveryStatus=null;
      Status="已批准，正在核對私訊與忙線狀態";
-    }catch(SpeechBlocked e){Clear(e.Message,"blocked");Notify();return false;}
-    catch{Clear("權限、稽核或工作階段核對失敗","blocked");Notify();return false;}
+    }catch(SpeechBlocked e){Clear(e.Message,"session");Notify();return false;}
+    catch{Clear("權限、稽核或工作階段核對失敗","session");Notify();return false;}
    }
    Notify();
    try{return await Task.Run(()=>Deliver(view,bound,permit,probe,operation.Token)).ConfigureAwait(false);}
@@ -166,8 +210,11 @@ namespace WhaleDesk {
    if(pending==view){
     pending=null;
     if(alarm!=null){alarm.Dispose();alarm=null;}
-    if(ledger.Last.Stage==ClockStage.Review)ledger.UpdateSpeech(Accounting,false,false,0,0);
     Status=reason;
+    if(ledger.Last.Stage==ClockStage.Review){
+     if(result!="blocked"||!Refund(view))ledger.UpdateSpeech(Accounting,false,false,0,0);
+     else DeliveryStatus=Status;
+    }
    }
    Audit(view.Id,result,true);
   }

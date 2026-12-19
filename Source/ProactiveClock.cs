@@ -52,6 +52,23 @@ namespace WhaleDesk {
   DateTimeOffset wall;
   TimeSpan ticks;
   volatile ProactiveClockPolicy state;
+  ProactiveClockPolicy beforeReservation;
+  // Only a matching, unclaimed attempt may return its charge. Recover discards the permit
+  // while retaining its serial, deduplication set and all earlier charges.
+  internal bool RefundIdentityFailure(ProactiveClockPolicy expected){
+   lock(gate){
+    var prior=beforeReservation;
+    var t=time();
+    if(prior==null||expected!=state||!Last.Enabled||!Stable(t)||prior.Candidate!=state.Candidate||
+       (state.Stage!=ClockStage.Review&&state.Stage!=ClockStage.Running)||state.Actions!=prior.Actions||
+       state.Attempts!=prior.Attempts+1||state.Next<=t||state.Expiry<=t)return false;
+    var restored=prior.Recover(t,false);
+    Commit(restored);
+    if(Last!=restored)return false;
+    beforeReservation=null;
+   }
+   Notify();return true;
+  }
   volatile bool disposed,fault;
   sealed class Grant {
    internal readonly CancellationToken Token=SafetyPolicy.StopToken;
@@ -184,7 +201,9 @@ namespace WhaleDesk {
     lock(gate){
      if(cancel.IsCancellationRequested||before!=state||disposed)return false;
      Commit(Stable(time())?next:before.Block("取樣期間時間變動，已停止"));
-     return consume&&Last.Stage==ClockStage.Running;
+     if(!consume||Last.Stage!=ClockStage.Running)return false;
+     beforeReservation=before;
+     return true;
     }
    }
   }

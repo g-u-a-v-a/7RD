@@ -34,9 +34,11 @@ class DiscordSpeechTests {
    return new DiscordSpeechSession(FakeDiscord.Bot,owner,"fixture-only",Life.Token,()=>Online,null,Api);
   }
   internal void Advance(int seconds){Time=Time.AddSeconds(seconds);Duration+=TimeSpan.FromSeconds(seconds);}
+  internal bool Prepare(){
+   return Gate.PrepareDiscordAsync(Session.Address,()=>SpeechFixture.Prepare(Clock),SpeechFixture.Text,SpeechFixture.Context,44).GetAwaiter().GetResult();
+  }
   internal SpeechDraft Queue(){
-   var run=SpeechFixture.Prepare(Clock);
-   Check(run!=null&&Gate.SubmitDiscord(run,Session.Address,SpeechFixture.Text,SpeechFixture.Context,44));
+   Check(Prepare());
    return Gate.Pending;
   }
   internal Task<bool> Click(SpeechDraft view){return Gate.ApproveDiscordAsync(view,Gate.Desktop);}
@@ -57,22 +59,21 @@ class DiscordSpeechTests {
   Test("P01 independent switches",l=>{
    Check(!l.Gate.DiscordEnabled&&!l.Gate.SetDiscord(true));
    l.Gate.SetEnabled(true);
-   var s=SpeechFixture.Prepare(l.Clock);
-   Check(!l.Gate.SubmitDiscord(s,l.Session.Address,SpeechFixture.Text,SpeechFixture.Context,40));
-   Check(l.Gate.Pending==null&&l.Gate.Enabled&&!l.Gate.DiscordEnabled&&l.Api.Lookups==0);
+   Check(!l.Prepare());
+   Check(l.Gate.Pending==null&&l.Gate.Enabled&&!l.Gate.DiscordEnabled&&l.Api.Lookups==0&&l.Api.Channels==0);
   },false);
   Test("P02 forged reservation",l=>{
    var foreign=SpeechGatePreviewRun(l.Time);
-   Check(!l.Gate.SubmitDiscord(foreign,l.Session.Address,"x","y",10)&&l.Gate.Pending==null);
+   Check(!l.Gate.PrepareDiscordAsync(l.Session.Address,()=>foreign,"x","y",10).Result&&l.Gate.Pending==null);
   });
   Test("P03 P04 P10 P12 P29 no implicit approval",l=>{
    var d=l.Queue();
-   Check(l.Api.Lookups==0&&l.Api.Messages==0&&!l.Gate.Notice.Contains(FakeDiscord.Owner)&&d.Audience.Contains(FakeDiscord.Owner));
+   Check(l.Api.Lookups==1&&l.Api.Channels==0&&l.Api.Messages==0&&!l.Gate.Notice.Contains(FakeDiscord.Owner)&&d.Audience.Contains(FakeDiscord.Owner));
    Check(!l.Gate.Approve(d,l.Gate.Desktop)&&!l.Gate.ApproveDiscordAsync(d,Guid.NewGuid()).Result);
    Check(!l.Gate.Submit(SpeechGatePreviewRun(l.Time),Guid.NewGuid(),l.Gate.Desktop,"a","b",1));
-   Check(l.Gate.Reject(d)&&!l.Send(d)&&l.Api.Lookups==0&&l.Clock.Last.Stage==ClockStage.Empty);
+   Check(l.Gate.Reject(d)&&!l.Send(d)&&l.Api.Lookups==1&&l.Api.Channels==0&&l.Clock.Last.Stage==ClockStage.Empty);
   });
-  Test("P06 P11 15 minute cutoff",l=>{var d=l.Queue();l.Advance(900);Check(!l.Send(d)&&l.Api.Lookups==0&&l.Gate.Notifications==1);});
+  Test("P06 P11 15 minute cutoff",l=>{var d=l.Queue();l.Advance(900);Check(!l.Send(d)&&l.Api.Lookups==1&&l.Api.Channels==0&&l.Gate.Notifications==1);});
   Test("P08 quiet at final check",l=>{
    l.Advance(13*3600-5);var d=l.Queue();l.Api.BeforeChannel=()=>l.Advance(5);
    Check(!l.Send(d)&&l.Api.Messages==0&&l.Gate.Pending==null);
@@ -81,12 +82,12 @@ class DiscordSpeechTests {
   Test("P13 P15 P17 P23 click exemption exact version",l=>{
    var old=l.Queue();Check(l.Gate.Edit(old,"新版不含任何個資"));
    var d=l.Gate.Pending;
-   Check(!l.Send(old)&&l.Api.Lookups==0&&l.Probe.Signal.Busy()!=null);
+   Check(!l.Send(old)&&l.Api.Lookups==1&&l.Api.Channels==0&&l.Probe.Signal.Busy()!=null);
    Check(l.Send(d)&&l.Api.Messages==1&&!l.Send(d)&&l.Probe.Samples==1);
    Check(l.Probe.Signal.Busy()!=null&&l.Probe.Signal.IdleMinutes==0);
    var request=SecureFiles.Json().Deserialize<Dictionary<string,object>>(l.Api.Body);
    Check((string)request["content"]==d.Text&&(bool)request["enforce_nonce"]&&((string)request["nonce"]).Length<=25);
-   Check(l.Api.Body.Contains("\"parse\":[]")&&l.Clock.Last.Actions==1&&l.Api.Lookups==1&&l.Api.Channels==1);
+   Check(l.Api.Body.Contains("\"parse\":[]")&&l.Clock.Last.Actions==1&&l.Api.Lookups==2&&l.Api.Channels==1);
   });
   Test("P14 concurrent signoffs",l=>{
    var d=l.Queue();l.Api.Hold=true;var first=l.Click(d);
@@ -97,7 +98,7 @@ class DiscordSpeechTests {
   Test("P16 P21 source revoked",l=>{var d=l.Queue();l.Api.BeforeChannel=l.Gate.Revoke;Check(!l.Send(d)&&l.Api.Messages==0);});
   Test("P18 sensitive entry",l=>{
    var run=SpeechFixture.Prepare(l.Clock);
-   Check(!l.Gate.SubmitDiscord(run,l.Session.Address,"secret","t",10)&&l.Api.Lookups==0&&l.Clock.Last.Reviews==0);
+   Check(!l.Gate.PrepareDiscordAsync(l.Session.Address,()=>run,"secret","t",10).Result&&l.Api.Lookups==1&&l.Api.Channels==0&&l.Clock.Last.Reviews==0);
   });
   Test("P19 sensitive after decision",l=>{var d=l.Queue();l.Api.BeforeChannel=()=>l.Block=true;Check(!l.Send(d)&&l.Api.Messages==0);});
   Test("P20 unsafe edit",l=>{var d=l.Queue();Check(!l.Gate.Edit(d,"@everyone")&&!l.Gate.Edit(d,new string('a',81))&&l.Api.Messages==0);});
@@ -121,7 +122,7 @@ class DiscordSpeechTests {
    Find<Button>(panel).Single(x=>x.Content.ToString().StartsWith("待審")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
    Check(Find<TextBlock>(panel).Any(x=>x.Text.Contains(FakeDiscord.Owner)&&x.Text.Contains(FakeDiscord.Bot)));
    Check(!Find<Button>(panel).Any(x=>x.IsDefault||x.Content.ToString()=="編輯"));
-   Check(l.Api.Lookups==0&&l.Api.Messages==0);
+   Check(l.Api.Lookups==1&&l.Api.Channels==0&&l.Api.Messages==0);
    var button=Find<Button>(panel).Single(x=>x.Content.ToString().Contains("批准並送出 Discord"));
    button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
    Check(SpinWait.SpinUntil(()=>!l.Gate.Sending,5000));
@@ -130,6 +131,33 @@ class DiscordSpeechTests {
   });
  }
  static void TestChecks(){
+  foreach(int code in new[]{401,403,429,502}){
+   Test("P30 preflight HTTP "+code,l=>{
+    l.Api.IdentityCode=code;
+    Check(!l.Prepare()&&l.Gate.Pending==null&&l.Gate.Status.Contains(code.ToString()));
+    Check(l.Clock.Last.Attempts==0&&l.Clock.Last.Reviews==0&&l.Clock.Last.Last==null&&l.Gate.Notifications==0);
+    l.Api.IdentityCode=200;Check(l.Prepare()&&l.Api.Messages==0&&l.Api.Channels==0);
+   });
+  }
+  Test("P30 preflight bot mismatch and disconnect",l=>{
+   l.Api.NotBot=true;Check(!l.Prepare());l.Api.NotBot=false;l.Api.Who=FakeDiscord.Owner;Check(!l.Prepare());
+   l.Online=false;Check(!l.Prepare()&&l.Clock.Last.Attempts==0&&l.Api.Channels==0&&l.Api.Messages==0);
+  });
+  Test("P27 P30 second identity check refunds only latest slot",l=>{
+   Check(l.Send(l.Queue()));l.Advance(3600);
+   var before=l.Clock.Last;var draft=l.Queue();l.Api.IdentityCode=401;
+   Check(!l.Send(draft)&&l.Gate.RefundedDraft==draft.Id&&l.Gate.Pending==null);
+   var after=l.Clock.Last;
+   Check(after.Attempts==1&&after.Reviews==1&&after.Actions==1&&after.Seconds==before.Seconds&&after.Last==before.Last);
+   Check(l.Api.Messages==1&&l.Api.Channels==1&&!l.Send(draft));
+   l.Api.IdentityCode=200;Check(l.Prepare()&&l.Gate.Pending.Id!=draft.Id&&l.Api.Messages==1);
+  });
+  Test("P30 refund persisted on reopen",l=>{
+   var d=l.Queue();l.Api.IdentityCode=503;Check(!l.Send(d));l.Clock.Dispose();
+   using(var reopened=new ProactiveClock(()=>l.Time,()=>l.Duration)){
+    Check(reopened.Last.Attempts==0&&reopened.Last.Last==null&&SpeechFixture.Prepare(reopened)!=null);
+   }
+  });
   foreach(string kind in new[]{"chat","draft","model","job","full","lock","unknown","gpu","final"}){
    Test("P22 P23 block "+kind,l=>{
     var d=l.Queue();var a=l.Probe.Signal;
