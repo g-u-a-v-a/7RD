@@ -97,6 +97,21 @@ class StartupTests {
    }
   }
   inspect.BeforeList=null;
+  foreach(var apiError in new Exception[]{new TimeoutException(),new TaskCanceledException(),new IOException()}){
+   var failedProbe=new FakeStartup{Loaded=true,Api=true,BeforeApiResult=()=>{throw apiError;}};
+   var apiStatus=new ModelStartup(failedProbe);
+   var classified=apiError is IOException?LocalStatus.Offline:LocalStatus.TimedOut;
+   Check(await apiStatus.CheckStatus(settings,CancellationToken.None)==classified,"API status classification: "+apiError.GetType().Name);
+   using(var caller=new CancellationTokenSource()){
+    failedProbe.BeforeApiResult=()=>{caller.Cancel();throw apiError;};
+    bool preserved=false;
+    try{await apiStatus.CheckStatus(settings,caller.Token);}
+    catch(OperationCanceledException error){preserved=error.CancellationToken==caller.Token;}
+    Check(preserved,"API fault preserves caller cancellation: "+apiError.GetType().Name);
+   }
+   failedProbe.BeforeApiResult=null;
+   Check(await apiStatus.IsReady(settings,CancellationToken.None)&&failedProbe.ApiCalls==3&&failedProbe.Calls.All(a=>a.SequenceEqual(new[]{"ps","--json"}))&&failedProbe.BackendStarts==0,"API status recovers without startup commands: "+apiError.GetType().Name);
+  }
   foreach(string broken in new[]{"{","null","[null]","[1]"}){
    var invalidList=new FakeStartup{ListOverride=broken,Loaded=true,Api=true};
    var checker=new ModelStartup(invalidList);
