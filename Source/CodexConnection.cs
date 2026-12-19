@@ -1,5 +1,16 @@
+#define TRACE
 using System;using System.IO;using System.Linq;using System.Text;using System.Threading;using System.Threading.Tasks;using System.Diagnostics;using System.Collections.Generic;using System.Runtime.InteropServices;
 namespace WhaleDesk {
+ // Readers must run concurrently with calls that depend on their replies.
+ internal static class ConnectionWorker {
+  internal static void Observe(Task task,string name){
+   task.ContinueWith(failed=>{
+    var error=failed.Exception.GetBaseException();
+    // Do not log message contents, URLs or process output.
+    try{Trace.TraceWarning("{0}: {1}",name,error.GetType().Name);}catch(Exception){}
+   },CancellationToken.None,TaskContinuationOptions.OnlyOnFaulted,TaskScheduler.Default);
+  }
+ }
  public static class CodexJson {
   public static Dictionary<string,object> Map(object v){return v as Dictionary<string,object>??new Dictionary<string,object>();}
   public static object Get(object v,string key){object x;return Map(v).TryGetValue(key,out x)?x:null;}
@@ -103,7 +114,8 @@ namespace WhaleDesk {
    psi.EnvironmentVariables.Clear();foreach(string key in new[]{"SystemRoot","SystemDrive","WINDIR","ComSpec","PATH","PATHEXT","TEMP","TMP","USERPROFILE","LOCALAPPDATA","APPDATA","ProgramFiles","ProgramFiles(x86)","ProgramData","USERNAME","USERDOMAIN","HOMEDRIVE","HOMEPATH"}){string value=Environment.GetEnvironmentVariable(key);if(value!=null)psi.EnvironmentVariables[key]=value;}psi.EnvironmentVariables["CODEX_HOME"]=Home;
    process=Process.Start(psi);job=CreateJobObject(IntPtr.Zero,null);var info=new JobInfo();info.Basic.LimitFlags=0x2000;int size=Marshal.SizeOf(info);IntPtr data=Marshal.AllocHGlobal(size);
    try{Marshal.StructureToPtr(info,data,false);if(job==IntPtr.Zero||!SetInformationJobObject(job,9,data,(uint)size)||!AssignProcessToJobObject(job,process.Handle))throw new IOException("無法建立 Codex 工作程序生命週期隔離。");}catch{Dispose();throw;}finally{Marshal.FreeHGlobal(data);}
-   Task.Run(()=>ReadLoop());Task.Run(()=>{try{while(process.StandardError.ReadLine()!=null){} }catch{}});
+   ConnectionWorker.Observe(Task.Run(()=>ReadLoop()),"Codex stdout");
+   ConnectionWorker.Observe(Task.Run(()=>{while(process.StandardError.ReadLine()!=null){} }),"Codex stderr");
    try{var init=await Call("initialize",new{clientInfo=new{name="sunday",title="Sunday",version="0.3.0"},capabilities=new{experimentalApi=true}},token);Version=CodexJson.Text(init,"userAgent");Send(new{method="initialized",@params=new{}});}catch{Dispose();throw;}
   }
   public async Task<object> Call(string method,object parameters,CancellationToken token,int seconds=40){
