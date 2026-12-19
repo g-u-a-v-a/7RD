@@ -172,6 +172,18 @@ class HardeningTests {
   }
  }
  static void Worker(){
+  using(var listener=new WarningCapture()){
+   var output=new TaskCompletionSource<string>();
+   var errors=new TaskCompletionSource<string>();
+   System.Diagnostics.Trace.Listeners.Add(listener);
+   try{
+    StartupRuntime.ObserveAfterCancellation(Task.WhenAll(output.Task,errors.Task));
+    Check(!listener.Received.Task.IsCompleted,"cancelled command cleanup does not block on redirected streams");
+    output.SetResult("fixture-private-output");
+    errors.SetException(new IOException("fixture-private-error"));
+    Check(listener.Received.Task.Wait(5000)&&listener.Received.Task.Result=="LM Studio command cleanup: IOException","late command failure logs only a fixed label and error type");
+   }finally{System.Diagnostics.Trace.Listeners.Remove(listener);}
+  }
   string original=Environment.GetEnvironmentVariable("PATH");
   string fixture=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"))).FullName;
   string exe=Path.Combine(fixture,"codex.exe");

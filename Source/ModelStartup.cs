@@ -29,8 +29,16 @@ namespace WhaleDesk {
     limit.CancelAfter(TimeSpan.FromSeconds(seconds));var output=p.StandardOutput.ReadToEndAsync();var errors=p.StandardError.ReadToEndAsync();var ended=new TaskCompletionSource<bool>();p.EnableRaisingEvents=true;p.Exited+=(s,e)=>ended.TrySetResult(true);if(p.HasExited)ended.TrySetResult(true);
     var completed=Task.WhenAll(ended.Task,output,errors);try{await Task.WhenAny(completed,Task.Delay(Timeout.Infinite,limit.Token));limit.Token.ThrowIfCancellationRequested();await completed;
      if(p.ExitCode!=0){string detail=errors.Result.Length>0?errors.Result:output.Result;detail=System.Text.RegularExpressions.Regex.Replace(detail,@"\x1B\[[0-?]*[ -/]*[@-~]","").Trim();throw new IOException("LM Studio："+detail.Substring(0,Math.Min(700,detail.Length)));}return output.Result.Trim().TrimStart('\uFEFF');
-    }catch(OperationCanceledException){try{if(!p.HasExited)p.Kill();}catch{}if(token.IsCancellationRequested)throw new OperationCanceledException(token);throw new TimeoutException("LM Studio 準備逾時。可按「重新連線」再試。");}
+    }catch(OperationCanceledException){
+     ObserveAfterCancellation(completed);
+     try{if(!p.HasExited)p.Kill();}catch{}
+     if(token.IsCancellationRequested)throw new OperationCanceledException(token);
+     throw new TimeoutException("LM Studio 準備逾時。可按「重新連線」再試。");
+    }
    }
+  }
+  internal static void ObserveAfterCancellation(Task completed){
+   ConnectionWorker.Observe(completed,"LM Studio command cleanup");
   }
   public async Task StartBackend(CancellationToken token){token.ThrowIfCancellationRequested();string[] candidates={Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"AMD","AI_Bundle","LMStudio","LM Studio","LM Studio.exe"),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","LM Studio","LM Studio.exe"),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"LM Studio","LM Studio.exe")};string app=candidates.FirstOrDefault(File.Exists);
    if(app!=null){using(var p=Process.Start(new ProcessStartInfo(app,"--run-as-service"){UseShellExecute=false,CreateNoWindow=true})){}return;}
