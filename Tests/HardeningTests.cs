@@ -18,6 +18,21 @@ class HardeningTests {
  static void Registry(){
   var x=Key("26.9.0.0","x64");
   var newer=Key("26.10.0.0","x64","different1234");
+  using(var listener=new WarningCapture()){
+   System.Diagnostics.Trace.Listeners.Add(listener);
+   try{
+    var both=CodexConnection.DiscoverPackages(()=>new[]{x},()=>new[]{newer});
+    Check(both.SequenceEqual(new[]{x,newer}),"both package sources contribute in original order");
+    Check(CodexConnection.DiscoverPackages(()=>new string[0],()=>new string[0]).Count==0&&!listener.Received.Task.IsCompleted,"empty package lists are not read failures");
+    foreach(Exception failure in new Exception[]{new UnreadableMessage(),new UnauthorizedAccessException("private"),new System.Security.SecurityException("private")}){
+     var fromDirectory=CodexConnection.DiscoverPackages(()=>{throw failure;},()=>new[]{newer});
+     var fromRegistry=CodexConnection.DiscoverPackages(()=>new[]{x},()=>{throw failure;});
+     Check(fromDirectory.Single()==newer&&fromRegistry.Single()==x&&!listener.Received.Task.IsCompleted,"package fallback remains silent: "+failure.GetType().Name);
+    }
+    var missing=CodexConnection.DiscoverPackages(()=>{throw new UnauthorizedAccessException("private");},()=>{throw new UnreadableMessage();});
+    Check(missing.Count==0&&listener.Received.Task.IsCompleted&&listener.Received.Task.Result=="Codex CLI search: package sources unavailable","double discovery failure exposes no account or path details");
+   }finally{System.Diagnostics.Trace.Listeners.Remove(listener);}
+  }
   var arm=Key("26.11.0.0","arm64");
   var neutral=Key("24.0.0.0","neutral");
   var small=Key("25.0.0.0","x86");

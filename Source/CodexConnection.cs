@@ -59,15 +59,29 @@ namespace WhaleDesk {
    }catch(EntryPointNotFoundException){}
    return Environment.GetEnvironmentVariable("PROCESSOR_ARCHITEW6432")??Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE");
   }
+  static bool CollectPackages(List<string> names,Func<IEnumerable<string>> read){
+   try{names.AddRange(read());return true;}
+   catch(UnauthorizedAccessException){return false;}
+   catch(System.Security.SecurityException){return false;}
+   catch(IOException){return false;}
+  }
+  internal static List<string> DiscoverPackages(Func<IEnumerable<string>> registry,Func<IEnumerable<string>> directory){
+   var names=new List<string>();
+   bool registryRead=CollectPackages(names,registry);
+   bool directoryRead=CollectPackages(names,directory);
+   if(!registryRead&&!directoryRead){
+    try{Trace.TraceWarning("{0}: {1}","Codex CLI search","package sources unavailable");}catch(Exception){}
+   }
+   return names;
+  }
   internal static string InstalledCli(){
    var apps=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"WindowsApps");
-   var names=new List<string>();
    const string packages=@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
-   try{using(var key=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(packages)){
-    if(key!=null)names.AddRange(key.GetSubKeyNames());
-   }}catch(UnauthorizedAccessException){}catch(System.Security.SecurityException){}catch(IOException){}
-   try{names.AddRange(Directory.GetDirectories(apps,"OpenAI.Codex_*").Select(d=>Path.GetFileName(d)));}
-   catch(UnauthorizedAccessException){}catch(System.Security.SecurityException){}catch(IOException){}
+   var names=DiscoverPackages(()=>{
+    using(var key=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(packages)){
+     return key==null?new string[0]:key.GetSubKeyNames();
+    }
+   },()=>Directory.GetDirectories(apps,"OpenAI.Codex_*").Select(d=>Path.GetFileName(d)));
    foreach(string name in PackageNames(names,NativeArchitecture())){
     string f=Path.Combine(apps,name,"app","resources","codex.exe");
     if(File.Exists(f)&&SignedCli(f))return f;
