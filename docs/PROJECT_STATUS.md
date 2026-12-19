@@ -64,6 +64,7 @@
 | BB | `4d6cd48` | 四種無法解析的 CLI 清單維持離線，取消優先且可再次查詢。Startup 73 項通過。 |
 | BC | `efae15b` | 驗證 API 逾時、取消與 I/O 失敗後的唯讀復原。Startup 82 項通過。 |
 | BD | `6b50ca2` | Codex 啟動入口先檢查取消與已釋放狀態，避免寫設定或啟動 CLI。Hardening 145 項通過。 |
+| BE | `02ede9c` | 獨立測試 Codex 回應逾時、遲到回應、取消及錯誤傳遞。隔離複驗 Startup 82、Codex 29、Hardening 149，共 260 項通過。 |
 
 本批未合併、未部署。[受限測試明細](RUN_TESTS_AUDIT.md#受限環境複驗)與[待真人驗收](CONNECTION_DIAGNOSTICS.md#待真人驗收)另列。
 
