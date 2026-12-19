@@ -11,12 +11,14 @@ foreach($name in @('AwayBrokerTests','AwaySetupTests','AwayFlowTests','AwayPanel
  $assembly=if($name -in @('AwayBrokerTests','AwaySetupTests','AwayProcessTests','AwayMultiGameBrokerTests')){'SundayApprovedRunner.exe'}else{'WhaleDesk.exe'}
  & "$fw\csc.exe" /nologo /target:winexe /codepage:65001 ('/r:'+(Join-Path $WorkDirectory $assembly)) ('/out:'+(Join-Path $WorkDirectory ($name+'.exe'))) @refs (Join-Path $PSScriptRoot ($name+'.cs'))
  if($LASTEXITCODE -ne 0){throw "$name compile failed"}
+ $report=Join-Path $WorkDirectory ($name+'.txt')
  if($RestrictedEnvironment -and $name -eq 'AwayProcessTests'){
-  Write-Output 'SKIP: AwayProcessTests (-RestrictedEnvironment, requires job breakaway and WMI)'
+  $reason='SKIP: AwayProcessTests (-RestrictedEnvironment, requires job breakaway and WMI)'
+  Set-Content -LiteralPath $report -Value $reason -Encoding UTF8
+  Write-Output $reason
   continue
  }
  $fixture=Join-Path $env:TEMP ('awaytest-'+[guid]::NewGuid().ToString('N'))
- $report=Join-Path $WorkDirectory ($name+'.txt')
  $testArguments=@(('"'+$fixture+'"'),('"'+$report+'"'))
  if($RestrictedEnvironment -and $name -eq 'AwaySetupTests'){$testArguments+='--restricted'}
  $test=Start-Process -FilePath (Join-Path $WorkDirectory ($name+'.exe')) -ArgumentList $testArguments -WindowStyle Hidden -PassThru
