@@ -53,7 +53,8 @@ class HardeningTests {
     Check(await StartupRuntime.Probe(url,"qwen",CancellationToken.None)==status,"loopback "+status);
     await serve;
    }
-   foreach(var body in new[]{"{","null","{\"data\":{}}","{\"data\":[null]}","{\"data\":[{\"id\":123}]}","{\"data\":[{\"id\":\"123\"},{\"id\":\" \"}]}"}){
+   foreach(var body in new[]{"{","null","[]","{\"data\":null}","{\"data\":{}}","{\"data\":[null]}",
+    "{\"data\":[{}]}","{\"data\":[{\"id\":null}]}","{\"data\":[{\"id\":123}]}","{\"data\":[{\"id\":\"123\"},{\"id\":\" \"}]}"}){
     var serve=DiarySummaryTests.Serve(server,body);
     Check(await StartupRuntime.Probe(url,"123",CancellationToken.None)==LocalStatus.Invalid,"invalid model response "+body);
     await serve;
@@ -81,6 +82,20 @@ class HardeningTests {
    Check(ManualDiagnostics.Parse(native,"Q")==LoadState.Missing,"model identifiers remain case sensitive");
    var slow=ManualDiagnostics.Read(url,"q",200);
    using(var silent=await server.AcceptTcpClientAsync())Check(await slow==LoadState.Timeout,"manual diagnostics bounded");
+   using(var stopped=new CancellationTokenSource()){
+    stopped.Cancel();
+    bool cancelled=false;
+    try{await StartupRuntime.Probe(url,"qwen",stopped.Token);}
+    catch(OperationCanceledException e){cancelled=e.CancellationToken==stopped.Token;}
+    Check(cancelled&&!server.Pending(),"pre-cancelled probe preserves caller token without opening a connection");
+   }
+   const string models="{\"data\":[{\"id\":\"qwen-large\"},{\"id\":\"qwen\"}]}";
+   foreach(var requested in new[]{"qwen","QWEN","qwen-l"}){
+    var serve=DiarySummaryTests.Serve(server,models);
+    var expected=requested=="qwen"?LocalStatus.Ready:LocalStatus.NotLoaded;
+    Check(await StartupRuntime.Probe(url,requested,CancellationToken.None)==expected,"exact model selection "+requested);
+    await serve;
+   }
    var recovery=DiarySummaryTests.Serve(server,"{\"data\":[{\"id\":\"123\"}]}");
    Check(await StartupRuntime.Probe(url,"123",CancellationToken.None)==LocalStatus.Ready,"valid response after invalid list");
    await recovery;
