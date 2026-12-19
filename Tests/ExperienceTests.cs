@@ -75,11 +75,15 @@ class ExperienceTests {
  static void RegistryTests(string root){
   string actualBefore;using(var run=Registry.CurrentUser.OpenSubKey(WindowsStartup.RunPath))actualBefore=run==null?null:Convert.ToString(run.GetValue(WindowsStartup.ValueName));
   string path=@"Software\SundayDesktopTests\"+Guid.NewGuid().ToString("N");string exe=Path.Combine(root,"Sunday 測試 space.exe");File.Copy(Assembly.GetExecutingAssembly().Location,exe);
-  try{using(var key=Registry.CurrentUser.CreateSubKey(path)){
+  Reject(()=>WindowsStartup.Command(Path.Combine(root,"missing.exe")),"missing executable cannot register a broken startup command");
+  RegistryKey fixture;
+  try{fixture=Registry.CurrentUser.CreateSubKey(path);}
+  catch(UnauthorizedAccessException){report.Add("SKIP: HKCU test key creation denied (4 startup checks)");return;}
+  catch(System.Security.SecurityException){report.Add("SKIP: HKCU test key creation blocked by policy (4 startup checks)");return;}
+  try{using(var key=fixture){
    key.SetValue("OtherProgram","untouched");Check(!WindowsStartup.IsConfigured(key,exe),"Windows login startup begins disabled");WindowsStartup.Apply(key,exe,true);
    Check(Convert.ToString(key.GetValue(WindowsStartup.ValueName))=="\""+exe+"\" --startup"&&WindowsStartup.IsConfigured(key,exe),"registry startup command quotes Unicode and space-containing exe paths");
    WindowsStartup.Apply(key,exe,false);Check(!WindowsStartup.IsConfigured(key,exe)&&Convert.ToString(key.GetValue("OtherProgram"))=="untouched","disabling removes only Sunday's startup value");
-   Reject(()=>WindowsStartup.Command(Path.Combine(root,"missing.exe")),"missing executable cannot register a broken startup command");
   }}finally{Registry.CurrentUser.DeleteSubKeyTree(path,false);}
   using(var run=Registry.CurrentUser.OpenSubKey(WindowsStartup.RunPath))Check(actualBefore==(run==null?null:Convert.ToString(run.GetValue(WindowsStartup.ValueName))),"tests leave the user's real startup registration unchanged");
  }
