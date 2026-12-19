@@ -39,7 +39,13 @@ $work = Join-Path ([IO.Path]::GetTempPath()) ('Sunday checks ' + [guid]::NewGuid
 
 Codex 關閉連線時，若關閉工作物件或停止程序失敗，Trace 會分別記下 `Codex cleanup: job close failed` 或 `Codex cleanup: process stop failed`。警告不含例外訊息、命令輸出或路徑。
 
+Codex 搜尋已安裝套件時，若登錄和安裝目錄兩個來源都讀取失敗，Trace 會記下 `Codex CLI search: package sources unavailable`。此時無法斷定是否已安裝。任一來源可讀取或僅取得空清單時，都不會出現這則警告。
+
+LM Studio 的子程序執行與 Codex 的請求送出都會先檢查取消狀態，再檢查期限。0 秒直接回報逾時，負值或超過 2,147,483 秒則回報參數超出範圍。既有呼叫的正數期限未變。
+
 ## 待真人驗收
+
+- [ ] 用替身 CLI 在模型載入後延遲回傳空清單，於等待時按停止。確認只出現取消結果，之後可手動重新連線。
 
 - [ ] 在隔離副本放大與縮小桌面圖示，檢查精靈比例與拖曳後重開的位置。以替身模擬讀取或儲存失敗，確認 Trace 僅有 `Sunday pet: icon size unavailable` 或 `Sunday pet: position save failed`。
 - [ ] 開啟工具箱的系統監控，對照工作管理員檢查 CPU、RAM、系統磁碟及多顯卡讀值。用替身模擬取樣失敗，確認 CPU 折線清除、磁碟不會誤顯示全滿、專用記憶體不顯示部分合計。

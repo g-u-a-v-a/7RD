@@ -81,6 +81,10 @@
 | BS | `13bc8bb` | 跨年紀錄的顯示順序、換行、捲動、複製與清除。WPF 診斷 15 項通過。 |
 | BT | `2d6d569` | 缺少 TEMP 時仍可取得測試工作目錄。先決條件 21 項通過。 |
 | BU | `6ff51b6` | Trace 接收端異常時仍能完成清理及備援。以含中文及空白的相對路徑複驗，先決條件 21、WPF 診斷 15、Startup 89、Codex 29、Hardening 212，共 366 項通過。 |
+| BV | `4f52cd8` | 載入後的模型清單若在取消後才回傳，保留原取消結果。Startup 94 項通過。 |
+| BW | `f8cb57e` | LM Studio 子程序建立前檢查逾時秒數，避免無效期限留下子程序。Startup 101 項通過。 |
+| BX | `108ce32` | Codex 在登記與送出請求前拒絕無效期限。Hardening 219 項通過。 |
+| BY | `d458dba` | 兩個安裝套件來源都讀取失敗才記固定警告。先決條件 21、WPF 診斷 15、Startup 101、Codex 29、Hardening 225，共 391 項通過。 |
 
 本批未合併、未部署。[受限測試明細](RUN_TESTS_AUDIT.md#受限環境複驗)與[待真人驗收](CONNECTION_DIAGNOSTICS.md#待真人驗收)另列。
 
