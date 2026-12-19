@@ -136,6 +136,24 @@ class HardeningTests {
    }finally{System.Diagnostics.Trace.Listeners.Remove(listener);}
   }
  }
+ static void CliMetadata(){
+  var report=new ConnectionDiagnostics();
+  string path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"sample-header.bin");
+  // Only the DOS and COFF fields read by diagnostics are present. Never launch this fixture.
+  foreach(var item in new[]{Tuple.Create(0x8664,"x64"),Tuple.Create(0xaa64,"ARM64"),Tuple.Create(0x14c,"x86"),Tuple.Create(0,"未知")}){
+   using(var writer=new BinaryWriter(File.Create(path))){
+    writer.Write((ushort)0x5a4d);
+    writer.BaseStream.Position=0x3c;writer.Write(0x80);
+    writer.BaseStream.Position=0x80;writer.Write(0x4550);writer.Write((ushort)item.Item1);
+   }
+   var text=report.Open(()=>path);
+   Check(text.Contains("架構  "+item.Item2)&&text.Contains("檔案版本  未知"),"header without version resource "+item.Item2);
+  }
+  File.WriteAllBytes(path,new byte[]{0x4d,0x5a});
+  Check(report.Open(()=>path).Contains("無法讀取檔案資訊"),"truncated file keeps diagnostics available");
+  var denied=report.Open(()=>{throw new UnauthorizedAccessException("fixture-secret");});
+  Check(denied.Contains("無法讀取檔案資訊")&&!denied.Contains("fixture-secret"),"access error does not reveal exception details");
+ }
  static void Diagnostics(){
   string shared=ManualDiagnostics.Summary(ModelStartup.ExecutorIdentifier,LoadState.Loaded);
   Check(shared.Contains("Sunday  v")&&shared.Contains(".NET Framework")&&shared.Contains("Windows  ")&&shared.Contains(ModelStartup.ExecutorIdentifier)&&shared.Contains("已載入"),"shareable system versions and known model");
@@ -170,7 +188,7 @@ class HardeningTests {
     Check(cli!=null&&File.Exists(cli)&&CodexConnection.SignedCli(cli),"installed signed CLI "+CodexConnection.NativeArchitecture());
     return 0;
    }
-   Worker();Diagnostics();Registry();
+   Worker();CliMetadata();Diagnostics();Registry();
    var run=Http();
    if(Task.WhenAny(run,Task.Delay(45000)).GetAwaiter().GetResult()!=run)throw new TimeoutException("Loopback fixture timed out");
    run.GetAwaiter().GetResult();return 0;
