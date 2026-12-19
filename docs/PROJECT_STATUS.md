@@ -36,6 +36,7 @@
 | Z | `7b23e13` | 驗證 LM Studio 拒絕重新導向及逾時、取消後恢復。Hardening 131 項通過。 |
 | AA | `acbc6b0` | 窄視窗下複製範圍提示自動換行。DesktopBehavior 11 項通過。 |
 | AB | `d57382e` | 手動診斷紀錄預設關閉，開啟後僅在本次設定視窗內保留最近 5 筆時間與狀態。DesktopBehavior 17、Hardening 131 項通過。 |
+| AC | `fe39f02` | 同步診斷紀錄操作與驗收步驟。此提交的乾淨副本複驗 8 支腳本，486 項通過，4 支存在略過項目。 |
 
 本批未合併、未部署。[受限測試明細](RUN_TESTS_AUDIT.md#受限環境複驗)與[待真人驗收](CONNECTION_DIAGNOSTICS.md#待真人驗收)另列。
 
