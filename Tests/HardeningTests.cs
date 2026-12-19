@@ -27,6 +27,10 @@ class HardeningTests {
   Check(CodexConnection.PackageNames(all,"x86").SequenceEqual(new[]{small,neutral}),"x86 excludes incompatible binaries");
   Check(CodexConnection.PackageNames(all,"unknown").Single()==neutral,"unknown native architecture");
   Check(!CodexConnection.PackageNames(null,"x64").Any(),"missing registry");
+  var mixed=Key("1.2.3.4","X64").Replace("OpenAI.Codex","oPeNaI.CoDeX");
+  var same=new[]{Key("1.2.3.4","x86"),mixed,Key("1.2.3.4","neutral"),Key("1.2.3.4","ARM64")};
+  Check(CodexConnection.PackageNames(same,"aRm64").SequenceEqual(same.Reverse()),"equal versions prioritize native then neutral then emulation");
+  Check(CodexConnection.PackageNames(same,"AMD64").SequenceEqual(new[]{mixed,same[2],same[0]}),"mixed case and same version on AMD64");
   var max=Key("65535.65535.65535.65535","ARM64");
   var zero=Key("0.0.0.0","arm64");
   Check(CodexConnection.PackageNames(new[]{zero,max,max.ToLowerInvariant()},"arm64").SequenceEqual(new[]{max,zero}),"version endpoints and case-insensitive duplicate keys");
@@ -49,6 +53,14 @@ class HardeningTests {
     Check(await StartupRuntime.Probe(url,"qwen",CancellationToken.None)==status,"loopback "+status);
     await serve;
    }
+   foreach(var body in new[]{"{","null","{\"data\":{}}","{\"data\":[null]}","{\"data\":[{\"id\":123}]}","{\"data\":[{\"id\":\"123\"},{\"id\":\" \"}]}"}){
+    var serve=DiarySummaryTests.Serve(server,body);
+    Check(await StartupRuntime.Probe(url,"123",CancellationToken.None)==LocalStatus.Invalid,"invalid model response "+body);
+    await serve;
+   }
+   var recovery=DiarySummaryTests.Serve(server,"{\"data\":[{\"id\":\"123\"}]}");
+   Check(await StartupRuntime.Probe(url,"123",CancellationToken.None)==LocalStatus.Ready,"valid response after invalid list");
+   await recovery;
    var timeout=StartupRuntime.Probe(url,"qwen",CancellationToken.None,150);
    using(var wait=await server.AcceptTcpClientAsync()){
     Check(await timeout==LocalStatus.TimedOut,"silent HTTP server times out");

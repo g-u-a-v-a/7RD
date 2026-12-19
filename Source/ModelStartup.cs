@@ -49,10 +49,18 @@ namespace WhaleDesk {
      using(var http=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}))
      using(var response=await http.GetAsync(LocalClient.Base(endpoint)+"/v1/models",timeout.Token)){
       if(!response.IsSuccessStatusCode)return LocalStatus.Invalid;
-      var data=Storage.Json().Deserialize<ApiModels>(await response.Content.ReadAsStringAsync());
+      var root=Storage.Json().DeserializeObject(await response.Content.ReadAsStringAsync()) as Dictionary<string,object>;
       token.ThrowIfCancellationRequested();
-      if(data==null||data.data==null||data.data.Any(m=>m==null||String.IsNullOrWhiteSpace(m.id)))return LocalStatus.Invalid;
-      return data.data.Any(m=>m.id==id)?LocalStatus.Ready:LocalStatus.NotLoaded;
+      object value;
+      if(root==null||!root.TryGetValue("data",out value)||!(value is object[]))return LocalStatus.Invalid;
+      bool found=false;
+      foreach(var item in (object[])value){
+       var model=item as Dictionary<string,object>;
+       object raw;
+       if(model==null||!model.TryGetValue("id",out raw)||String.IsNullOrWhiteSpace(raw as string))return LocalStatus.Invalid;
+       if((string)raw==id)found=true;
+      }
+      return found?LocalStatus.Ready:LocalStatus.NotLoaded;
      }
     }catch(OperationCanceledException){token.ThrowIfCancellationRequested();return LocalStatus.TimedOut;}
     catch(HttpRequestException){token.ThrowIfCancellationRequested();return timeout.IsCancellationRequested?LocalStatus.TimedOut:LocalStatus.Offline;}
