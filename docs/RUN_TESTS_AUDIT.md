@@ -41,6 +41,18 @@
 | Run-TaskEngineTests.ps1 | 77 | 0 |
 | Run-Tests.ps1 | 114 | 1 |
 
+## 隔離報表
+
+Run-StartupTests、Run-CodexTests、Run-DesktopBehaviorTests、Run-SandboxTests、Run-SecureFeatureTests 和 Run-Tests 可加上 `-ReportInWorkDirectory`，將文字報表寫到建置工作目錄。未加參數時沿用專案根目錄。若要保留前次報表，每次請用新的工作目錄。
+
+```powershell
+$work = Join-Path $env:TEMP ('Sunday Tests ' + [guid]::NewGuid())
+.\Tests\Run-StartupTests.ps1 -WorkDirectory $work -ReportInWorkDirectory
+.\Tests\Run-CodexTests.ps1 -WorkDirectory '.\artifacts\Codex Tests' -ReportInWorkDirectory
+```
+
+AI 與 AJ 分別用絕對路徑、切換 PowerShell 目錄後的相對路徑驗證，每輪 232 項通過。6 支腳本共產生 9 份報表，均寫在指定目錄。先決條件仍依下節判定。報表選項僅改變文字報表位置，SandboxTests 仍應在隔離副本執行。
+
 ## 受限環境複驗
 
 完整驗收時，對 Run-Tests、Run-SandboxTests 和 Run-SecureFeatureTests 指定 `-RequireComplete`。任一報表出現 SKIP，腳本會在輸出結果後以非零退出碼結束。未指定時維持預設行為，略過項目仍會列出。Run-AwayTests 預設完整執行，請勿加上 `-RestrictedEnvironment`。受限模式會將略過原因寫入 AwayProcessTests.txt，避免沿用舊結果。
