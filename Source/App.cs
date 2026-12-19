@@ -24,6 +24,18 @@ using Forms=System.Windows.Forms;
 namespace WhaleDesk {
  internal sealed class ConnectionDiagnostics {
   string last="尚未檢查";
+  volatile bool appsFailed,startupFailed;
+  internal async Task RefreshApps(Func<Task> refresh){
+   try{await refresh();appsFailed=false;}
+   catch(Exception){appsFailed=true;}
+  }
+  internal bool ReadStartup(Func<bool> read){
+   try{bool enabled=read();startupFailed=false;return enabled;}
+   catch(Exception){startupFailed=true;return false;}
+  }
+  internal string Warnings(){
+   return (appsFailed?"\n程式清單更新失敗":"")+(startupFailed?"\n無法讀取登入啟動設定":"");
+  }
   internal void Record(string status,DateTime time){
    last=status+"\n最後檢查（本機時間）  "+time.ToString("yyyy-MM-dd HH:mm:ss",System.Globalization.CultureInfo.InvariantCulture);
   }
@@ -46,7 +58,7 @@ namespace WhaleDesk {
    string cli="找不到 Codex CLI";
    try{
     string candidate=findCli();
-    if(candidate==null)return "Codex CLI\n略過非本機固定磁碟路徑\n\nLM Studio\n"+last;
+    if(candidate==null)return "Codex CLI\n略過非本機固定磁碟路徑\n\nLM Studio\n"+last+Warnings();
     string path=Path.GetFullPath(candidate);
     cli=path;
     string version=FileVersionInfo.GetVersionInfo(path).FileVersion;
@@ -54,7 +66,7 @@ namespace WhaleDesk {
     cli+="\n架構  "+Architecture(path);
    }catch(FileNotFoundException){cli="找不到 Codex CLI";}
    catch(Exception){cli+="\n無法讀取檔案資訊";}
-   return "Codex CLI\n"+cli+"\n\nLM Studio\n"+last;
+   return "Codex CLI\n"+cli+"\n\nLM Studio\n"+last+Warnings();
   }
  }
  public class Entry {
@@ -153,7 +165,7 @@ namespace WhaleDesk {
    elapsed=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};elapsed.Tick+=(s,e)=>progress.Text=phase+" · "+(int)watch.Elapsed.TotalSeconds+" 秒 · 可按停止";
   }
   T Find<T>(string n) where T:class{return Window.FindName(n) as T;}
-  public async Task Initialize(){if(initialized)return;initialized=true;if(host.Settings.AutoStartModel)await PrepareConnection();else await Check();try{await host.Tools.RefreshApps();}catch{}if(Storage.Warning.Length>0)Notice(Storage.Warning);if(File.Exists(SecureFiles.Area("SundayRecovery.exe")))try{await Task.Run(()=>new BackupService(SecureFiles.Home).AutoSnapshot(CancellationToken.None));}catch(Exception e){Notice("自動備份未完成："+e.Message);}}
+  public async Task Initialize(){if(initialized)return;initialized=true;if(host.Settings.AutoStartModel)await PrepareConnection();else await Check();await diagnostics.RefreshApps(host.Tools.RefreshApps);if(Storage.Warning.Length>0)Notice(Storage.Warning);if(File.Exists(SecureFiles.Area("SundayRecovery.exe")))try{await Task.Run(()=>new BackupService(SecureFiles.Home).AutoSnapshot(CancellationToken.None));}catch(Exception e){Notice("自動備份未完成："+e.Message);}}
   public void FocusInput(){input.Focus();}
   public void Notice(string s){progress.Text=s;}
   void RefreshSessions(){selecting=true;sessions.ItemsSource=null;sessions.ItemsSource=chats;sessions.SelectedItem=current;selecting=false;}
@@ -229,7 +241,7 @@ namespace WhaleDesk {
    p.Children.Add(new TextBlock{Text="服務位址"});var address=new TextBox{Text=host.Settings.Endpoint,Margin=new Thickness(0,6,0,12),Padding=new Thickness(8)};p.Children.Add(address);
    p.Children.Add(new TextBlock{Text="模型識別名稱"});var model=new ComboBox{IsEditable=true,ItemsSource=new[]{ModelStartup.ExecutorIdentifier,ModelStartup.Identifier},Text=host.Settings.Model,Margin=new Thickness(0,6,0,12),Padding=new Thickness(6)};p.Children.Add(model);
    var auto=new CheckBox{Content="開啟 Sunday 時自動載入模型並連線",IsChecked=host.Settings.AutoStartModel,Foreground=Brushes.White,Margin=new Thickness(0,2,0,16)};p.Children.Add(auto);
-   bool startupEnabled=false;try{startupEnabled=WindowsStartup.IsEnabled();}catch{}var login=new CheckBox{Content="登入 Windows 時啟動 Sunday（先只顯示精靈）",IsChecked=startupEnabled,Foreground=Brushes.White,Margin=new Thickness(0,0,0,16)};p.Children.Add(login);
+   bool startupEnabled=diagnostics.ReadStartup(WindowsStartup.IsEnabled);var login=new CheckBox{Content="登入 Windows 時啟動 Sunday（先只顯示精靈）",IsChecked=startupEnabled,Foreground=Brushes.White,Margin=new Thickness(0,0,0,16)};p.Children.Add(login);
    var info=new TextBlock{Text="支援 Qwen 9B Q4 與原本的 35B Q3 自動載入。模型已載入時沿用；不會自動卸載其他模型。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)};
    var row=new StackPanel{Orientation=Orientation.Horizontal};var check=new Button{Content="檢查連線",Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,0,8,10)};var start=new Button{Content="載入模型並連線",Padding=new Thickness(10,6,10,6),VerticalAlignment=VerticalAlignment.Top};row.Children.Add(check);row.Children.Add(start);
    var details=new Button{Content="連線診斷",Padding=new Thickness(10,6,10,6),Margin=new Thickness(8,0,0,10)};

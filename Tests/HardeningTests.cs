@@ -96,6 +96,13 @@ class HardeningTests {
   string path=typeof(HardeningTests).Assembly.Location;
   Func<string> find=()=>{calls++;return path;};
   var report=new ConnectionDiagnostics();
+  Check(report.Warnings()=="","no spurious initialization failures");
+  report.RefreshApps(()=>Task.Run((Action)(()=>{throw new IOException("sensitive https://example.invalid");}))).GetAwaiter().GetResult();
+  Check(!report.ReadStartup(()=>{throw new IOException("token");}),"registry failure keeps disabled fallback");
+  Check(report.Warnings()=="\n程式清單更新失敗\n無法讀取登入啟動設定","failure status contains only fixed labels");
+  Check(report.ReadStartup(()=>true)&&report.Warnings()=="\n程式清單更新失敗","registry recovery preserves unrelated warning");
+  report.RefreshApps(()=>Task.FromResult(0)).GetAwaiter().GetResult();
+  Check(!report.ReadStartup(()=>false)&&report.Warnings()=="","successful refresh clears stale warnings");
   var time=new DateTime(2026,12,20,7,5,3);
   Check(calls==0&&report.Open(find).Contains("尚未檢查"),"initial diagnostics without LM probe");
   report.Record("offline",time);
