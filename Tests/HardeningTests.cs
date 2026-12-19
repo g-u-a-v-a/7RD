@@ -204,7 +204,28 @@ class HardeningTests {
    Check(disposedStart&&!connection.IsAlive,"disposed Codex connection cannot start again");
   }
  }
+ sealed class FixtureCounter:IDisposable {
+  internal int Calls;
+  internal bool Fail;
+  public void Dispose(){Calls++;if(Fail)throw new UnreadableMessage();}
+ }
  static async Task CounterClosing(){
+  using(var buffer=new StringWriter())
+  using(var listener=new System.Diagnostics.TextWriterTraceListener(buffer)){
+   System.Diagnostics.Trace.Listeners.Add(listener);
+   try{
+    var good=new FixtureCounter();
+    CounterLifetime.Release(new FixtureCounter[]{null,good});
+    Check(good.Calls==1&&buffer.ToString()=="","missing CPU counter and normal disposal stay silent");
+    var first=new FixtureCounter{Fail=true};
+    var second=new FixtureCounter{Fail=true};
+    var last=new FixtureCounter();
+    CounterLifetime.Release(new[]{first,second,last});
+    Check(first.Calls==1&&second.Calls==1&&last.Calls==1,"counter disposal continues after repeated failures");
+    var lines=buffer.ToString().Split(new[]{Environment.NewLine},StringSplitOptions.RemoveEmptyEntries);
+    Check(lines.Length==1&&lines[0].EndsWith("Sunday monitor: counter disposal failed"),"one fixed disposal warning per batch");
+   }finally{System.Diagnostics.Trace.Listeners.Remove(listener);}
+  }
   foreach(bool fail in new[]{false,true}){
    int releases=0;
    var lifetime=new CounterLifetime(()=>releases++);

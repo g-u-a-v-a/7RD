@@ -1,3 +1,4 @@
+#define TRACE
 using System;
 using System.Linq;
 using System.IO;
@@ -31,6 +32,16 @@ namespace WhaleDesk {
    if(Closed)return;
    Closed=true;
    if(!reading)release();
+  }
+  internal static void Release(IEnumerable<IDisposable> counters){
+   bool failed=false;
+   foreach(var counter in counters){
+    if(counter==null)continue;
+    try{counter.Dispose();}catch(Exception){failed=true;}
+   }
+   if(failed){
+    try{Trace.TraceWarning("{0}: {1}","Sunday monitor","counter disposal failed");}catch(Exception){}
+   }
   }
  }
  internal struct MonitorCapacity {
@@ -109,7 +120,16 @@ namespace WhaleDesk {
   void AddCard(Grid grid,int r,int c,string title,out TextBlock value,out ProgressBar bar){var p=new StackPanel();p.Children.Add(new TextBlock{Text=title,Foreground=Brushes.Wheat,FontSize=12});value=new TextBlock{Text="採樣中…",Foreground=Brushes.White,FontSize=18,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,10)};p.Children.Add(value);bar=new ProgressBar{Minimum=0,Maximum=100,Height=5,Foreground=Brushes.PaleGoldenrod,Background=new SolidColorBrush(Color.FromRgb(58,57,78))};p.Children.Add(bar);var b=new Border{Child=p,Background=new SolidColorBrush(Color.FromRgb(35,39,63)),CornerRadius=new CornerRadius(12),Padding=new Thickness(14),Margin=new Thickness(6)};Grid.SetRow(b,r);Grid.SetColumn(b,c);grid.Children.Add(b);}
   bool cpuPrimed;
   void Counters(){
-   if(sample%15!=0)return;foreach(var p in gpu.Concat(vram))p.Dispose();gpu.Clear();vram.Clear();try{foreach(string name in new PerformanceCounterCategory("GPU Engine").GetInstanceNames())gpu.Add(new PerformanceCounter("GPU Engine","Utilization Percentage",name));}catch{}
+   if(sample%15!=0)return;
+   CounterLifetime.Release(gpu.Concat(vram));
+   gpu.Clear();vram.Clear();
+   try{
+    foreach(string name in new PerformanceCounterCategory("GPU Engine").GetInstanceNames())gpu.Add(new PerformanceCounter("GPU Engine","Utilization Percentage",name));
+   }catch(Exception){
+    // A partial list cannot establish the busiest engine.
+    CounterLifetime.Release(gpu);
+    gpu.Clear();
+   }
    try{
     foreach(string name in new PerformanceCounterCategory("GPU Adapter Memory").GetInstanceNames())vram.Add(new PerformanceCounter("GPU Adapter Memory","Dedicated Usage",name));
     adaptersComplete=true;
@@ -142,6 +162,6 @@ namespace WhaleDesk {
     if(active)details.Text=model+"\n檔案索引 "+tools.Index.Count+" 筆 · 新檔 "+tools.Index.NewCount+" 筆\nSunday使用 "+data.AppMemory.ToString("0")+" MB · 每約 2 秒更新\nGPU 顯示最忙引擎；專用記憶體合計所有介面卡。";
    }catch(Exception e){if(active)details.Text="監控更新失敗："+e.Message;}finally{busy=false;}}
   public void DisposeCounters(){active=false;timer.Stop();lifetime.Close();}
-  void ReleaseCounters(){if(cpu!=null)cpu.Dispose();foreach(var counter in gpu.Concat(vram))counter.Dispose();}
+  void ReleaseCounters(){CounterLifetime.Release(new[]{cpu}.Concat(gpu).Concat(vram));}
  }
 }
