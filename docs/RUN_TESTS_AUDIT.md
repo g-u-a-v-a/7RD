@@ -70,6 +70,10 @@ AF 驗證涵蓋上述三支腳本的預設及完整模式，共 6 組。缺少 P
 
 Hardening 113 項與 Codex 替身 29 項通過。未重跑完整 31 支腳本。
 
+### AO 至 AQ 補驗
+
+AO 乾淨副本的 Animation 35、ModelFirst 34、Runtime 69 項通過。ChatTask 在 AppData 下的暫存目錄執行時，檔案選取保護依設計擋下測試。改用隔離 worktree 的 artifacts 子目錄後，ChatTask 35、ChatTaskProtocol 11、ChatTaskPanel 14 項通過。AP 修正測試視窗的非同步警告後再驗 60 項。AQ 移除固定等待後，使用不同目錄連跑 3 輪，每輪 60 項通過。各輪不重複加總。
+
 ### AN 乾淨副本
 
 以 git archive 匯出 `15b9f3d`，6 支支援隔離報表的腳本均指定 `-ReportInWorkDirectory`。Startup 32、Codex 29、DesktopBehavior 17、Hardening 142 項完整通過。受限範圍同上，Run-Tests 115、SecureFeature 41、Away 123、Sandbox 0 項。合計 499 項通過、0 項失敗，未將 SKIP 計入通過。此輪未執行其他 23 支腳本。
