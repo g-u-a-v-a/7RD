@@ -25,14 +25,17 @@
 在隔離工作樹根目錄執行下列 PowerShell 命令。請保留 `-ReportInWorkDirectory`，以免覆蓋根目錄的同名報告。Hardening 使用獨立暫存目錄和回送測試伺服器，預設不做已安裝 CLI 的檢查。
 
 ```powershell
-$work = Join-Path $env:TEMP ('Sunday checks ' + [guid]::NewGuid().ToString('N'))
+$work = Join-Path ([IO.Path]::GetTempPath()) ('Sunday checks ' + [guid]::NewGuid().ToString('N'))
 & .\Tests\Run-ConnectionPrerequisiteTests.ps1
+& .\Tests\Run-DesktopBehaviorTests.ps1 -DiagnosticsOnly -WorkDirectory (Join-Path $work 'Desktop') -ReportInWorkDirectory -RequireComplete
 & .\Tests\Run-CodexTests.ps1 -WorkDirectory (Join-Path $work 'Codex') -ReportInWorkDirectory -RequireComplete
 & .\Tests\Run-StartupTests.ps1 -WorkDirectory (Join-Path $work 'Startup') -ReportInWorkDirectory -RequireComplete
 & .\Tests\Run-HardeningTests.ps1 -RequireComplete
 ```
 
-三套連線測試會先檢查 Windows、Framework64 編譯器和必要的 WPF 元件。缺少任一項時列出 `SKIP:` 與原因，加上 `-RequireComplete` 時還會拋出錯誤。編譯錯誤和測試失敗仍直接報錯。先決條件測試用替身驗證略過與嚴格模式。
+桌面、Codex、Startup 與 Hardening 測試會先檢查 Windows、Framework64 編譯器和必要的 WPF 元件。缺少任一項時列出 `SKIP:` 與原因，加上 `-RequireComplete` 時還會拋出錯誤。編譯錯誤和測試失敗仍直接報錯。先決條件測試用替身驗證略過與嚴格模式。
+
+`-DiagnosticsOnly` 只建立記憶體中的 WPF 控制項，使用替身接收複製內容。這個模式不開啟視窗、不載入正式設定，也不操作系統剪貼簿。請保留這個參數，完整桌面驗收另在隔離桌面進行。
 
 Codex 關閉連線時，若關閉工作物件或停止程序失敗，Trace 會分別記下 `Codex cleanup: job close failed` 或 `Codex cleanup: process stop failed`。警告不含例外訊息、命令輸出或路徑。
 
@@ -43,7 +46,7 @@ Codex 關閉連線時，若關閉工作物件或停止程序失敗，Trace 會�
 - [ ] 在取樣中快速切換頁籤、關閉並重開工具箱。確認沒有卡住或跳出例外，下一個視窗仍能取樣。若模擬釋放失敗，Trace 每批至多出現一則 `Sunday monitor: counter disposal failed`。
 
 - [ ] 用隔離副本的合成跨年紀錄檢查窄視窗換行與複製摘要，無需調整系統時鐘。
-- [ ] 在 Windows 安裝於其他磁碟的測試機執行上述命令，確認能找到 Framework64，且三套測試沒有 SKIP。
+- [ ] 在 Windows 安裝於其他磁碟的測試機執行上述命令，確認能找到 Framework64，且各套測試沒有 SKIP。
 
 - [ ] 使用替身 CLI 延遲回覆，核對 Codex 逾時與手動取消提示。確認不會自動重送，上一筆遲到的結果也不會出現在下一筆。
 

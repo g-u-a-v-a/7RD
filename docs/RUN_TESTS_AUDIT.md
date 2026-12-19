@@ -43,6 +43,8 @@
 
 ## 隔離報表
 
+2026-12-20 補充。上表為較早的整批測試紀錄。隔離分支新增的 [連線診斷複驗](CONNECTION_DIAGNOSTICS.md#離線複驗) 單獨計數。桌面測試加上 `-DiagnosticsOnly` 時輸出 `DesktopDiagnosticsTests.txt`，不會覆蓋完整模式的 `DesktopBehaviorTests.txt`。兩種模式都支援 `-RequireComplete` 與 `-ReportInWorkDirectory`。
+
 Run-StartupTests、Run-CodexTests、Run-DesktopBehaviorTests、Run-SandboxTests、Run-SecureFeatureTests 和 Run-Tests 可加上 `-ReportInWorkDirectory`，將文字報表寫到建置工作目錄。未加參數時沿用專案根目錄。若要保留前次報表，每次請用新的工作目錄。
 
 ```powershell
