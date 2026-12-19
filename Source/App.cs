@@ -65,7 +65,7 @@ namespace WhaleDesk {
   }
   // Read file metadata only. Never run an executable from PATH to query its version.
   internal string Open(Func<string> findCli){
-   string cli="找不到 Codex CLI";
+   string cli=null;
    try{
     string candidate=findCli();
     if(candidate==null)return "Codex CLI\n略過非本機固定磁碟路徑\n\nLM Studio\n"+last+Warnings();
@@ -75,7 +75,7 @@ namespace WhaleDesk {
     cli+="\n檔案版本  "+(String.IsNullOrWhiteSpace(version)?"未知":version);
     cli+="\n架構  "+Architecture(path);
    }catch(FileNotFoundException){cli="找不到 Codex CLI";}
-   catch(Exception){cli+="\n無法讀取檔案資訊";}
+   catch(Exception){cli=(cli==null?"":cli+"\n")+"無法讀取檔案資訊";}
    return "Codex CLI\n"+cli+"\n\nLM Studio\n"+last+Warnings();
   }
  }

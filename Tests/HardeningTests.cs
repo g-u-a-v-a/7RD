@@ -490,8 +490,15 @@ class HardeningTests {
   }
   File.WriteAllBytes(path,new byte[]{0x4d,0x5a});
   Check(report.Open(()=>path).Contains("無法讀取檔案資訊"),"truncated file keeps diagnostics available");
-  var denied=report.Open(()=>{throw new UnauthorizedAccessException("fixture-secret");});
-  Check(denied.Contains("無法讀取檔案資訊")&&!denied.Contains("fixture-secret"),"access error does not reveal exception details");
+  report.Record("fixture-status",new DateTime(2026,12,20,7,15,0));
+  foreach(var error in new Exception[]{new UnauthorizedAccessException("fixture-secret"),new System.Security.SecurityException("fixture-secret"),new UnreadableMessage()}){
+   var denied=report.Open(()=>{throw error;});
+   Check(denied.Contains("無法讀取檔案資訊")&&!denied.Contains("fixture-secret")&&!denied.Contains("找不到")&&denied.Contains("fixture-status"),"unreadable CLI is not a missing CLI: "+error.GetType().Name);
+  }
+  var partial=report.Open(()=>path);
+  Check(partial.Contains(path)&&partial.Contains("無法讀取檔案資訊")&&!partial.Contains("找不到")&&partial.Contains("fixture-status"),"known path retained on metadata failure");
+  var recovered=report.Open(()=>typeof(HardeningTests).Assembly.Location);
+  Check(recovered.Contains("架構  x64")&&!recovered.Contains("無法讀取檔案資訊")&&recovered.Contains("fixture-status"),"metadata recovery clears the CLI error only");
  }
  sealed class UnreadableMessage:IOException {
   public override string Message{get{throw new InvalidOperationException("unexpected exception message access");}}
