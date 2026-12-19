@@ -13,12 +13,30 @@ using WhaleDesk;
 class DesktopBehaviorTests {
  static List<string> report=new List<string>();
  static void Check(bool yes,string label){if(!yes)throw new Exception(label);report.Add("PASS: "+label);}
+ static void CopyDiagnostics(){
+  const string privateValue="fixture-token";
+  var summary=ManualDiagnostics.Summary(privateValue,LoadState.Loaded);
+  int calls=0;string value=null;
+  var panel=ManualDiagnostics.Content(summary,privateValue,text=>{
+   if(++calls==1)throw new IOException(privateValue);
+   value=text;
+  });
+  var copy=panel.Children.OfType<Button>().Single();
+  var status=panel.Children.OfType<TextBlock>().Single();
+  var body=panel.Children.OfType<ScrollViewer>().Single().Content as TextBlock;
+  Check(calls==0&&body.Text.Contains(privateValue)&&!summary.Contains(privateValue),"manual report is visible but cannot copy local fields via text selection");
+  copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  Check(calls==1&&value==null&&status.Text.Contains("無法使用")&&!status.Text.Contains(privateValue),"busy clipboard reports a fixed message");
+  copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  Check(calls==2&&value==summary&&status.Text.Contains("已複製"),"retry writes only the approved summary");
+ }
  [STAThread] static void Main(string[] args){
   Storage.Root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"TestData-"+Guid.NewGuid().ToString("N"));
   Storage.SaveSettings(new Settings{AutoStartModel=false,Endpoint="http://127.0.0.1:1",SearchFolders=new List<string>(),PetX=20,PetY=20});
   var application=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};Host host=null;
   application.Dispatcher.BeginInvoke(new Action(async()=>{
    try{
+    CopyDiagnostics();
     host=new Host();host.Start(true);
     Check(host.Pet.IsVisible&&!host.Chat.Window.IsVisible,"login mode displays pet without opening chat");
     var connection=(TextBlock)host.Chat.Window.FindName("ConnectionText");string initial=connection.Text;
