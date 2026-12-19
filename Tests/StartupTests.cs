@@ -212,6 +212,22 @@ class StartupTests {
    Check(preserved&&pending.BackendStarts==1&&pending.ApiCalls==0,"cancellation during the final backend failure wins over generic startup error");
   }
   string exe=System.Reflection.Assembly.GetExecutingAssembly().Location;string[] literals={"中文 空白", "a\"b", "C:\\folder with spaces\\", "$() & echo never-executed", "", "slashes\\\"quoted"};string output=await StartupRuntime.RunProcess(exe,new[]{"--echo"}.Concat(literals).ToArray(),5,CancellationToken.None);Check(Storage.Json().Deserialize<string[]>(output).SequenceEqual(literals),"Real process arguments preserve Unicode, spaces, quotes, trailing slashes and shell metacharacters");
+  foreach(int seconds in new[]{Int32.MinValue,-1,Int32.MaxValue/1000+1,Int32.MaxValue}){
+   bool rejected=false;
+   try{await StartupRuntime.RunProcess(exe+".missing",new string[0],seconds,CancellationToken.None);}
+   catch(ArgumentOutOfRangeException error){rejected=error.ParamName=="seconds";}
+   Check(rejected,"invalid deadline rejected before executable lookup: "+seconds);
+  }
+  bool expired=false;
+  try{await StartupRuntime.RunProcess(exe+".missing",new string[0],0,CancellationToken.None);}
+  catch(TimeoutException){expired=true;}
+  Check(expired,"expired deadline never starts a command");
+  var stoppedToken=new CancellationToken(true);
+  bool stoppedFirst=false;
+  try{await StartupRuntime.RunProcess(exe+".missing",new string[0],-1,stoppedToken);}
+  catch(OperationCanceledException error){stoppedFirst=error.CancellationToken==stoppedToken;}
+  Check(stoppedFirst,"caller cancellation precedes deadline validation");
+  Check(await StartupRuntime.RunProcess(exe,new[]{"--echo","maximum"},Int32.MaxValue/1000,CancellationToken.None)==Storage.Json().Serialize(new[]{"maximum"}),"maximum whole-second deadline remains usable");
   bool nonzero=false;try{await StartupRuntime.RunProcess(exe,new[]{"--fail"},5,CancellationToken.None);}catch(IOException e){nonzero=e.Message.Contains("expected child failure");}Check(nonzero,"Nonzero child exit surfaces stderr");
   bool timedOut=false;try{await StartupRuntime.RunProcess(exe,new[]{"--sleep"},1,CancellationToken.None);}catch(TimeoutException){timedOut=true;}Check(timedOut,"Child timeout terminates the startup command and returns");
   using(var cts=new CancellationTokenSource(150)){

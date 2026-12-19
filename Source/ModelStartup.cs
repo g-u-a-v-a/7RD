@@ -25,9 +25,13 @@ namespace WhaleDesk {
   // Windows CommandLineToArgvW quoting; no cmd.exe / PowerShell / shell interpolation.
   public static string Quote(string value){if(value==null||value.IndexOf('\0')>=0)throw new ArgumentException("Invalid process argument");var b=new StringBuilder("\"");int slash=0;foreach(char c in value){if(c=='\\'){slash++;continue;}if(c=='\"')b.Append('\\',slash*2+1);else b.Append('\\',slash);b.Append(c);slash=0;}b.Append('\\',slash*2);b.Append('"');return b.ToString();}
   public static async Task<string> RunProcess(string exe,string[] arguments,int seconds,CancellationToken token){
-   token.ThrowIfCancellationRequested();var psi=new ProcessStartInfo(exe,String.Join(" ",arguments.Select(Quote))){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};psi.EnvironmentVariables["NO_COLOR"]="1";
+   token.ThrowIfCancellationRequested();
+   // Validate CancelAfter's millisecond range before starting a process we cannot time out.
+   if(seconds<0||seconds>Int32.MaxValue/1000)throw new ArgumentOutOfRangeException("seconds");
+   if(seconds==0)throw new TimeoutException("LM Studio 準備逾時。可按「重新連線」再試。");
+   var psi=new ProcessStartInfo(exe,String.Join(" ",arguments.Select(Quote))){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};psi.EnvironmentVariables["NO_COLOR"]="1";
    using(var p=Process.Start(psi))using(var limit=CancellationTokenSource.CreateLinkedTokenSource(token)){
-    limit.CancelAfter(TimeSpan.FromSeconds(seconds));var output=p.StandardOutput.ReadToEndAsync();var errors=p.StandardError.ReadToEndAsync();var ended=new TaskCompletionSource<bool>();p.EnableRaisingEvents=true;p.Exited+=(s,e)=>ended.TrySetResult(true);if(p.HasExited)ended.TrySetResult(true);
+    limit.CancelAfter(seconds*1000);var output=p.StandardOutput.ReadToEndAsync();var errors=p.StandardError.ReadToEndAsync();var ended=new TaskCompletionSource<bool>();p.EnableRaisingEvents=true;p.Exited+=(s,e)=>ended.TrySetResult(true);if(p.HasExited)ended.TrySetResult(true);
     var completed=Task.WhenAll(ended.Task,output,errors);try{await Task.WhenAny(completed,Task.Delay(Timeout.Infinite,limit.Token));limit.Token.ThrowIfCancellationRequested();await completed;
      if(p.ExitCode!=0){string detail=errors.Result.Length>0?errors.Result:output.Result;detail=System.Text.RegularExpressions.Regex.Replace(detail,@"\x1B\[[0-?]*[ -/]*[@-~]","").Trim();throw new IOException("LM Studio："+detail.Substring(0,Math.Min(700,detail.Length)));}return output.Result.Trim().TrimStart('\uFEFF');
     }catch(OperationCanceledException){
