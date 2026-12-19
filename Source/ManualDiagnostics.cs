@@ -25,8 +25,12 @@ namespace WhaleDesk {
    if(!Enabled)return "";
    string text="\n\n手動診斷紀錄（本機時間，僅本次設定視窗）";
    if(entries.Count==0)return text+"\n下次查詢開始記錄。";
+   string format="HH:mm:ss";
+   var firstDate=entries.Peek().Key.Date;
    foreach(var entry in entries)
-    text+="\n"+entry.Key.ToString("HH:mm:ss",System.Globalization.CultureInfo.InvariantCulture)+"  "+ManualDiagnostics.Label(entry.Value);
+    if(entry.Key.Date!=firstDate){format="yyyy-MM-dd HH:mm:ss";break;}
+   foreach(var entry in entries)
+    text+="\n"+entry.Key.ToString(format,System.Globalization.CultureInfo.InvariantCulture)+"  "+ManualDiagnostics.Label(entry.Value);
    return text;
   }
  }

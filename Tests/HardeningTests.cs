@@ -304,6 +304,19 @@ class HardeningTests {
   foreach(string value in new[]{ModelStartup.Identifier+"\r\nREADY",ModelStartup.ExecutorIdentifier+" ",secret,"\t"})
    Check(ManualDiagnostics.KnownModel(value)==null&&ManualDiagnostics.Summary(value,(LoadState)999)==hidden,"noncanonical model and unknown state use safe defaults");
   var history=new DiagnosticHistory();
+  var midnight=new DateTime(2027,1,1);
+  history.Record(midnight.AddSeconds(-1),LoadState.Loaded);
+  Check(!history.Enabled&&history.Display()=="","cross-day history is off by default");
+  history.Enable(true);
+  history.Record(midnight,LoadState.Unloaded);
+  Check(!history.Display().Contains("2027-")&&!history.Display().Contains("23:59:59"),"disabled entries do not trigger dates");
+  history.Record(midnight.AddSeconds(-1),LoadState.Loaded);
+  history.Record(midnight.AddSeconds(1),LoadState.Timeout);
+  var across=history.Display();
+  Check(across.Contains("2027-01-01 00:00:00")&&across.Contains("2026-12-31 23:59:59")&&across.Contains("2027-01-01 00:00:01"),"dates distinguish a clock rollback even with identical first and last days");
+  for(int second=2;second<=5;second++)history.Record(midnight.AddSeconds(second),LoadState.Loaded);
+  Check(!history.Display().Contains("2027-")&&!history.Display().Contains("2026-")&&history.Display().Contains("00:00:01"),"dates collapse when the previous year leaves the five-entry window");
+  history.Enable(false);
   history.Enable(true);
   history.Record(new DateTime(2026,12,20,12,34,56),(LoadState)999);
   Check(history.Display().EndsWith("12:34:56  無法判定",StringComparison.Ordinal),"unknown history status uses the same fixed label as the summary");
