@@ -27,6 +27,13 @@ class HardeningTests {
   Check(CodexConnection.PackageNames(all,"x86").SequenceEqual(new[]{small,neutral}),"x86 excludes incompatible binaries");
   Check(CodexConnection.PackageNames(all,"unknown").Single()==neutral,"unknown native architecture");
   Check(!CodexConnection.PackageNames(null,"x64").Any(),"missing registry");
+  var max=Key("65535.65535.65535.65535","ARM64");
+  var zero=Key("0.0.0.0","arm64");
+  Check(CodexConnection.PackageNames(new[]{zero,max,max.ToLowerInvariant()},"arm64").SequenceEqual(new[]{max,zero}),"version endpoints and case-insensitive duplicate keys");
+  foreach(var version in new[]{"65536.0.0.0","0.0.65536.0","0.0.0.65536"})
+   Check(!CodexConnection.PackageNames(new[]{Key(version,"arm64")},"arm64").Any(),"reject overflow "+version);
+  Check(CodexConnection.PackageNames(new[]{x,neutral,small},"arm64").SequenceEqual(new[]{neutral,x,small}),"ARM64 fallback without native package");
+  Check(!CodexConnection.PackageNames(new[]{x,arm,small},null).Any(),"unknown architecture without neutral package");
   var malformed=new[]{x+"\n",x+@"\..\other",x+".tmp","X"+x,x.Replace("OpenAI.","OpenAIx"),Key("1.2.3","x64"),
    Key("1.65536.0.0","x64"),Key("1.2.3.4.5","x64"),Key("1.2.3.4","anything"),Key("1.2.3.4","x64","short"),
    Key("1.2.3.4","x64","path/abcdefgh"),x.Replace("__","_asset_"),x.Replace("Codex","Tools")};
@@ -57,7 +64,9 @@ class HardeningTests {
   }finally{server.Stop();}
   var offline=await StartupRuntime.Probe(url,"qwen",CancellationToken.None,12000);
   Check(offline==LocalStatus.Offline,"offline API "+offline);
-  Check(StartupRuntime.Label(LocalStatus.Offline,"qwen").Contains("尚未連線"),"offline status");
+  var label=StartupRuntime.Label(offline,"qwen");
+  Check(label.Contains("尚未連線")&&label.Contains("重新連線"),"offline status offers reconnect");
+  Check(StartupRuntime.Label((LocalStatus)999,"qwen").Contains("狀態不明"),"unknown status distinct from offline");
   Check(StartupRuntime.Label(LocalStatus.NotLoaded,"qwen").Contains("尚未就緒"),"connected but not loaded");
   Check(StartupRuntime.Label(LocalStatus.TimedOut,"qwen").Contains("逾時"),"timeout status");
   var task=new TaskCompletionSource<string>();task.SetCanceled();

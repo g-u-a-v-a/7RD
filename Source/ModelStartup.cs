@@ -66,7 +66,8 @@ namespace WhaleDesk {
     case LocalStatus.NotLoaded:return "○ 本機服務已連線，模型尚未就緒 · 可按重新連線";
     case LocalStatus.TimedOut:return "○ LM Studio 回應逾時 · 請確認服務後重新連線";
     case LocalStatus.Invalid:return "○ 本機 API 回應異常 · 請檢查位址及驗證設定";
-    default:return "○ 本機服務尚未連線 · 可按重新連線啟動模型";
+    case LocalStatus.Offline:return "○ 本機服務尚未連線 · 可按重新連線啟動模型";
+    default:return "○ 本機連線狀態不明 · 請重新連線";
    }
   }
   public class ApiModels {public ApiModel[] data{get;set;}} public class ApiModel {public string id{get;set;}}
