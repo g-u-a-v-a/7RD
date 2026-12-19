@@ -163,7 +163,7 @@ namespace WhaleDesk {
   }
   // Only the exact ledger snapshot that reserved this work may advance it.
   // Persist the attempt before I/O, even when a later receipt will be uncertain.
-  internal bool UpdateSpeech(ProactiveClockPolicy expected,bool finish,bool send,int tokens,int characters){
+  internal bool UpdateSpeech(ProactiveClockPolicy expected,bool finish,bool send,int tokens,int characters,bool generated=false,int input=0){
    bool ok;
    lock(gate){
     var now=time();
@@ -172,8 +172,8 @@ namespace WhaleDesk {
     if(!Stable(now)){Commit(state.Block("時間異常，發言取消"));return false;}
     if(send&&(state.Actions>=ProactiveClockPolicy.Limit||state.Attempts>ProactiveClockPolicy.Limit||
        state.Seconds>ProactiveClockPolicy.DailySeconds||state.Reviews<=state.Actions))return false;
-    var next=finish?state.Finish(now,state.Candidate,0,tokens,characters,true):
-      state.ReportReview(now,state.Candidate,send,true);
+    var next=finish?state.Finish(now,state.Candidate,input,tokens,characters,true):
+      state.ReportReview(now,state.Candidate,send,true,generated);
     Commit(next);
     ok=Last==next&&(finish?next.Stage==ClockStage.Review:!send||next.Actions==expected.Actions+1);
    }

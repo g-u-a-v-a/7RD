@@ -55,6 +55,105 @@ class DiscordSpeechTests {
    catch(Exception e){throw new Exception(name+" "+lab.Gate.Status+" "+lab.Clock.Last.Reason,e);}
   }
  }
+ static void WaitUntil(Func<bool> ready){
+  var start=System.Diagnostics.Stopwatch.StartNew();
+  while(!ready()){
+   System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,new Action(()=>{}));
+   if(start.ElapsedMilliseconds>36000)throw new TimeoutException();
+   Thread.Sleep(5);
+  }
+ }
+ static void LocalOnly(){
+  SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+  Test("T48 rehearsal local Qwen with fake Discord only",l=>{
+   l.Probe.Signal.IdleMinutes=10;
+   var model=DesktopConversation.Local(new Settings{Endpoint="http://127.0.0.1:1234",Model="qwen3.5-9b-q4"});
+   using(var c=new DesktopConversation(l.Clock,l.Probe,model,()=>false,()=>l.Time,()=>l.Duration)){
+    c.ConnectRemote(l.Gate);c.Configure(true,false,false,true,true);
+    Check(c.TaskCompleted("only-test"));
+    l.Clock.Poll(new RoundProbe(l.Probe),CancellationToken.None);c.Tick();
+    WaitUntil(()=>l.Gate.Pending!=null||l.Clock.Last.Stage==ClockStage.Empty);
+    var draft=l.Gate.Pending;
+    Check(draft!=null&&draft.GeneratedDiscord&&l.Api.Messages==0&&draft.Background==DiscordConversation.Fact);
+    Check(l.Send(draft)&&l.Api.Messages==1&&!l.Send(draft)&&l.Clock.Last.DiscordClaims==1);
+   }
+  });
+ }
+ static void ConversationChecks(){
+  var previous=SynchronizationContext.Current;
+  SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+  try{
+   foreach(string mode in new[]{"T17 T18 no private data","T43 T44 quota","T45 identity","T45 preflight","T19 binding","T09 cooldown","T47 stop","T40 expiry","T28 unknown","T33 quiet"}){
+    Test(mode,l=>{
+     string binding="old",captured=null;
+     l.Gate.SetDiscord(false);
+     l.Session=new DiscordSpeechSession(FakeDiscord.Bot,FakeDiscord.Owner,"fixture-only",l.Life.Token,()=>true,null,l.Api,()=>binding);
+     Check(l.Gate.SetDiscord(true));
+     l.Probe.Signal.IdleMinutes=10;
+     ConversationModel model=(input,start,token,usage)=>{
+      captured=input;start();usage(170,40);
+      return Task.FromResult(SecureFiles.Json().Serialize(new{decision="speak",text="桌面任務已完成，還需要協助嗎？",sourceIds=new[]{"S1"}}));
+     };
+     using(var c=new DesktopConversation(l.Clock,l.Probe,model,()=>{throw new Exception("desktop access");},()=>l.Time,()=>l.Duration)){
+      c.ConnectRemote(l.Gate);
+      Check(!c.DiscordTasks&&!c.TaskCompleted("private-marker"));
+      c.Configure(true,false,false,true,true);
+      Action<string> generate=key=>{
+       Check(c.TaskCompleted(key));l.Clock.Poll(new RoundProbe(l.Probe),CancellationToken.None);c.Tick();
+       WaitUntil(()=>l.Gate.Pending!=null||l.Clock.Last.Stage==ClockStage.Empty);
+      };
+      if(mode.Contains("quiet")){
+       l.Advance(13*3600);Check(!c.TaskCompleted("night")&&l.Api.Lookups==0);return;
+      }
+      if(mode.Contains("preflight"))l.Api.IdentityCode=403;
+      generate("private-marker");
+      var draft=l.Gate.Pending;
+      if(mode.Contains("preflight")){
+       Check(draft==null&&captured==null&&l.Clock.Last.Attempts==0&&l.Api.Messages==0);return;
+      }
+      Check(draft!=null&&draft.GeneratedDiscord&&!draft.Local&&draft.Address==l.Session.Address);
+      Check(l.Api.Messages==0&&l.Api.Channels==0&&l.Api.Lookups==1&&captured==ConversationText.Input("桌面任務已完成"));
+      Check(!c.Gate.Approve(draft,c.Session)&&!l.Gate.Edit(draft,"日記內容")&&!l.Gate.Edit(draft,"投資"));
+      if(mode.Contains("binding")){
+       binding="new";c.Tick();Check(l.Gate.Pending==null&&!l.Send(draft)&&l.Api.Messages==0);return;
+      }
+      if(mode.Contains("stop")){
+       SafetyPolicy.StopAll();c.Tick();Check(!l.Send(draft)&&l.Api.Messages==0);return;
+      }
+      if(mode.Contains("cooldown")){
+       Check(l.Gate.Reject(draft));l.Advance(3600);c.Tick();
+       Check(!c.TaskCompleted("next")&&l.Clock.Last.DiscordClaims==0&&l.Clock.Last.Attempts==1);
+       l.Advance(7200);Check(!c.TaskCompleted("private-marker")&&c.TaskCompleted("next"));return;
+      }
+      if(mode.Contains("expiry")){
+       l.Advance(900);l.Gate.Recheck();Check(l.Gate.Pending==null&&l.Clock.Last.DiscordClaims==0&&l.Clock.Last.DiscordReviews==1);return;
+      }
+      if(mode.Contains("identity")){
+       l.Api.IdentityCode=401;
+       Check(!l.Send(draft)&&!l.Send(draft)&&l.Api.Messages==0);
+       var p=l.Clock.Last;
+       Check(p.Attempts==1&&p.Seconds>0&&p.InputTokens==170&&p.OutputTokens==40&&p.DiscordClaims==0&&p.LastDiscordUtc==0&&p.Reviews==1&&p.DesktopReviews==0);return;
+      }
+      if(mode.Contains("unknown")){
+       l.Api.Lost=true;Check(!l.Send(draft)&&!l.Send(draft)&&l.Api.Messages==1&&l.Clock.Last.DiscordClaims==1);return;
+      }
+      Check(l.Send(draft)&&!l.Send(draft)&&l.Api.Messages==1&&l.Clock.Last.DiscordClaims==1);
+      if(mode.Contains("quota")){
+       c.Tick();l.Advance(10799);Check(!c.TaskCompleted("soon"));l.Advance(1);
+       generate("two");Check(l.Send(l.Gate.Pending));c.Tick();l.Advance(10800);
+       generate("three");Check(l.Send(l.Gate.Pending));c.Tick();l.Advance(10800);
+       Check(!c.TaskCompleted("four")&&l.Api.Messages==3&&l.Clock.Last.DiscordClaims==3);
+       var saved=l.Clock.Last.Record(true);var restored=ProactiveClockPolicy.Restore(saved,l.Time);
+       Check(!restored.CanDiscord(l.Time)&&restored.CanDiscord(l.Time.AddHours(13)));
+       l.Clock.Dispose();
+       using(var reopen=new ProactiveClock(()=>l.Time,()=>l.Duration))
+        Check(reopen.Last.DiscordClaims==3&&!reopen.Last.CanDiscord(l.Time)&&reopen.Last.LastDiscordUtc==restored.LastDiscordUtc);
+      }
+     }
+    });
+   }
+  }finally{SynchronizationContext.SetSynchronizationContext(previous);}
+ }
  static void TestIsolation(){
   Test("P01 independent switches",l=>{
    Check(!l.Gate.DiscordEnabled&&!l.Gate.SetDiscord(true));
@@ -299,7 +398,15 @@ class DiscordSpeechTests {
     Directory.CreateDirectory(SecureFiles.Home);Storage.Root=Path.Combine(SecureFiles.Home,"Data");
     DiscordSpeechPreview.Show(live);return 0;
    }
-   TestIsolation();TestChecks();PanelTest();return 0;
+   if(args.Contains("--conversation")||args.Contains("--conversation-live")){
+    bool live=args.Contains("--conversation-live");
+    SecureFiles.Home=live?Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Sunday","Speech4BPreview"):Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"isolated");
+    Directory.CreateDirectory(SecureFiles.Home);Storage.Root=Path.Combine(SecureFiles.Home,"Data");
+    DiscordSpeechPreview.Show(live,true);return 0;
+   }
+   if(args.Contains("--local")){LocalOnly();return 0;}
+   if(args.Contains("--quality")){DiscordConversationQuality.Run();return 0;}
+   TestIsolation();TestChecks();PanelTest();ConversationChecks();return 0;
   }catch(Exception e){Console.Error.WriteLine(e);return 1;}
  }
 }

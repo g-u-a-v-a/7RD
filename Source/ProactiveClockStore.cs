@@ -8,6 +8,8 @@ using System.Text;
 namespace WhaleDesk {
  // Queue metadata is a checkpoint, never a command to replay after restart.
  internal sealed class ClockRecord {
+  public int DiscordReviews,DiscordClaims;
+  public long LastDiscordUtc;
   public int Version=1,Offset,Attempts,Reviews,Actions,Seconds,Priority;
   public long SavedUtc,LastUtc,InputTokens,OutputTokens,Serial,CreatedUtc,ExpiryUtc,NextUtc;
   public bool Enabled,Stopped,ActiveSession;
@@ -18,6 +20,7 @@ namespace WhaleDesk {
  internal sealed partial class ProactiveClockPolicy {
   internal ClockRecord Record(bool closing){
    return new ClockRecord{
+    DiscordReviews=DiscordReviews,DiscordClaims=DiscordClaims,LastDiscordUtc=LastDiscordUtc,
     Offset=(int)Now.Offset.TotalMinutes,SavedUtc=Now.UtcTicks,LastUtc=Last.HasValue?Last.Value.UtcTicks:0,
     Attempts=Attempts,Reviews=Reviews,Actions=Actions,Seconds=Seconds,InputTokens=InputTokens,OutputTokens=OutputTokens,
     Enabled=Enabled,Stopped=Stopped,ActiveSession=Enabled&&!closing,Serial=serial,Seen=seen.ToArray(),
@@ -26,12 +29,16 @@ namespace WhaleDesk {
   }
   internal static ProactiveClockPolicy Restore(ClockRecord r,DateTimeOffset now){
    if(r==null||r.Version!=1||r.SavedUtc<=0||r.LastUtc>r.SavedUtc||r.Seen==null||r.Attempts>Limit||
+      r.DiscordReviews<0||r.DiscordReviews>r.Reviews||r.DiscordClaims<0||r.DiscordClaims>3||
+      r.DiscordClaims>r.Actions||r.DiscordClaims>r.DiscordReviews||r.LastDiscordUtc<0||r.LastDiscordUtc>r.SavedUtc||
+      (r.DiscordClaims>0&&r.LastDiscordUtc==0)||
       r.Actions<0||r.Actions>r.Reviews||r.Reviews>r.Attempts||r.Seconds<0||r.Seconds>DailySeconds||
       r.InputTokens<0||r.OutputTokens<0||r.Serial<0||r.Stopped&&r.Enabled||
       !Enum.IsDefined(typeof(ClockStage),r.Stage)||(r.Stage!=ClockStage.Empty&&
        (!r.Seen.Contains(r.Candidate)||r.NextUtc<=0||r.ExpiryUtc<r.NextUtc)))throw new InvalidDataException();
    var stamp=new DateTimeOffset(r.SavedUtc,TimeSpan.Zero).ToOffset(TimeSpan.FromMinutes(r.Offset));
    var s=new ProactiveClockPolicy(stamp){
+    DiscordReviews=r.DiscordReviews,DiscordClaims=r.DiscordClaims,LastDiscordUtc=r.LastDiscordUtc,
     Attempts=r.Attempts,Actions=r.Actions,Reviews=r.Reviews,Seconds=r.Seconds,serial=r.Serial,
     InputTokens=r.InputTokens,OutputTokens=r.OutputTokens,Enabled=r.Enabled,Stopped=r.Stopped,
     seen=new HashSet<Guid>(r.Seen)};

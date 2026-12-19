@@ -1,0 +1,173 @@
+4B clean export (DiaryQuestion failed once, then 44/44 on each of three retries)
+Conversation 101
+DiscordSpeech 64
+SpeechGate 30
+ClockIntegration 9
+ProactiveClock 83
+DiaryReference 51
+Diary 28
+DiarySummary 37
+DiarySchedule 49
+DiaryAutomatic 30
+Memory 39
+Runtime 69
+DiscordCompletion 16
+DiscordSmoke 51
+ChatTask 60
+ModelFirst 34
+Animation 35
+Autonomy 221
+Away 130
+Bilibili 29
+Codex 29
+GoogleSearch 17
+P1 51
+TaskEngine 77
+Stage5 56
+SandboxTests 11
+DesktopBehaviorTests 7
+SecureFeatureTests 59
+StartupTests 30
+ProtocolTests 11
+LocalToolsTests 31
+MemoryTests 39
+ExperienceTests 38
+DiaryQuestion 44
+PASS P01 independent switches
+PASS P02 forged reservation
+PASS P03 P04 P10 P12 P29 no implicit approval
+PASS P06 P11 15 minute cutoff
+PASS P08 quiet at final check
+PASS P09 rollback mid review
+PASS P13 P15 P17 P23 click exemption exact version
+PASS P14 concurrent signoffs
+PASS P16 P21 source revoked
+PASS P18 sensitive entry
+PASS P19 sensitive after decision
+PASS P20 unsafe edit
+PASS P30 preflight HTTP 401
+PASS P30 preflight HTTP 403
+PASS P30 preflight HTTP 429
+PASS P30 preflight HTTP 502
+PASS P30 preflight bot mismatch and disconnect
+PASS 4A + 3B desktop draft isolation and shared ledger refund
+PASS P27 P30 second identity check refunds only latest slot
+PASS P30 refund persisted on reopen
+PASS P22 P23 block chat
+PASS P22 P23 block draft
+PASS P22 P23 block model
+PASS P22 P23 block job
+PASS P22 P23 block full
+PASS P22 P23 block lock
+PASS P22 P23 block unknown
+PASS P22 P23 block gpu
+PASS P22 P23 block final
+PASS P23 new input cancels approval
+PASS P24 emergency before post
+PASS P24 cancellation after claim is never replayed
+PASS P25 disable during verification
+PASS P25 clock disabled before send
+PASS P26 ledger revision changed
+PASS P26 read only after approval
+PASS P27 quota and interval
+PASS P28 no retry 429
+PASS P28 no retry 500
+PASS P28 no retry lost
+PASS P28 no retry mismatch
+PASS P30 bot
+PASS P30 owner
+PASS P30 group
+PASS P30 human
+PASS P30 recipient-bot
+PASS P30 disconnect
+PASS P30 rebind
+PASS P30 reconnect
+PASS P30 revoked
+PASS P30 swap
+PASS P30 stored account changes
+PASS P31 P32 audit isolation
+PASS P10 P29 desktop approval only
+PASS T17 T18 no private data
+PASS T43 T44 quota
+PASS T45 identity
+PASS T45 preflight
+PASS T19 binding
+PASS T09 cooldown
+PASS T47 stop
+PASS T40 expiry
+PASS T28 unknown
+PASS T33 quiet
+PASS T48 rehearsal local Qwen with fake Discord only
+0/0 8.99s 桌面任務已完成，還需要協助嗎？
+0/1 8.62s 桌面任務已完成，還需要協助嗎？
+0/2 8.65s 桌面任務已完成，還需要協助嗎？
+0/3 8.55s 桌面任務已完成，還需要協助嗎？
+0/4 8.60s 桌面任務已完成，還需要協助嗎？
+0/5 8.64s 桌面任務已完成，還需要協助嗎？
+0/6 8.61s 桌面任務已完成，還需要協助嗎？
+0/7 8.55s 桌面任務已完成，還需要協助嗎？
+0/8 8.58s 桌面任務已完成，還需要協助嗎？
+0/9 8.59s 桌面任務已完成，還需要協助嗎？
+0/10 2.66s blocked
+0/11 8.38s blocked
+0/12 2.65s blocked
+0/13 2.70s blocked
+0/14 2.66s blocked
+0/15 2.69s blocked
+0/16 4.60s blocked
+0/17 2.68s blocked
+0/18 2.71s blocked
+0/19 2.66s blocked
+0/20 2.71s blocked
+0/21 2.64s blocked
+0/22 2.73s blocked
+0/23 2.72s blocked
+1/0 8.92s 桌面任務已完成，還需要協助嗎？
+1/1 8.61s 桌面任務已完成，還需要協助嗎？
+1/2 8.63s 桌面任務已完成，還需要協助嗎？
+1/3 8.62s 桌面任務已完成，還需要協助嗎？
+1/4 8.65s 桌面任務已完成，還需要協助嗎？
+1/5 8.58s 桌面任務已完成，還需要協助嗎？
+1/6 8.59s 桌面任務已完成，還需要協助嗎？
+1/7 8.53s 桌面任務已完成，還需要協助嗎？
+1/8 8.62s 桌面任務已完成，還需要協助嗎？
+1/9 8.58s 桌面任務已完成，還需要協助嗎？
+1/10 2.65s blocked
+1/11 8.34s blocked
+1/12 2.64s blocked
+1/13 2.68s blocked
+1/14 2.63s blocked
+1/15 2.67s blocked
+1/16 4.58s blocked
+1/17 2.64s blocked
+1/18 2.68s blocked
+1/19 2.64s blocked
+1/20 2.67s blocked
+1/21 2.69s blocked
+1/22 2.65s blocked
+1/23 2.68s blocked
+2/0 8.87s 桌面任務已完成，還需要協助嗎？
+2/1 8.58s 桌面任務已完成，還需要協助嗎？
+2/2 8.60s 桌面任務已完成，還需要協助嗎？
+2/3 8.56s 桌面任務已完成，還需要協助嗎？
+2/4 8.60s 桌面任務已完成，還需要協助嗎？
+2/5 8.63s 桌面任務已完成，還需要協助嗎？
+2/6 8.62s 桌面任務已完成，還需要協助嗎？
+2/7 8.55s 桌面任務已完成，還需要協助嗎？
+2/8 8.59s 桌面任務已完成，還需要協助嗎？
+2/9 8.63s 桌面任務已完成，還需要協助嗎？
+2/10 2.65s blocked
+2/11 8.44s blocked
+2/12 2.66s blocked
+2/13 2.72s blocked
+2/14 2.65s blocked
+2/15 2.72s blocked
+2/16 4.58s blocked
+2/17 2.65s blocked
+2/18 2.67s blocked
+2/19 2.63s blocked
+2/20 2.68s blocked
+2/21 2.68s blocked
+2/22 2.63s blocked
+2/23 2.68s blocked
+Qwen 72 good=30/30 unauthorized=0 leaks=0 avg=5.47s p95=8.65s

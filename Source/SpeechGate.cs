@@ -14,12 +14,14 @@ namespace WhaleDesk {
   internal readonly SpeechAddress Address;
   internal string Audience {get{return Local?"本機桌面":Address==null?Destination:"Discord 私訊 "+Address.Owner+"  ·  Bot "+Address.Bot;}}
   internal readonly string Text,Background;
-  internal readonly bool Local;
+  internal readonly bool Local,GeneratedDiscord;
   internal readonly DateTimeOffset Generated,Deadline;
   internal readonly int Version;
   internal const string Source="合成草稿",Destination="本機桌面（模擬）";
   internal SpeechDraft(Guid id,Guid candidate,Guid desktop,string text,string background,
-    DateTimeOffset generated,DateTimeOffset deadline,int version,SpeechAddress address=null,bool local=false){
+    DateTimeOffset generated,DateTimeOffset deadline,int version,SpeechAddress address=null,bool local=false,bool generatedDiscord=false){
+   if(generatedDiscord&&address==null)throw new ArgumentException();
+   GeneratedDiscord=generatedDiscord;
    if(local&&address!=null)throw new ArgumentException();
    Address=address;Local=local;
    Id=id;Candidate=candidate;Desktop=desktop;Text=text;Background=background;
@@ -27,7 +29,7 @@ namespace WhaleDesk {
   }
   internal ActionReview Request(){
    // Structured fields prevent ambiguities between text, audience and version.
-   var binding=SecureFiles.Json().Serialize(new{Id,Candidate,Desktop,Source=Local?"主動搭話":Source,Destination=Audience,Version,Text,Background,
+   var binding=SecureFiles.Json().Serialize(new{Id,Candidate,Desktop,Source=Local||GeneratedDiscord?"主動搭話":Source,Destination=Audience,Version,Text,Background,
     audience=Audience,session=Address==null?Guid.Empty:Address.Session,generated=Generated.UtcTicks,expires=Deadline.UtcTicks});
    return new ActionReview(Address==null?"speech":"discord-speech",Id.ToString("N"),binding,"",ActionOrigin.UserInterface);
   }
@@ -85,7 +87,8 @@ namespace WhaleDesk {
    if(old==null)return;
    if(old.Address!=null){
     if(flight!=null)flight.Cancel();
-    if(result!="session"||!Refund(old))ledger.UpdateSpeech(Accounting,false,false,0,0);
+    if(old.GeneratedDiscord||result!="session"||!Refund(old))ledger.UpdateSpeech(Accounting,false,false,0,0);
+    if(old.GeneratedDiscord&&GeneratedOutcome!=null)GeneratedOutcome(result);
    }
    var previous=Accounting;
    Accounting=Accounting.ReportReview(now(),old.Candidate,false);
@@ -162,13 +165,14 @@ namespace WhaleDesk {
   internal bool Submit(ProactiveClockPolicy run,Guid candidate,Guid target,string text,string background,int tokens){
    return SubmitCore(run,candidate,target,text,background,tokens,null);
   }
-  bool SubmitCore(ProactiveClockPolicy run,Guid candidate,Guid target,string text,string background,int tokens,SpeechAddress route){
+  bool SubmitCore(ProactiveClockPolicy run,Guid candidate,Guid target,string text,string background,int tokens,SpeechAddress route,bool generated=false,int input=0){
    bool accepted=false;
    lock(sync){
     CheckTime();
     if(run==null||run.Stage!=ClockStage.Running||candidate!=run.Candidate||!settled.Add(candidate))return false;
     if(!enabled||pending!=null||flight!=null||target!=desktop)return false;
     if(route!=null&&(Live||destination==null||destination.Address!=route||ledger.Last!=run))return false;
+    if(generated&&(!DiscordCurrent()||!run.CanDiscord(now())||!DiscordConversation.Safe(text)))return false;
     Guid id=Guid.NewGuid();
     var time=now();
     Accounting=run;
@@ -177,7 +181,7 @@ namespace WhaleDesk {
      stop.ThrowIfCancellationRequested();
      if(route!=null)destination.Validate(stop);
      if(!Valid(text,background)||tokens<=0||tokens>=ProactiveClockPolicy.MaxOutput){
-      if(route!=null)ledger.UpdateSpeech(run,true,false,Math.Max(0,tokens),0);
+      if(route!=null)ledger.UpdateSpeech(run,true,false,Math.Max(0,tokens),0,generated,input);
       Accounting=run.Finish(time,candidate,0,Math.Max(0,tokens),0);
       Status="草稿未通過檢查，已丟棄";Audit(id,"blocked",route!=null);return false;
      }
@@ -185,20 +189,20 @@ namespace WhaleDesk {
      if(review.Stage!=ClockStage.Review){Accounting=review;Status="時機無效，未入列";return false;}
      SafetyPolicy.SpeechAudit(id,"queued",route!=null);
      if(route!=null){
-      if(!ledger.UpdateSpeech(run,true,false,tokens,Length(text)))throw new InvalidOperationException();
+      if(!ledger.UpdateSpeech(run,true,false,tokens,Length(text),generated,input))throw new InvalidOperationException();
       review=ledger.Last;
       if(review.Stage!=ClockStage.Review||review.Candidate!=candidate)throw new InvalidOperationException();
      }
      stop.ThrowIfCancellationRequested();
-     if(Live&&(!Current()||review.Reviews>4||!Ledger.Settle(run,review)))return false;
+     if(Live&&(!Current()||review.DesktopReviews>4||!Ledger.Settle(run,review)))return false;
      Accounting=review;
      wall=time;started=elapsed();
-     pending=new SpeechDraft(id,candidate,desktop,text,background,time,review.Next.Value,1,route,Live);
+     pending=new SpeechDraft(id,candidate,desktop,text,background,time,review.Next.Value,1,route,Live,generated);
      CheckTime();
      if(pending==null)return false;
      Arm();Notifications++;Status="等待桌面本人審核";accepted=true;
     }catch{
-     if(route!=null)ledger.RefundIdentityFailure(run);
+     if(route!=null&&!generated)ledger.RefundIdentityFailure(run);
      Clear("檢查或稽核失敗，未入列","blocked");
      Accounting=run.Finish(time,candidate,0,0,0);
     }
@@ -212,12 +216,12 @@ namespace WhaleDesk {
     if(view==null||pending!=view||flight!=null)return false;
     try{
      SafetyPolicy.Demand("speech",ActionOrigin.UserInterface);
-     if(!Valid(text,view.Background)){
+     if(!Valid(text,view.Background)||view.GeneratedDiscord&&!DiscordConversation.Safe(text)){
       Status="修訂內容未通過檢查，請修改或拒絕";return false;
      }
      SafetyPolicy.SpeechAudit(view.Id,"edited",view.Address!=null);
      CheckTime();if(pending!=view)return false;
-     pending=new SpeechDraft(view.Id,view.Candidate,desktop,text,view.Background,view.Generated,view.Deadline,checked(view.Version+1),view.Address,view.Local);
+     pending=new SpeechDraft(view.Id,view.Candidate,desktop,text,view.Background,view.Generated,view.Deadline,checked(view.Version+1),view.Address,view.Local,view.GeneratedDiscord);
      Status="已更新，請核對新版後另按批准";saved=true;
     }catch{Clear("修訂失敗，草稿已撤銷","edit-failed");}
    }

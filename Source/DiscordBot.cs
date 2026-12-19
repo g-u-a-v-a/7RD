@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -302,7 +302,7 @@ namespace WhaleDesk {
       if(ValidId(owner)&&user.id!=owner){
        speech=new DiscordSpeechSession(user.id,owner,key,online.Token,
         ()=>current==this&&ws.State==WebSocketState.Open&&expectedBot==user.id,
-        saveLogin?DiscordStore.Desktop():null);
+        saveLogin?DiscordStore.Desktop():null,null,()=>chatId);
       }
       if(tasksEnabled&&ValidId(owner))
        delivery=new DiscordDelivery(session,owner,text=>DirectMessage(key,owner,text,online.Token));

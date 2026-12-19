@@ -32,7 +32,14 @@ namespace WhaleDesk {
   CancellationTokenSource flight,checking;
   internal bool Checking {get{lock(sync)return checking!=null;}}
   internal Guid RefundedDraft {get;private set;}
+  internal Action<string> GeneratedOutcome;
+  internal DiscordSpeechSession Bound {get{lock(sync)return enabled&&DiscordCurrent()?destination:null;}}
+  internal bool QueueGenerated(DiscordSpeechSession session,ProactiveClockPolicy run,string text,int tokens,int input){
+   if(session==null||run==null||input<1||input>1024)return false;
+   return SubmitCore(run,run.Candidate,desktop,text,DiscordConversation.Fact,tokens,session.Address,true,input);
+  }
   bool Refund(SpeechDraft draft){
+   if(draft.GeneratedDiscord)return false;
    if(!ledger.RefundIdentityFailure(Accounting))return false;
    RefundedDraft=draft.Id;
    Accounting=ledger.Last;
@@ -49,7 +56,7 @@ namespace WhaleDesk {
    ledger=clock;sensors=probe;connection=current;
   }
   bool DiscordCurrent(){
-   try{return destination!=null&&destination==connection()&&destination.Active;}
+   try{return destination!=null&&destination==connection()&&destination.Active&&destination.BindingCurrent();}
    catch{return false;}
   }
   void Disconnect(){
@@ -125,6 +132,7 @@ namespace WhaleDesk {
     throw new SpeechBlocked("稿件版本、指定帳號或工作階段已變更");
    var t=now();
    if(t.Hour>=23||t.Hour<8)throw new SpeechBlocked("安靜時段，已取消");
+   if(draft.GeneratedDiscord&&!Accounting.CanDiscord(t))throw new SpeechBlocked("Discord 每日上限或三小時間隔未滿");
    if(ledger.Last!=Accounting||!ledger.Last.Enabled||Accounting.Stage!=ClockStage.Review||
       Accounting.Candidate!=draft.Candidate||Accounting.Actions>=ProactiveClockPolicy.Limit)
     throw new SpeechBlocked("生物鐘已停用、額度或候選狀態不符");
@@ -161,6 +169,7 @@ namespace WhaleDesk {
   }
   async Task<bool> Deliver(SpeechDraft view,DiscordSpeechSession bound,ActionPermit permit,ClickProbe probe,CancellationToken ct){
    bool claimed=false;
+   ProactiveClockPolicy beforeClaim=null,claim=null;
    string reason="未能核對私訊，已取消";
    try{
     var busy=probe.Activity().Busy();
@@ -172,13 +181,14 @@ namespace WhaleDesk {
     Task<DiscordReceipt> post;
     lock(sync){
      CheckRoute(view,bound,ct);
-     if(!Valid(view.Text,view.Background))throw new SpeechBlocked("敏感內容或長度檢查未通過");
+     if(!Valid(view.Text,view.Background)||view.GeneratedDiscord&&!DiscordConversation.Safe(view.Text))throw new SpeechBlocked("敏感內容或長度檢查未通過");
      SafetyPolicy.SpeechAudit(view.Id,"claim",true);
      busy=probe.Activity().Busy();
      if(busy!=null)throw new SpeechBlocked("前景狀態變更，已停止 · "+busy);
-     if(!ledger.UpdateSpeech(Accounting,false,true,0,0))
+     beforeClaim=Accounting;
+     if(!ledger.UpdateSpeech(Accounting,false,true,0,0,view.GeneratedDiscord))
       throw new SpeechBlocked("已過期或額度核銷失敗");
-     Accounting=ledger.Last;
+     claim=Accounting=ledger.Last;
      CheckTime();
      ct.ThrowIfCancellationRequested();
      if(pending!=view||!DiscordCurrent()||!Accounting.Enabled||ledger.Last!=Accounting||Accounting.Stage!=ClockStage.Empty||
@@ -186,11 +196,12 @@ namespace WhaleDesk {
       throw new SpeechBlocked("核銷後時間、權限或連線已變更");
      busy=probe.Activity().Busy();
      if(busy!=null)throw new SpeechBlocked("前景狀態變更，已停止 · "+busy);
-     claimed=true;
-     post=bound.PostOnce(view,permit,channel,stop,ct);
+     post=bound.PostOnce(view,permit,channel,stop,ct,()=>{claimed=true;});
     }
     var receipt=await post.ConfigureAwait(false);
     lock(sync){
+     if(view.GeneratedDiscord&&receipt==DiscordReceipt.Confirmed)
+      ledger.Settle(claim,claim.ConfirmDiscord(now()));
      reason=receipt==DiscordReceipt.Confirmed?"Discord 已確認建立指定私訊":
       receipt==DiscordReceipt.Rejected?"Discord 拒絕傳送，不重試":"回執無法確認，結果未知，不重送";
      EndDelivery(view,reason,receipt==DiscordReceipt.Confirmed?"confirmed":receipt==DiscordReceipt.Rejected?"rejected":"unknown");
@@ -201,6 +212,9 @@ namespace WhaleDesk {
    catch(UnauthorizedAccessException){reason="目前權限不允許傳送";}
    catch{reason="連線、偵測、身分或稽核檢查失敗";}
    lock(sync){
+    // Only roll back a reservation if control never reached the HTTP send.
+    if(view.GeneratedDiscord&&!claimed&&claim!=null)
+     ledger.Settle(claim,beforeClaim.ReportReview(now(),view.Candidate,false,true));
     EndDelivery(view,claimed?reason+"，結果未知，不重送":reason+"，沒有傳送",claimed?"unknown":"blocked");
    }
    return false;
@@ -216,6 +230,7 @@ namespace WhaleDesk {
      else DeliveryStatus=Status;
     }
    }
+   if(view.GeneratedDiscord&&result=="confirmed"&&GeneratedOutcome!=null)GeneratedOutcome("approved");
    Audit(view.Id,result,true);
   }
  }

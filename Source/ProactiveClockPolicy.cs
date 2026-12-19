@@ -43,6 +43,19 @@ namespace WhaleDesk {
   internal int Attempts {get;private set;}
   internal int Reviews {get;private set;}
   internal int Actions {get;private set;}
+  internal int DiscordReviews {get;private set;}
+  internal int DiscordClaims {get;private set;}
+  internal long LastDiscordUtc {get;private set;}
+  internal int DesktopReviews {get{return Reviews-DiscordReviews;}}
+  internal bool CanDiscord(DateTimeOffset t){
+   return Enabled&&!Stopped&&t>=Now&&t.Offset==Now.Offset&&t.Hour>=8&&t.Hour<23&&
+    (t.Date>Now.Date||DiscordClaims<3)&&(LastDiscordUtc==0||t.UtcTicks-LastDiscordUtc>=TimeSpan.FromHours(3).Ticks);
+  }
+  internal ProactiveClockPolicy ConfirmDiscord(DateTimeOffset t){
+   var s=At(t);
+   if(!s.Stopped&&LastDiscordUtc>0)s.LastDiscordUtc=t.UtcTicks;
+   return s;
+  }
   internal int Seconds {get;private set;}
   internal long InputTokens {get;private set;}
   internal long OutputTokens {get;private set;}
@@ -78,7 +91,7 @@ namespace WhaleDesk {
    s.Now=time;
    if(time.Date!=Now.Date){
     s.seen=new HashSet<Guid>();
-    s.Attempts=s.Reviews=s.Actions=s.Seconds=0;s.InputTokens=s.OutputTokens=0;
+    s.DiscordClaims=s.DiscordReviews=0;s.Attempts=s.Reviews=s.Actions=s.Seconds=0;s.InputTokens=s.OutputTokens=0;
     s.Drop(Stopped?"緊急停止，請手動恢復":Enabled?"已換日，不補跑":"已關閉");
    }else if(Stage!=ClockStage.Empty&&(s.Quiet||time>=Expiry)){
     s.Drop(s.Quiet?"安靜時段，已丟棄":"候選到期，已丟棄");
@@ -183,14 +196,18 @@ namespace WhaleDesk {
    if(output==0||output>=MaxOutput||characters==0||characters>MaxCharacters){
     s.Drop("輸出超限、可能截斷或空白，已丟棄");return s;
    }
-   s.Stage=ClockStage.Review;s.Reviews++;s.Last=now;
+   s.Stage=ClockStage.Review;s.Reviews++;if(discord)s.DiscordReviews++;s.Last=now;
    s.Next=Min(s.Expiry.Value,now.AddMinutes(ReviewMinutes));s.Reason=discord?"等待桌面審核 Discord 私訊":"模擬待批准 · 不會發言";
    return s;
   }
   // Account for an externally reported outcome without granting approval or sending anything.
-  internal ProactiveClockPolicy ReportReview(DateTimeOffset now,Guid id,bool delivered,bool discord=false){
+  internal ProactiveClockPolicy ReportReview(DateTimeOffset now,Guid id,bool delivered,bool discord=false,bool generated=false){
    var s=At(now);
    if(s.Stage!=ClockStage.Review||s.Candidate!=id)return s;
+   if(delivered&&generated){
+    if(!discord||!s.CanDiscord(now)){s.Drop("Discord 配額或間隔不足");return s;}
+    s.DiscordClaims++;s.LastDiscordUtc=now.UtcTicks;
+   }
    if(delivered){s.Actions++;s.Last=now;}
    s.Drop(discord?(delivered?"已核銷一次傳送嘗試，結果見發言審核":"私訊待辦已撤銷"):(delivered?"模擬記帳完成，未傳送":"模擬拒絕，已丟棄"));
    return s;

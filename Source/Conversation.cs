@@ -75,6 +75,7 @@ namespace WhaleDesk {
   }
  }
  internal sealed class ConversationItem {
+  internal DiscordSpeechSession Route;
   internal Guid Id=Guid.NewGuid();
   internal string Kind,Key,Text;
   internal Func<bool> Valid;
@@ -96,7 +97,7 @@ namespace WhaleDesk {
   }
  }
  internal delegate Task<string> ConversationModel(string input,Action start,CancellationToken token,Action<int,int> usage);
- internal sealed class DesktopConversation:IDisposable {
+ internal sealed partial class DesktopConversation:IDisposable {
   readonly System.Windows.Threading.Dispatcher ui=System.Windows.Threading.Dispatcher.CurrentDispatcher;
   readonly System.Windows.Threading.DispatcherTimer timer=new System.Windows.Threading.DispatcherTimer();
   internal readonly ProactiveClock Clock;
@@ -131,12 +132,14 @@ namespace WhaleDesk {
   void SourceChanged(string unused){
    if(item!=null&&item.Kind=="日記")Cancel();
    if(displayedSource!=null&&displayedSource.Kind=="日記")Gate.Displayed=null;
-   if(Diary&&Enabled)ui.BeginInvoke(new Action(()=>{scanned=DateTime.MinValue;Tick();}));
+   if(Desktop&&Diary&&Enabled)ui.BeginInvoke(new Action(()=>{scanned=DateTime.MinValue;Tick();}));
   }
   void Signal(){if(!closed&&!ui.HasShutdownStarted)ui.BeginInvoke(new Action(Tick));}
   void Update(){var h=Changed;if(h!=null)h();}
   void Cancel(){var c=generation;if(c!=null)try{c.Cancel();}catch(ObjectDisposedException){}}
-  internal void Configure(bool enabled,bool desktop,bool diary,bool tasks){
+  internal void Configure(bool enabled,bool desktop,bool diary,bool tasks,bool dm=false){
+   if(Remote!=null&&item!=null&&item.Route!=null)Remote.Revoke();
+   DiscordTasks=dm&&Remote!=null&&enabled&&tasks;
    Cancel();Gate.Displayed=null;Gate.Revoke();Drop();
    Enabled=enabled;Desktop=desktop;Diary=diary;Tasks=tasks;
    scanned=DateTime.MinValue;
@@ -151,7 +154,7 @@ namespace WhaleDesk {
   void Outcome(string result){
    try{
     lock(sync){history.Record(result,Now());history.Save();}
-    if(result=="approved")displayedSource=item;
+    if(result=="approved"&&item!=null&&item.Route==null)displayedSource=item;
    }
    catch{Fault();}
   }
@@ -159,6 +162,7 @@ namespace WhaleDesk {
   bool Current(){
    try{
     var i=item;
+    if(i!=null&&i.Route!=null)return RouteValid(i);
     return Active()&&i!=null&&(i.Kind=="任務"?Tasks:Diary)&&isolated()&&i.Valid()&&i==item;
    }catch{return false;}
   }
@@ -167,16 +171,19 @@ namespace WhaleDesk {
    if(a.IdleMinutes.HasValue)a.IdleMinutes=5;
    return Current()&&a.Busy()==null;
   }
-  bool Ready(){
-   if(!Active()||!Gate.Enabled)return false;
+  bool Ready(bool remote=false){
+   if(!remote&&(!Active()||!Gate.Enabled))return false;
    lock(sync){
     if(history==null)history=ConversationHistory.Load();
-    return !history.Paused&&history.Until<=Now().UtcTicks&&(Clock.Last.Now.Date!=Now().Date||Clock.Last.Reviews<4);
+    return !history.Paused&&history.Until<=Now().UtcTicks&&(remote?Clock.Last.CanDiscord(Now()):Clock.Last.Now.Date!=Now().Date||Clock.Last.DesktopReviews<4);
    }
   }
   internal bool Offer(ConversationItem candidate){
    try{
-    if(candidate==null||!Ready()||!isolated()||ConversationText.Input(candidate.Text)==null||
+    if(candidate==null)return false;
+    if(candidate.Route!=null){
+     if(!RouteValid(candidate)||!Ready(true))return false;
+    }else if(!Ready()||!isolated()||ConversationText.Input(candidate.Text)==null||
        (candidate.Kind=="任務"?!Tasks:!Diary)||!candidate.Valid())return false;
     var old=Clock.Last;
     if(Now().Hour<8||Now().Hour>=23)return false;
@@ -203,6 +210,7 @@ namespace WhaleDesk {
     if(!Clock.Last.Enabled||SafetyPolicy.StopToken.IsCancellationRequested){Enabled=false;timer.Stop();}
     if(Gate.Displayed==null)displayedSource=null;
     else if(displayedSource==null||!isolated()||!displayedSource.Valid())Gate.Displayed=null;
+    if(item!=null&&item.Route!=null){TickRemote(item);return;}
     if(!Active()||!Gate.Enabled||item!=null&&!Current()){
      Cancel();Gate.Displayed=null;
      if(Gate.Pending!=null)Gate.Revoke();
@@ -247,7 +255,9 @@ namespace WhaleDesk {
     int input=0,output=0;
     var ct=stop.Token;
     try{
-     var background=ConversationText.Input(source.Text);
+     var route=source.Route;
+     if(route!=null)await route.VerifyIdentity(ct);
+     var background=route==null?ConversationText.Input(source.Text):DiscordConversation.Input(Current(),true,false,true);
      if(background==null||!Current())return;
      string raw=await Task.Run(async ()=>{
       using(var watch=new Timer(_=>{
@@ -264,11 +274,18 @@ namespace WhaleDesk {
      });
      ct.ThrowIfCancellationRequested();
      var text=ConversationText.Parse(raw,output);
+     if(route!=null){
+      if(text!=null&&run!=null&&Clock.Last==run&&Current()&&probe.Activity().Busy()==null&&
+         Remote.QueueGenerated(route,run,text,output,input))Status="Discord · 等待本人審核";
+      else Status="Discord · 略過，沒有呈交";
+      return;
+     }
      Gate.InputCount=input;
      if(text!=null&&run!=null&&Clock.Last==run&&Current()&&probe.Activity().Busy()==null&&
         Gate.Submit(run,source.Id,Session,text,source.Kind+" · "+source.Text,output))Status="等待本人審核";
      else Status="已略過，沒有呈交";
-    }catch(OperationCanceledException){Status="已取消或逾時，不補發";}
+    }catch(SpeechBlocked e){Status=e.Message;}
+    catch(OperationCanceledException){Status="已取消或逾時，不補發";}
     catch{Status="本機模型或來源無法確認，未呈交";}
     finally{
      BackgroundInference.EndConversation();generation=null;
@@ -279,7 +296,7 @@ namespace WhaleDesk {
    }
   }
   public void Dispose(){
-   closed=true;timer.Stop();Cancel();Clock.Changed-=Signal;Gate.Changed-=Signal;DiaryStore.ReferenceChanged-=SourceChanged;
+   closed=true;timer.Stop();if(Remote!=null){Remote.Changed-=Signal;Remote.Revoke();Remote.GeneratedOutcome=null;}Cancel();Clock.Changed-=Signal;Gate.Changed-=Signal;DiaryStore.ReferenceChanged-=SourceChanged;
    Gate.Dispose();Gate.Displayed=null;
   }
  }
@@ -297,18 +314,20 @@ namespace WhaleDesk {
   }
   internal ConversationPanel(DesktopConversation c){
    Margin=new Thickness(18);
-   Children.Add(SpeechReviewPanel.Line("主動搭話  /  僅本機桌面",22));
-   Children.Add(SpeechReviewPanel.Line("本次授權 · 每則都需本人批准。暫時顯示，不寫聊天或記憶。",14));
+   Children.Add(SpeechReviewPanel.Line("主動搭話  /  逐則批准",22));
+   Children.Add(SpeechReviewPanel.Line("桌面暫時顯示。Discord 只用固定任務完成狀態，另至「發言審核」啟用及批准。",14));
    var clock=Option("啟用生物鐘",c.Clock.Last.Enabled);
    var master=Option("啟用主動搭話",c.Enabled);
    var desktop=Option("允許桌面搭話",c.Desktop);
    var diary=Option("允許主動提及最近七天已確認日記",c.Diary);
    var tasks=Option("允許本機任務完成後提出協助（不含任務正文）",c.Tasks);
+   var dm=Option("任務後續改用 Discord 私訊（不含日記，須另開發言權限）",c.DiscordTasks);
+   dm.Visibility=c.Remote==null?Visibility.Collapsed:Visibility.Visible;
    Children.Add(clock);
    clock.Click+=(s,e)=>c.Clock.SetEnabled(clock.IsChecked==true);
-   foreach(var b in new[]{master,desktop,diary,tasks}){
+   foreach(var b in new[]{master,desktop,diary,tasks,dm}){
     Children.Add(b);
-    b.Click+=(s,e)=>c.Configure(master.IsChecked==true,desktop.IsChecked==true,diary.IsChecked==true,tasks.IsChecked==true);
+    b.Click+=(s,e)=>c.Configure(master.IsChecked==true,desktop.IsChecked==true,diary.IsChecked==true,tasks.IsChecked==true,dm.IsChecked==true);
    }
    var info=SpeechReviewPanel.Line("",14);
    Children.Add(info);
@@ -324,7 +343,8 @@ namespace WhaleDesk {
    Action refresh=()=>{
     var p=c.Clock.Last;
     clock.IsChecked=p.Enabled;master.IsChecked=c.Enabled;
-    info.Text=c.Status+"\n生成 "+p.Attempts+"/8   呈交 "+p.Reviews+"/4   推論 "+p.Seconds+"/180 秒";
+    dm.IsChecked=c.DiscordTasks;
+    info.Text=c.Status+"\n生成 "+p.Attempts+"/8   呈交 "+p.DesktopReviews+"/4   Discord 核銷 "+p.DiscordClaims+"/3   推論 "+p.Seconds+"/180 秒";
     if(c.Gate.Displayed==null)clear();
     else if(message.Text!=c.Gate.Displayed){message.Text=c.Gate.Displayed;hide.Visibility=Visibility.Visible;expiry.Start();}
    };

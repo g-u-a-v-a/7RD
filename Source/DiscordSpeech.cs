@@ -26,10 +26,17 @@ namespace WhaleDesk {
   readonly string key;
   readonly DiscordStore saved;
   string verifiedChannel;
+  readonly string binding;
+  readonly Func<string> readBinding;
+  internal bool BindingCurrent(){
+   try{return (readBinding==null||readBinding()==binding)&&(saved==null||saved.BindingProfile().ChatId==binding);}
+   catch{return false;}
+  }
   readonly HttpMessageHandler fixture;
   const string api="https://discord.com/api/v10/";
   internal DiscordSpeechSession(string bot,string owner,string secret,CancellationToken lifetime,Func<bool> connected,
-                               DiscordStore profile=null,HttpMessageHandler testHandler=null){
+                               DiscordStore profile=null,HttpMessageHandler testHandler=null,Func<string> chat=null){
+   readBinding=chat;binding=chat!=null?chat():profile==null?null:profile.BindingProfile().ChatId;
    Address=new SpeechAddress(bot,owner);
    if(String.IsNullOrWhiteSpace(secret)||connected==null)throw new ArgumentException();
    key=secret;online=connected;Lifetime=lifetime;saved=profile;fixture=testHandler;
@@ -37,6 +44,7 @@ namespace WhaleDesk {
   internal bool Active {get{return !Lifetime.IsCancellationRequested&&online();}}
   internal void Validate(CancellationToken ct){
    ct.ThrowIfCancellationRequested();
+   if(!BindingCurrent())throw new SpeechBlocked("對話綁定已變更");
    if(!Active)throw new SpeechBlocked("Bot 連線已中斷");
    SafetyPolicy.Demand("discord-speech",ActionOrigin.UserInterface);
    SafetyPolicy.Demand("web",ActionOrigin.UserInterface);
@@ -105,7 +113,7 @@ namespace WhaleDesk {
     }
    }
   }
-  internal async Task<DiscordReceipt> PostOnce(SpeechDraft draft,ActionPermit permit,string channel,CancellationToken approvedSession,CancellationToken ct){
+  internal async Task<DiscordReceipt> PostOnce(SpeechDraft draft,ActionPermit permit,string channel,CancellationToken approvedSession,CancellationToken ct,Action beforeSend=null){
    if(draft.Address!=Address||!DiscordBot.ValidId(channel)||Interlocked.Exchange(ref verifiedChannel,null)!=channel)throw new SpeechBlocked("批准目的地已變更");
    using(var client=Client())
    using(var body=Json(new{content=draft.Text,allowed_mentions=new{parse=new string[0]},flags=4,
@@ -114,6 +122,7 @@ namespace WhaleDesk {
     SafetyPolicy.ConsumeSpeech(permit,draft.Request(),approvedSession);
     ct.ThrowIfCancellationRequested();
     // Exactly one POST. No gateway reply loop or 429 retry here.
+    if(beforeSend!=null)beforeSend();
     using(var response=await client.PostAsync(api+"channels/"+channel+"/messages",body,ct).ConfigureAwait(false)){
      int status=(int)response.StatusCode;
      if(status>=400&&status<500&&status!=408)return DiscordReceipt.Rejected;

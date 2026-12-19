@@ -45,10 +45,12 @@ namespace WhaleDesk {
    Schedule=new DiarySchedule(new DiaryIdleProbe(Chat.ScheduleActivity),()=>new LocalDiarySummarizer(Settings),null,new ProactiveClock());
    var conversation=Schedule.Conversation=new DesktopConversation(Schedule.Proactive,new DiaryIdleProbe(Chat.ScheduleActivity),
     DesktopConversation.Local(Settings),()=>String.IsNullOrEmpty(DiscordBot.ActiveChatId)&&String.IsNullOrEmpty((DiscordStore.Desktop().BindingProfile()??new DiscordProfile()).ChatId));
+   conversation.ConnectRemote(Schedule.Speech);
+   conversation.DiscordReminder=()=>{if(tray!=null&&!Quitting)tray.ShowBalloonTip(5000,"Sunday","有一則待審私訊，請開啟記憶 → 發言審核",Forms.ToolTipIcon.Info);};
    conversation.Reminder=()=>{if(tray!=null&&!Quitting)tray.ShowBalloonTip(5000,"Sunday","有一則待審搭話，請開啟記憶 → 主動搭話",Forms.ToolTipIcon.Info);};
    Tasks.DesktopCompleted+=(id,chat)=>Pet.Dispatcher.BeginInvoke(new Action(()=>{
     if(!Quitting&&conversation.Tasks&&DiaryQuestion.Binding(chat,DiscordBot.ActiveChatId,()=>DiscordStore.Desktop().BindingProfile())==false)
-     conversation.Offer(ConversationItem.TaskDone(id,"完成",false));
+     conversation.TaskCompleted(id);
    }));
    DiscordBot.Attach(this);DiscordBot.Restore(Settings);
    Pet.Show();source=HwndSource.FromHwnd(new WindowInteropHelper(Pet).Handle);source.AddHook(Hook);registered=RegisterHotKey(source.Handle,1,0x4003,0x57);stopRegistered=RegisterHotKey(source.Handle,2,0x4003,0x1B);
