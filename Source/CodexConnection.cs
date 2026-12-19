@@ -111,7 +111,9 @@ namespace WhaleDesk {
      string f=Path.Combine(dir.Trim('"'),"codex.exe");
      if(localOnly&&!LocalCandidate(f))return null;
      if(File.Exists(f))return f;
-    }catch{}
+    }catch(Exception){
+     try{Trace.TraceWarning("{0}: {1}","Codex CLI search","invalid PATH entry");}catch(Exception){}
+    }
    }
    string cli=InstalledCli();if(cli!=null)return cli;
    throw new FileNotFoundException("找不到 Codex CLI；請安裝或更新官方 Codex 桌面程式後重開 Sunday。");

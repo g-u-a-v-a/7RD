@@ -139,6 +139,22 @@ class HardeningTests {
   }
  }
  static void Worker(){
+  string original=Environment.GetEnvironmentVariable("PATH");
+  string fixture=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"))).FullName;
+  string exe=Path.Combine(fixture,"codex.exe");
+  using(var listener=new WarningCapture()){
+   File.WriteAllBytes(exe,new byte[0]);
+   System.Diagnostics.Trace.Listeners.Add(listener);
+   try{
+    Environment.SetEnvironmentVariable("PATH","fixture-secret|invalid;"+fixture);
+    Check(CodexConnection.FindCli()==exe,"invalid PATH entry does not prevent later CLI discovery");
+    Check(listener.Received.Task.IsCompleted&&listener.Received.Task.Result=="Codex CLI search: invalid PATH entry","CLI discovery warning omits PATH contents");
+   }finally{
+    Environment.SetEnvironmentVariable("PATH",original);
+    System.Diagnostics.Trace.Listeners.Remove(listener);
+    File.Delete(exe);Directory.Delete(fixture);
+   }
+  }
   using(var listener=new WarningCapture()){
    var source=new TaskCompletionSource<int>();
    System.Diagnostics.Trace.Listeners.Add(listener);
