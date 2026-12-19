@@ -61,6 +61,11 @@ namespace WhaleDesk {
  public sealed class DiscordBot {
   readonly Guid session=Guid.NewGuid();
   volatile DiscordDelivery delivery;
+  volatile DiscordSpeechSession speech;
+  internal static DiscordSpeechSession SpeechSession(){
+   var bot=current;
+   return bot==null||bot.cancel.IsCancellationRequested?null:bot.speech;
+  }
   static DiscordDelivery AuthorizedDelivery(){
    var bot=current;
    return bot==null||!bot.tasksEnabled||bot.cancel.IsCancellationRequested?null:bot.delivery;
@@ -294,6 +299,11 @@ namespace WhaleDesk {
      if(packet.op==0&&packet.t=="READY"){
       var user=Parse<User>(Parse<Dictionary<string,object>>(packet.d)["user"]);
       Ready(user,key,owner,ct);
+      if(ValidId(owner)&&user.id!=owner){
+       speech=new DiscordSpeechSession(user.id,owner,key,online.Token,
+        ()=>current==this&&ws.State==WebSocketState.Open&&expectedBot==user.id,
+        saveLogin?DiscordStore.Desktop():null);
+      }
       if(tasksEnabled&&ValidId(owner))
        delivery=new DiscordDelivery(session,owner,text=>DirectMessage(key,owner,text,online.Token));
       ready=true;
@@ -316,7 +326,7 @@ namespace WhaleDesk {
      }
      read=Receive(ws,ct);
     }
-    }finally{delivery=null;online.Cancel();}
+    }finally{speech=null;delivery=null;online.Cancel();}
    }
   }
 

@@ -15,8 +15,9 @@ namespace WhaleDesk {
  public sealed class DiscordStore {
   readonly string root;
   public DiscordStore(string directory){root=Path.GetFullPath(directory);}
-  public static DiscordStore Desktop(){
-   string install=SecureFiles.HashText(Path.GetFullPath(SecureFiles.Home).TrimEnd('\\').ToUpperInvariant());
+  public static DiscordStore Desktop(){return ForInstall(SecureFiles.Home);}
+  internal static DiscordStore ForInstall(string directory){
+   string install=SecureFiles.HashText(Path.GetFullPath(directory).TrimEnd('\\').ToUpperInvariant());
    return new DiscordStore(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Sunday","Discord",install));
   }
   byte[] Scope(string name){return Encoding.UTF8.GetBytes("Sunday.Discord.v1|"+root+"|"+name);}

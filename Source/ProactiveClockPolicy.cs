@@ -174,7 +174,7 @@ namespace WhaleDesk {
    return s.Sample(signals,true);
   }
   // Simulated accounting only. A timed-out or abandoned run retains its reservation.
-  internal ProactiveClockPolicy Finish(DateTimeOffset now,Guid id,int input,int output,int characters){
+  internal ProactiveClockPolicy Finish(DateTimeOffset now,Guid id,int input,int output,int characters,bool discord=false){
    var s=At(now);
    if(s.Stage!=ClockStage.Running||s.Candidate!=id)return s;
    if(input<0||output<0||characters<0){s.Drop("統計無效，保留預扣");return s;}
@@ -184,15 +184,15 @@ namespace WhaleDesk {
     s.Drop("輸出超限、可能截斷或空白，已丟棄");return s;
    }
    s.Stage=ClockStage.Review;s.Reviews++;s.Last=now;
-   s.Next=Min(s.Expiry.Value,now.AddMinutes(ReviewMinutes));s.Reason="模擬待批准 · 不會發言";
+   s.Next=Min(s.Expiry.Value,now.AddMinutes(ReviewMinutes));s.Reason=discord?"等待桌面審核 Discord 私訊":"模擬待批准 · 不會發言";
    return s;
   }
   // Account for an externally reported outcome without granting approval or sending anything.
-  internal ProactiveClockPolicy ReportReview(DateTimeOffset now,Guid id,bool delivered){
+  internal ProactiveClockPolicy ReportReview(DateTimeOffset now,Guid id,bool delivered,bool discord=false){
    var s=At(now);
    if(s.Stage!=ClockStage.Review||s.Candidate!=id)return s;
    if(delivered){s.Actions++;s.Last=now;}
-   s.Drop(delivered?"模擬記帳完成，未傳送":"模擬拒絕，已丟棄");
+   s.Drop(discord?(delivered?"已核銷一次傳送嘗試，結果見發言審核":"私訊待辦已撤銷"):(delivered?"模擬記帳完成，未傳送":"模擬拒絕，已丟棄"));
    return s;
   }
  }

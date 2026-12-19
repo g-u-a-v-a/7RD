@@ -8,30 +8,33 @@ using System.Threading;
 using System.Threading.Tasks;
 
 namespace WhaleDesk {
- // Immutable local desktop draft. No network or chat history.
+ // Only an explicit address can target Discord. Local drafts never leave the desktop.
  internal sealed class SpeechDraft {
   internal readonly Guid Id,Candidate,Desktop;
+  internal readonly SpeechAddress Address;
+  internal string Audience {get{return Local?"本機桌面":Address==null?Destination:"Discord 私訊 "+Address.Owner+"  ·  Bot "+Address.Bot;}}
   internal readonly string Text,Background;
   internal readonly bool Local;
   internal readonly DateTimeOffset Generated,Deadline;
   internal readonly int Version;
   internal const string Source="合成草稿",Destination="本機桌面（模擬）";
   internal SpeechDraft(Guid id,Guid candidate,Guid desktop,string text,string background,
-    DateTimeOffset generated,DateTimeOffset deadline,int version,bool local=false){
-   Local=local;
+    DateTimeOffset generated,DateTimeOffset deadline,int version,SpeechAddress address=null,bool local=false){
+   if(local&&address!=null)throw new ArgumentException();
+   Address=address;Local=local;
    Id=id;Candidate=candidate;Desktop=desktop;Text=text;Background=background;
    Generated=generated;Deadline=deadline;Version=version;
   }
   internal ActionReview Request(){
    // Structured fields prevent ambiguities between text, audience and version.
-   var binding=SecureFiles.Json().Serialize(new{Id,Candidate,Desktop,Source=Local?"主動搭話":Source,Destination=Local?"本機桌面":Destination,Version,Text,Background,
-    generated=Generated.UtcTicks,expires=Deadline.UtcTicks});
-   return new ActionReview("speech",Id.ToString("N"),binding,"",ActionOrigin.UserInterface);
+   var binding=SecureFiles.Json().Serialize(new{Id,Candidate,Desktop,Source=Local?"主動搭話":Source,Destination=Audience,Version,Text,Background,
+    audience=Audience,session=Address==null?Guid.Empty:Address.Session,generated=Generated.UtcTicks,expires=Deadline.UtcTicks});
+   return new ActionReview(Address==null?"speech":"discord-speech",Id.ToString("N"),binding,"",ActionOrigin.UserInterface);
   }
  }
 
  internal enum SimulationReceipt { Accepted, Offline, RateLimited, Timeout, Lost }
- internal sealed class SpeechGate:IDisposable {
+ internal sealed partial class SpeechGate:IDisposable {
   internal ProactiveClock Ledger;
   internal int InputCount;
   internal Action<string> Outcome;
@@ -72,22 +75,31 @@ namespace WhaleDesk {
    Status="審核已關閉";
   }
   void Notify(){var handler=Changed;if(handler!=null)handler();}
-  void Audit(Guid id,string result){
-   try{SafetyPolicy.SpeechAudit(id,result);}catch{Status="稽核寫入失敗，已停止本次操作";}
+  void Audit(Guid id,string result,bool discord=false){
+   try{SafetyPolicy.SpeechAudit(id,result,discord);}catch{Status="稽核寫入失敗，已停止本次操作";}
   }
   void Clear(string reason,string result){
    var old=pending;pending=null;
    if(alarm!=null){alarm.Dispose();alarm=null;}
    Status=reason;
    if(old==null)return;
+   if(old.Address!=null){
+    if(flight!=null)flight.Cancel();
+    if(result!="session"||!Refund(old))ledger.UpdateSpeech(Accounting,false,false,0,0);
+   }
    var previous=Accounting;
    Accounting=Accounting.ReportReview(now(),old.Candidate,false);
    if(Live){Ledger.Settle(previous,Accounting);Outcome(result);}
-   Audit(old.Id,result);
+   Audit(old.Id,result,old.Address!=null);
   }
   void CheckTime(){
    if(enabled&&stop.IsCancellationRequested){
-    enabled=false;Clear("緊急停止，請解除後重新啟用","stopped");
+    enabled=false;Disconnect();Clear("緊急停止，請解除後重新啟用","stopped");
+   }
+   if(destination!=null&&!DiscordCurrent()){
+    Disconnect();
+    if(pending!=null&&pending.Address!=null)Clear("Bot 工作階段或帳號已變更，草稿已撤銷","session");
+    else if(pending==null)Status="Bot 工作階段已變更，須重新啟用 Discord 發言";
    }
    if(pending==null)return;
    if(Live&&(!Ledger.Last.Enabled||!Current())){Clear("來源或授權已變更","revoked");return;}
@@ -112,14 +124,14 @@ namespace WhaleDesk {
    alarm=new Timer(Expire,pending.Id,remaining,Timeout.InfiniteTimeSpan);
   }
   internal void Recheck(){lock(sync)CheckTime();Notify();}
-  internal void Revoke(){lock(sync)Clear("來源或工作階段已撤銷","revoked");Notify();}
+  internal void Revoke(){lock(sync){if(pending==null)return;Clear("來源或工作階段已撤銷","revoked");}Notify();}
   internal void SetEnabled(bool value){
    lock(sync){
     if(disposed)return;
     CheckTime();
     if(enabled==value)return;
     if(!value){
-     enabled=false;Clear("審核已關閉，待審已清除","disabled");
+     enabled=false;Disconnect();Clear("審核已關閉，待審已清除","disabled");
     }else{
      try{
       SafetyPolicy.Demand("speech",ActionOrigin.UserInterface);
@@ -148,33 +160,45 @@ namespace WhaleDesk {
   }
   // The producer must consume a clock permit before submission.
   internal bool Submit(ProactiveClockPolicy run,Guid candidate,Guid target,string text,string background,int tokens){
+   return SubmitCore(run,candidate,target,text,background,tokens,null);
+  }
+  bool SubmitCore(ProactiveClockPolicy run,Guid candidate,Guid target,string text,string background,int tokens,SpeechAddress route){
    bool accepted=false;
    lock(sync){
     CheckTime();
     if(run==null||run.Stage!=ClockStage.Running||candidate!=run.Candidate||!settled.Add(candidate))return false;
-    if(!enabled||pending!=null||target!=desktop)return false;
+    if(!enabled||pending!=null||flight!=null||target!=desktop)return false;
+    if(route!=null&&(Live||destination==null||destination.Address!=route||ledger.Last!=run))return false;
     Guid id=Guid.NewGuid();
     var time=now();
     Accounting=run;
     try{
      SafetyPolicy.Demand("speech",ActionOrigin.UserInterface);
      stop.ThrowIfCancellationRequested();
+     if(route!=null)destination.Validate(stop);
      if(!Valid(text,background)||tokens<=0||tokens>=ProactiveClockPolicy.MaxOutput){
+      if(route!=null)ledger.UpdateSpeech(run,true,false,Math.Max(0,tokens),0);
       Accounting=run.Finish(time,candidate,0,Math.Max(0,tokens),0);
-      Status="草稿未通過檢查，已丟棄";Audit(id,"blocked");return false;
+      Status="草稿未通過檢查，已丟棄";Audit(id,"blocked",route!=null);return false;
      }
      var review=run.Finish(time,candidate,InputCount,tokens,Length(text));
      if(review.Stage!=ClockStage.Review){Accounting=review;Status="時機無效，未入列";return false;}
-     SafetyPolicy.SpeechAudit(id,"queued");
+     SafetyPolicy.SpeechAudit(id,"queued",route!=null);
+     if(route!=null){
+      if(!ledger.UpdateSpeech(run,true,false,tokens,Length(text)))throw new InvalidOperationException();
+      review=ledger.Last;
+      if(review.Stage!=ClockStage.Review||review.Candidate!=candidate)throw new InvalidOperationException();
+     }
      stop.ThrowIfCancellationRequested();
      if(Live&&(!Current()||review.Reviews>4||!Ledger.Settle(run,review)))return false;
      Accounting=review;
      wall=time;started=elapsed();
-     pending=new SpeechDraft(id,candidate,desktop,text,background,time,review.Next.Value,1,Live);
+     pending=new SpeechDraft(id,candidate,desktop,text,background,time,review.Next.Value,1,route,Live);
      CheckTime();
      if(pending==null)return false;
      Arm();Notifications++;Status="等待桌面本人審核";accepted=true;
     }catch{
+     if(route!=null)ledger.RefundIdentityFailure(run);
      Clear("檢查或稽核失敗，未入列","blocked");
      Accounting=run.Finish(time,candidate,0,0,0);
     }
@@ -185,15 +209,15 @@ namespace WhaleDesk {
    bool saved=false;
    lock(sync){
     CheckTime();
-    if(view==null||pending!=view)return false;
+    if(view==null||pending!=view||flight!=null)return false;
     try{
      SafetyPolicy.Demand("speech",ActionOrigin.UserInterface);
      if(!Valid(text,view.Background)){
       Status="修訂內容未通過檢查，請修改或拒絕";return false;
      }
-     SafetyPolicy.SpeechAudit(view.Id,"edited");
+     SafetyPolicy.SpeechAudit(view.Id,"edited",view.Address!=null);
      CheckTime();if(pending!=view)return false;
-     pending=new SpeechDraft(view.Id,view.Candidate,desktop,text,view.Background,view.Generated,view.Deadline,checked(view.Version+1),Live);
+     pending=new SpeechDraft(view.Id,view.Candidate,desktop,text,view.Background,view.Generated,view.Deadline,checked(view.Version+1),view.Address,view.Local);
      Status="已更新，請核對新版後另按批准";saved=true;
     }catch{Clear("修訂失敗，草稿已撤銷","edit-failed");}
    }
@@ -202,7 +226,7 @@ namespace WhaleDesk {
   internal bool Reject(SpeechDraft view){
    lock(sync){
     CheckTime();
-    if(view==null||view!=pending)return false;
+    if(view==null||view!=pending||flight!=null)return false;
     Clear("已拒絕，未送出","denied");
    }
    Notify();return true;
@@ -212,7 +236,7 @@ namespace WhaleDesk {
    bool sent=false;
    lock(sync){
     CheckTime();
-    if(view==null||pending!=view||desktop!=target)return false;
+    if(view==null||pending!=view||view.Address!=null||desktop!=target)return false;
     try{
      var request=view.Request();
      // This reviewer is synchronous. The sign-off has already happened on the desktop.
@@ -232,7 +256,7 @@ namespace WhaleDesk {
      if(pending!=view)return false;
      var result=Accounting.ReportReview(now(),view.Candidate,true);
      if(result.Actions!=Accounting.Actions+1){Clear("已過期，未送出","expired");return false;}
-     SafetyPolicy.ConsumeSimulation(permit,view.Request(),stop);
+     SafetyPolicy.ConsumeSpeech(permit,view.Request(),stop);
      if(Live&&(!Current()||!Ledger.Settle(Accounting,result))){Clear("已失效","revoked");return false;}
      Accounting=result;Simulations++;
      pending=null;
@@ -252,7 +276,7 @@ namespace WhaleDesk {
   public void Dispose(){
    lock(sync){
     if(disposed)return;
-    disposed=true;enabled=false;
+    disposed=true;enabled=false;Disconnect();
     registration.Dispose();
     Clear("已關閉","closed");
    }

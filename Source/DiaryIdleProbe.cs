@@ -8,8 +8,15 @@ namespace WhaleDesk {
   public bool Chat,Draft,Model,Locked,RecentChat,ShellBusy;
   public int Jobs;
   public double? IdleMinutes;
+  internal uint? LastInputTick {get;private set;}
+  internal void NoteInput(uint tick){LastInputTick=tick;}
   public bool? FullScreen;
   public string Failure;
+  internal DiaryActivity ForApproval(){
+   var copy=(DiaryActivity)MemberwiseClone();
+   if(copy.IdleMinutes>=0&&copy.IdleMinutes<5)copy.IdleMinutes=5;
+   return copy;
+  }
   public string Busy(){
    if(Failure!=null)return Failure;
    if(Locked)return "螢幕鎖定或工作階段非使用中";
@@ -91,6 +98,7 @@ namespace WhaleDesk {
    if(value.Locked)return value;
    var input=new Input{Size=(uint)Marshal.SizeOf(typeof(Input))};
    if(GetLastInputInfo(ref input)){
+    value.NoteInput(input.Tick);
     uint ms=unchecked((uint)Environment.TickCount-input.Tick);
     if(ms<=Int32.MaxValue)value.IdleMinutes=ms/60000.0;
    }
