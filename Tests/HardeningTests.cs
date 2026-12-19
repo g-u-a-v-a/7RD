@@ -154,6 +154,31 @@ class HardeningTests {
    Received.TrySetResult(String.Format(format,args));
   }
  }
+ static async Task CodexResponses(){
+  var expired=new TaskCompletionSource<object>();
+  bool timedOut=false;
+  try{await CodexConnection.WaitForResponse(expired,CancellationToken.None,0);}
+  catch(TimeoutException){timedOut=true;}
+  Check(timedOut&&expired.Task.IsCanceled&&!expired.TrySetResult("late"),"Codex timeout rejects late reply");
+  using(var stop=new CancellationTokenSource()){
+   var pending=new TaskCompletionSource<object>();
+   var waiting=CodexConnection.WaitForResponse(pending,stop.Token,40);
+   stop.Cancel();
+   bool cancelled=false;
+   try{await waiting;}catch(OperationCanceledException error){cancelled=error.CancellationToken==stop.Token;}
+   Check(cancelled&&!pending.TrySetResult("late"),"Codex pending cancellation preserves token and rejects late reply");
+  }
+  var failed=new TaskCompletionSource<object>();
+  var fault=new IOException("fixture");
+  failed.SetException(fault);
+  bool sameError=false;
+  try{await CodexConnection.WaitForResponse(failed,CancellationToken.None,40);}
+  catch(IOException error){sameError=Object.ReferenceEquals(error,fault);}
+  Check(sameError,"Codex response fault is not a timeout");
+  var fresh=new TaskCompletionSource<object>();
+  fresh.SetResult("fresh");
+  Check((string)await CodexConnection.WaitForResponse(fresh,CancellationToken.None,40)=="fresh","independent Codex response after timeout and cancellation");
+ }
  static async Task ClosedConnection(){
   using(var connection=new CodexConnection())
   using(var stop=new CancellationTokenSource()){
@@ -309,6 +334,7 @@ class HardeningTests {
     return 0;
    }
    ClosedConnection().GetAwaiter().GetResult();
+   CodexResponses().GetAwaiter().GetResult();
    Worker();CliMetadata();Diagnostics();Registry();
    var run=Http();
    if(Task.WhenAny(run,Task.Delay(45000)).GetAwaiter().GetResult()!=run)throw new TimeoutException("Loopback fixture timed out");

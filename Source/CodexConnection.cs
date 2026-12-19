@@ -139,7 +139,22 @@ namespace WhaleDesk {
   public async Task<object> Call(string method,object parameters,CancellationToken token,int seconds=40){
    token.ThrowIfCancellationRequested();var waiter=new TaskCompletionSource<object>();string id;
    lock(gate){if(disposed||process==null)throw new IOException("Codex 連線已關閉，請重新連線。");id=(++next).ToString();pending.Add(id,waiter);}
-   try{Send(new{id=id,method=method,@params=parameters});using(var limit=CancellationTokenSource.CreateLinkedTokenSource(token)){limit.CancelAfter(TimeSpan.FromSeconds(seconds));using(limit.Token.Register(()=>waiter.TrySetCanceled())){try{return await waiter.Task;}catch(TaskCanceledException){token.ThrowIfCancellationRequested();throw new TimeoutException("Codex 回應逾時；未自動重試。");}}}}finally{lock(gate)pending.Remove(id);}
+   try{
+    Send(new{id=id,method=method,@params=parameters});
+    return await WaitForResponse(waiter,token,seconds);
+   }finally{lock(gate)pending.Remove(id);}
+  }
+  internal static async Task<object> WaitForResponse(TaskCompletionSource<object> waiter,CancellationToken token,int seconds){
+   using(var limit=CancellationTokenSource.CreateLinkedTokenSource(token)){
+    limit.CancelAfter(TimeSpan.FromSeconds(seconds));
+    using(limit.Token.Register(()=>waiter.TrySetCanceled())){
+     try{return await waiter.Task;}
+     catch(TaskCanceledException){
+      token.ThrowIfCancellationRequested();
+      throw new TimeoutException("Codex 回應逾時；未自動重試。");
+     }
+    }
+   }
   }
   void Send(object value){string line=SecureFiles.Json().Serialize(value);lock(gate){if(disposed)throw new IOException("Codex 連線已關閉。");byte[] bytes=Encoding.UTF8.GetBytes(line+"\n");process.StandardInput.BaseStream.Write(bytes,0,bytes.Length);process.StandardInput.BaseStream.Flush();}}
   void ReadLoop(){try{string line;while((line=process.StandardOutput.ReadLine())!=null){if(line.Length>8*1024*1024)throw new IOException("Codex 訊息超過上限。");Dispatch(SecureFiles.Json().DeserializeObject(line));}}catch(Exception e){Fail(new IOException("Codex 連線中斷："+SecureFiles.Clip(e.Message,180)));}finally{Fail(new IOException("Codex 工作程序已結束。"));}}
