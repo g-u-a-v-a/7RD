@@ -107,14 +107,15 @@ namespace WhaleDesk {
   static List<LmsModel> ParseModels(string value){var items=Storage.Json().Deserialize<List<LmsModel>>(value);if(items==null||items.Any(m=>m==null))throw new IOException("LM Studio 模型清單格式不正確。");return items;}
   static bool SamePath(string a,string b){return String.Equals((a??"").Replace('\\','/'),b,StringComparison.OrdinalIgnoreCase);}
   internal async Task<LocalStatus> CheckStatus(Settings settings,CancellationToken token){
+   token.ThrowIfCancellationRequested();
    try{
     var models=ParseModels(await runtime.Run(new[]{"ps","--json"},12,token));
     var state=runtime is StartupRuntime?await StartupRuntime.Probe(settings.Endpoint,settings.Model,token):
      await runtime.ApiHasModel(settings.Endpoint,settings.Model,token)?LocalStatus.Ready:LocalStatus.Offline;
     return state==LocalStatus.Ready&&!models.Any(m=>m.identifier==settings.Model)?LocalStatus.NotLoaded:state;
    }catch(OperationCanceledException){token.ThrowIfCancellationRequested();return LocalStatus.TimedOut;}
-   catch(TimeoutException){return LocalStatus.TimedOut;}
-   catch(IOException){return LocalStatus.Offline;}
+   catch(TimeoutException){token.ThrowIfCancellationRequested();return LocalStatus.TimedOut;}
+   catch(IOException){token.ThrowIfCancellationRequested();return LocalStatus.Offline;}
   }
   public async Task<bool> IsReady(Settings settings,CancellationToken token){return await CheckStatus(settings,token)==LocalStatus.Ready;}
   public async Task Prepare(Settings settings,Action<string> progress,CancellationToken token){

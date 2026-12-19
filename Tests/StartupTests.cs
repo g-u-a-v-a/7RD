@@ -8,9 +8,10 @@ using System.Threading.Tasks;
 using WhaleDesk;
 
 class FakeStartup:IStartupRuntime {
+ public Action BeforeList;
  public List<string[]> Calls=new List<string[]>();public bool Loaded,Api,Server,Missing,BackendDown,ApiNever,AfterLoadAbsent,Ambiguous;public bool CancelLoad,FailLoad;public int Port=1234,BackendStarts;public string Id=ModelStartup.Identifier,Path=ModelStartup.ModelPath,CatalogPath=ModelStartup.ModelPath,CatalogKey="qwen3.5-35b-a3b";
  public Task<string> Run(string[] args,int seconds,CancellationToken token){token.ThrowIfCancellationRequested();Calls.Add(args);string cmd=String.Join(" ",args);string result="";
-  if(cmd=="ps --json"){if(BackendDown)throw new IOException("backend down");result=Loaded?Storage.Json().Serialize(new[]{new LmsModel{identifier=Id,path=Path,type="llm"}}):"[]";}
+  if(cmd=="ps --json"){if(BeforeList!=null)BeforeList();if(BackendDown)throw new IOException("backend down");result=Loaded?Storage.Json().Serialize(new[]{new LmsModel{identifier=Id,path=Path,type="llm"}}):"[]";}
   else if(cmd=="ls --json"){var files=new List<LmsModel>();if(!Missing)files.Add(new LmsModel{path=CatalogPath,type="llm",modelKey=CatalogKey});if(Ambiguous)files.Add(new LmsModel{path="another-quant/model-Q4.gguf",type="llm",modelKey=CatalogKey});result=Storage.Json().Serialize(files);}
   else if(args[0]=="load"){if(CancelLoad)throw new OperationCanceledException();if(FailLoad)throw new IOException("load failed");Loaded=!AfterLoadAbsent;}
   else if(cmd=="server status --json")result=Storage.Json().Serialize(new LmsServer{running=Server,port=Port});
@@ -62,6 +63,19 @@ class StartupTests {
   inspect.BackendDown=false;
   Check(await status.CheckStatus(settings,CancellationToken.None)==LocalStatus.Ready,"CLI and API agreement restores readiness");
   Check(inspect.BackendStarts==0&&inspect.Calls.Count==5&&inspect.Calls.All(a=>a.SequenceEqual(new[]{"ps","--json"})),"status transitions never load a model or start the backend");
+  foreach(var fault in new Exception[]{new TimeoutException(),new OperationCanceledException(),new IOException()}){
+   inspect.BeforeList=()=>{throw fault;};
+   var expected=fault is IOException?LocalStatus.Offline:LocalStatus.TimedOut;
+   Check(await status.CheckStatus(settings,CancellationToken.None)==expected,"CLI classification without caller cancellation: "+fault.GetType().Name);
+   using(var caller=new CancellationTokenSource()){
+    inspect.BeforeList=()=>{caller.Cancel();throw fault;};
+    bool callerCancelled=false;
+    try{await status.CheckStatus(settings,caller.Token);}
+    catch(OperationCanceledException error){callerCancelled=error.CancellationToken==caller.Token;}
+    Check(callerCancelled,"caller cancellation preserved alongside "+fault.GetType().Name);
+   }
+  }
+  inspect.BeforeList=null;
   string exe=System.Reflection.Assembly.GetExecutingAssembly().Location;string[] literals={"中文 空白", "a\"b", "C:\\folder with spaces\\", "$() & echo never-executed", "", "slashes\\\"quoted"};string output=await StartupRuntime.RunProcess(exe,new[]{"--echo"}.Concat(literals).ToArray(),5,CancellationToken.None);Check(Storage.Json().Deserialize<string[]>(output).SequenceEqual(literals),"Real process arguments preserve Unicode, spaces, quotes, trailing slashes and shell metacharacters");
   bool nonzero=false;try{await StartupRuntime.RunProcess(exe,new[]{"--fail"},5,CancellationToken.None);}catch(IOException e){nonzero=e.Message.Contains("expected child failure");}Check(nonzero,"Nonzero child exit surfaces stderr");
   bool timedOut=false;try{await StartupRuntime.RunProcess(exe,new[]{"--sleep"},1,CancellationToken.None);}catch(TimeoutException){timedOut=true;}Check(timedOut,"Child timeout terminates the startup command and returns");
