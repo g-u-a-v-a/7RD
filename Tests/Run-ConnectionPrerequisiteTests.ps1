@@ -23,11 +23,19 @@ foreach($suite in 'StartupTests','CodexTests','HardeningTests','DesktopBehaviorT
  if($suite -eq 'DesktopDiagnosticsTests'){$options.DiagnosticsOnly=$true}
  $result=& $script @options
  if($result -ne "SKIP: $suite fixture"){throw "Missing skip for $suite"}
- if($options.Count -and (Get-Content -LiteralPath (Join-Path $work "$suite.txt")) -ne $result){throw "Wrong report for $suite"}
+ if($options.Count){
+  $report=Join-Path $work "$suite.txt"
+  if([IO.File]::ReadAllText($report).TrimEnd() -ne $result){throw "Wrong report for $suite"}
+  Set-Content -LiteralPath $report -Value 'PASS: stale' -Encoding UTF8
+ }
  Write-Output "PASS $suite skip"
  try{& $script @options -RequireComplete | Out-Null;throw 'Strict mode returned'}
  catch{if($_.Exception.Message -ne "Incomplete test suite: $suite"){throw}}
  Write-Output "PASS $suite strict"
+ if($options.Count){
+  if([IO.File]::ReadAllText($report).TrimEnd() -ne $result){throw "Stale report after strict failure for $suite"}
+  Write-Output "PASS $suite strict skip replaces stale report"
+ }
 }
 if([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT){
  $previousTemp=$env:TEMP
@@ -38,6 +46,9 @@ if([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT){
   foreach($suite in 'Startup','Codex','DesktopBehavior'){
    $result=& (Join-Path $work "Run-${suite}Tests.ps1") -ReportInWorkDirectory
    if($result -ne "SKIP: ${suite}Tests fixture"){throw "Missing TEMP fallback for $suite"}
+   $folder=if($suite -eq 'DesktopBehavior'){'SundayDesktopTests'}else{"Sunday${suite}Tests"}
+   $fallback=Join-Path (Join-Path $work $folder) "${suite}Tests.txt"
+   if([IO.File]::ReadAllText($fallback).TrimEnd() -ne $result){throw "Wrong fallback report for $suite"}
    Write-Output "PASS $suite default directory without TEMP"
   }
  }finally{
