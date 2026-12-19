@@ -40,3 +40,7 @@
 | Run-StartupTests.ps1 | 30 | 0 |
 | Run-TaskEngineTests.ps1 | 77 | 0 |
 | Run-Tests.ps1 | 114 | 1 |
+
+## 後續回歸
+
+在 `8f68cb6` 的乾淨副本重跑 26 支，全部回傳 0，共 1,383 項通過。未重跑上述四支受限腳本及需獨立 Edge 設定檔權限的 GoogleSearch。相較 E，DesktopBehavior 從 7 項增至 10 項，Hardening 從 52 項增至 85 項，其餘通過數相同。後續僅增加 Hardening 測試，在 `d441821` 與 `20af3ce` 分別通過 88 與 94 項。跨輪次數字不可直接相加。
