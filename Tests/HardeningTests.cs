@@ -155,6 +155,13 @@ class HardeningTests {
   Check(denied.Contains("無法讀取檔案資訊")&&!denied.Contains("fixture-secret"),"access error does not reveal exception details");
  }
  static void Diagnostics(){
+  const string secret="https://example.invalid/private?token=fixture";
+  Check(ManualDiagnostics.StartupFailure(new IOException(secret))=="FAILED IO","startup IO failure omits paths and exception message");
+  Check(ManualDiagnostics.StartupFailure(new TimeoutException(secret))=="FAILED timeout","startup timeout only logs category");
+  Check(ManualDiagnostics.StartupFailure(new UnauthorizedAccessException(secret))=="FAILED access","startup access error only logs category");
+  Check(ManualDiagnostics.StartupFailure(new System.Net.Http.HttpRequestException(secret))=="FAILED connection","startup HTTP error omits URL");
+  Check(ManualDiagnostics.StartupFailure(new Exception(secret))=="FAILED other","unrecognized startup exception uses fixed fallback");
+  Check(ManualDiagnostics.KnownModel(secret)==null&&ManualDiagnostics.KnownModel(ModelStartup.Identifier)==ModelStartup.Identifier,"startup logs retain only built-in model names");
   string shared=ManualDiagnostics.Summary(ModelStartup.ExecutorIdentifier,LoadState.Loaded);
   Check(shared.Contains("Sunday  v")&&shared.Contains(".NET Framework")&&shared.Contains("Windows  ")&&shared.Contains(ModelStartup.ExecutorIdentifier)&&shared.Contains("已載入"),"shareable system versions and known model");
   Check(ManualDiagnostics.Summary("private\nhttps://example.invalid/token",LoadState.Unknown)==ManualDiagnostics.Summary("diary",LoadState.Unknown),"all custom identifiers omitted from copy");

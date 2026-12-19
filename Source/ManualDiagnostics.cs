@@ -66,8 +66,18 @@ namespace WhaleDesk {
     +"\n.NET Framework  "+framework+"  CLR "+Environment.Version+"\nWindows  "+windows;
   }
   // Construct the shareable text from trusted fields only. Never redact a full report after the fact.
+  internal static string KnownModel(string model){
+   return model==ModelStartup.Identifier||model==ModelStartup.ExecutorIdentifier?model:null;
+  }
+  internal static string StartupFailure(Exception error){
+   if(error is TimeoutException)return "FAILED timeout";
+   if(error is UnauthorizedAccessException)return "FAILED access";
+   if(error is HttpRequestException)return "FAILED connection";
+   if(error is System.IO.IOException)return "FAILED IO";
+   return "FAILED other";
+  }
   internal static string Summary(string model,LoadState state){
-   string name=model==ModelStartup.Identifier||model==ModelStartup.ExecutorIdentifier?model:"（自訂或未設定，已隱藏）";
+   string name=KnownModel(model)??"（自訂或未設定，已隱藏）";
    string label;
    switch(state){
     case LoadState.Loaded:label="已載入";break;
