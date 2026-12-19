@@ -131,7 +131,16 @@ namespace WhaleDesk {
    if(loaded==null){
     token.ThrowIfCancellationRequested();
     progress("正在啟動 LM Studio");await runtime.StartBackend(token);
-    for(int i=0;i<20&&loaded==null;i++){token.ThrowIfCancellationRequested();try{loaded=ParseModels(await runtime.Run(new[]{"ps","--json"},5,token));}catch(OperationCanceledException){throw;}catch{if(i==19)throw new IOException("LM Studio 尚未就緒，請開啟 LM Studio 後按「重新連線」。");}if(loaded==null)await runtime.Delay(1000,token);}
+    for(int i=0;i<20&&loaded==null;i++){
+     token.ThrowIfCancellationRequested();
+     try{loaded=ParseModels(await runtime.Run(new[]{"ps","--json"},5,token));}
+     catch(OperationCanceledException){throw;}
+     catch(Exception){
+      token.ThrowIfCancellationRequested();
+      if(i==19)throw new IOException("LM Studio 尚未就緒，請開啟 LM Studio 後按「重新連線」。");
+     }
+     if(loaded==null)await runtime.Delay(1000,token);
+    }
    }
    token.ThrowIfCancellationRequested();var selected=loaded.FirstOrDefault(m=>m.identifier==id);
    if(selected==null){
