@@ -37,6 +37,22 @@ class StartupTests {
   Check(cold.Loaded&&cold.Api&&stages.Last()=="模型已就緒，可以聊天","Cold start loads model then starts API and reports ready");
   var load=cold.Calls.Single(c=>c[0]=="load");Check(load.SequenceEqual(new[]{"load","qwen3.5-35b-a3b","--identifier",ModelStartup.Identifier,"--context-length","4096","--parallel","1","--gpu","0.35","--yes"}),"Catalog-verified Q3 file and key, alias, 4096 context, parallel 1, GPU 0.35");
   var small=new FakeStartup{Id=ModelStartup.ExecutorIdentifier,Path=ModelStartup.ExecutorPath,CatalogPath=ModelStartup.ExecutorPath,CatalogKey="qwen3.5-9b"};var nine=new Settings{Model=ModelStartup.ExecutorIdentifier};await new ModelStartup(small).Prepare(nine,s=>{},CancellationToken.None);Check(small.Calls.Single(c=>c[0]=="load").SequenceEqual(new[]{"load","qwen3.5-9b","--identifier",ModelStartup.ExecutorIdentifier,"--context-length","8192","--parallel","1","--gpu","0.75","--yes"}),"9B profile verifies Q4 file and loads 8192 context at GPU 0.75");Check(new Settings().Model==ModelStartup.ExecutorIdentifier,"New installs default to local 9B executor");
+  foreach(var profile in new[]{settings,nine}){
+   string expected=profile==nine?ModelStartup.ExecutorPath:ModelStartup.ModelPath;
+   string equivalent=expected.Replace('/','\\').ToUpperInvariant();
+   var existing=new FakeStartup{Id=profile.Model,Path=equivalent,Loaded=true,Api=true};
+   await new ModelStartup(existing).Prepare(profile,s=>{},CancellationToken.None);
+   Check(existing.Calls.Count==1&&existing.ApiCalls==1,"equivalent slash and case variations reuse the built-in file: "+profile.Model);
+   existing.Id="fixture-alias";
+   Check(await Fails(existing,profile)&&existing.Calls.Count==2&&existing.ApiCalls==1,"alternate alias prevents duplicate load after path normalization: "+profile.Model);
+   foreach(var otherPath in new[]{null,"",expected+".backup",expected+" "}){
+    var mismatch=new FakeStartup{Id=profile.Model,Path=otherPath,Loaded=true,Api=true};
+    Check(await Fails(mismatch,profile)&&mismatch.ApiCalls==0&&mismatch.Calls.Count==1&&!mismatch.Did("load"),"built-in preparation rejects a missing or changed path before service checks: "+profile.Model+" length "+(otherPath==null?-1:otherPath.Length));
+   }
+  }
+  var named=new FakeStartup{Id="fixture-custom",Path="fixture/model.gguf",Loaded=true,Api=true};
+  await new ModelStartup(named).Prepare(new Settings{Model=named.Id},s=>{},CancellationToken.None);
+  Check(named.Calls.Count==1&&named.ApiCalls==1&&!named.Did("load"),"preloaded custom identifiers do not require a built-in file path");
   var wrongNine=new FakeStartup{Loaded=true,Id=ModelStartup.ExecutorIdentifier,Path=ModelStartup.ModelPath};Check(await Fails(wrongNine,nine)&&!wrongNine.Did("load"),"9B alias cannot point to 35B or another model");
   var missingNine=new FakeStartup();Check(await Fails(missingNine,nine)&&!missingNine.Did("load"),"9B startup never guesses 35B catalog entry");
   Check(cold.Calls.Any(c=>c.SequenceEqual(new[]{"server","start","--bind","127.0.0.1","--port","1234"})),"API startup binds localhost only");
