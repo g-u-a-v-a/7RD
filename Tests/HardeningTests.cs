@@ -115,6 +115,27 @@ class HardeningTests {
   catch(OperationCanceledException){caller=true;}
   Check(caller,"explicit cancellation is not timeout");
  }
+ sealed class WarningCapture:System.Diagnostics.TraceListener {
+  internal readonly TaskCompletionSource<string> Received=new TaskCompletionSource<string>();
+  public override void Write(string message){}
+  public override void WriteLine(string message){Received.TrySetResult(message);}
+  public override void TraceEvent(System.Diagnostics.TraceEventCache cache,string source,System.Diagnostics.TraceEventType type,int id,string format,params object[] args){
+   Received.TrySetResult(String.Format(format,args));
+  }
+ }
+ static void Worker(){
+  using(var listener=new WarningCapture()){
+   var source=new TaskCompletionSource<int>();
+   System.Diagnostics.Trace.Listeners.Add(listener);
+   try{
+    ConnectionWorker.Observe(source.Task,"fixture");
+    Check(!source.Task.IsCompleted&&!listener.Received.Task.IsCompleted,"observation returns without blocking the pending reply");
+    source.SetException(new IOException("fixture-secret https://example.invalid/private"));
+    Check(listener.Received.Task.Wait(5000),"worker fault observed within deadline");
+    Check(listener.Received.Task.Result=="fixture: IOException","trace contains only worker label and exception type");
+   }finally{System.Diagnostics.Trace.Listeners.Remove(listener);}
+  }
+ }
  static void Diagnostics(){
   string shared=ManualDiagnostics.Summary(ModelStartup.ExecutorIdentifier,LoadState.Loaded);
   Check(shared.Contains("Sunday  v")&&shared.Contains(".NET Framework")&&shared.Contains("Windows  ")&&shared.Contains(ModelStartup.ExecutorIdentifier)&&shared.Contains("已載入"),"shareable system versions and known model");
@@ -149,7 +170,7 @@ class HardeningTests {
     Check(cli!=null&&File.Exists(cli)&&CodexConnection.SignedCli(cli),"installed signed CLI "+CodexConnection.NativeArchitecture());
     return 0;
    }
-   Diagnostics();Registry();
+   Worker();Diagnostics();Registry();
    var run=Http();
    if(Task.WhenAny(run,Task.Delay(45000)).GetAwaiter().GetResult()!=run)throw new TimeoutException("Loopback fixture timed out");
    run.GetAwaiter().GetResult();return 0;
