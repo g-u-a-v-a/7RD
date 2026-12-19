@@ -9,6 +9,8 @@ using WhaleDesk;
 
 class FakeStartup:IStartupRuntime {
  public Action BeforeList;
+ public int ApiCalls,ReadyOnCall;
+ public readonly List<int> Delays=new List<int>();
  public List<string[]> Calls=new List<string[]>();public bool Loaded,Api,Server,Missing,BackendDown,ApiNever,AfterLoadAbsent,Ambiguous;public bool CancelLoad,FailLoad;public int Port=1234,BackendStarts;public string Id=ModelStartup.Identifier,Path=ModelStartup.ModelPath,CatalogPath=ModelStartup.ModelPath,CatalogKey="qwen3.5-35b-a3b";
  public Task<string> Run(string[] args,int seconds,CancellationToken token){token.ThrowIfCancellationRequested();Calls.Add(args);string cmd=String.Join(" ",args);string result="";
   if(cmd=="ps --json"){if(BeforeList!=null)BeforeList();if(BackendDown)throw new IOException("backend down");result=Loaded?Storage.Json().Serialize(new[]{new LmsModel{identifier=Id,path=Path,type="llm"}}):"[]";}
@@ -20,8 +22,8 @@ class FakeStartup:IStartupRuntime {
   return Task.FromResult(result);
  }
  public Task StartBackend(CancellationToken token){token.ThrowIfCancellationRequested();BackendStarts++;BackendDown=false;return Task.FromResult(true);}
- public Task<bool> ApiHasModel(string endpoint,string id,CancellationToken token){token.ThrowIfCancellationRequested();return Task.FromResult(Api&&!ApiNever);}
- public Task Delay(int ms,CancellationToken token){token.ThrowIfCancellationRequested();return Task.FromResult(true);}
+ public Task<bool> ApiHasModel(string endpoint,string id,CancellationToken token){token.ThrowIfCancellationRequested();ApiCalls++;return Task.FromResult(!ApiNever&&(Api||(ReadyOnCall>0&&ApiCalls>=ReadyOnCall)));}
+ public Task Delay(int ms,CancellationToken token){token.ThrowIfCancellationRequested();Delays.Add(ms);return Task.FromResult(true);}
  public bool Did(string prefix){return Calls.Any(c=>String.Join(" ",c).StartsWith(prefix,StringComparison.Ordinal));}
 }
 class StartupTests {
@@ -44,6 +46,10 @@ class StartupTests {
   var custom=new FakeStartup();Check(await Fails(custom,new Settings{Model="some-other-model"})&&!custom.Did("load"),"Unknown configured model does not silently load Qwen under wrong identity");
   var port=new FakeStartup{Loaded=true,Server=true,Port=9999};Check(await Fails(port,settings)&&!port.Did("server start"),"Different running server port is reported without stopping/rebinding it");
   var unreachable=new FakeStartup{Loaded=true,Server=true,ApiNever=true};Check(await Fails(unreachable,settings),"Failed API verification is not reported ready");
+  Check(unreachable.ApiCalls==11&&unreachable.Delays.SequenceEqual(Enumerable.Repeat(500,9)),"10 verification attempts wait only between probes");
+  var lastChance=new FakeStartup{Loaded=true,Server=true,ReadyOnCall=11};
+  await new ModelStartup(lastChance).Prepare(settings,s=>{},CancellationToken.None);
+  Check(lastChance.ApiCalls==11&&lastChance.Delays.Count==9&&!lastChance.Did("server start"),"final verification can succeed without restarting an existing server");
   var absent=new FakeStartup{AfterLoadAbsent=true};Check(await Fails(absent,settings)&&!absent.Did("server start"),"CLI success without loaded instance is not reported ready");
   var backend=new FakeStartup{BackendDown=true};await new ModelStartup(backend).Prepare(settings,s=>{},CancellationToken.None);Check(backend.BackendStarts==1&&backend.Loaded,"Stopped backend is started and rechecked before model load");
   var cancelled=new FakeStartup();using(var cts=new CancellationTokenSource()){cts.Cancel();bool caught=false;try{await new ModelStartup(cancelled).Prepare(settings,s=>{},cts.Token);}catch(OperationCanceledException){caught=true;}Check(caught&&cancelled.Calls.Count==0,"Pre-cancelled startup performs no CLI operations");}

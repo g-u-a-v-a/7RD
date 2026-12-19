@@ -149,7 +149,14 @@ namespace WhaleDesk {
     var status=Storage.Json().Deserialize<LmsServer>(await runtime.Run(new[]{"server","status","--json"},12,token));if(status==null)throw new IOException("無法確認本機服務狀態。");
     if(!status.running){progress("正在啟動本機 API");await runtime.Run(new[]{"server","start","--bind","127.0.0.1","--port",uri.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)},30,token);}
     else if(status.port!=uri.Port)throw new IOException("LM Studio 目前使用連接埠 "+status.port+"，請在設定修改服務位址。");
-    bool ready=false;for(int i=0;i<10;i++){token.ThrowIfCancellationRequested();if(await runtime.ApiHasModel(endpoint,id,token)){ready=true;break;}await runtime.Delay(500,token);}if(!ready)throw new IOException("模型已載入，但 API 尚未可用。請檢查 LM Studio 的服務位址或驗證設定，再按「重新連線」。");
+    bool ready=false;
+    for(int i=0;i<10;i++){
+     if(i>0)await runtime.Delay(500,token);
+     token.ThrowIfCancellationRequested();
+     if(await runtime.ApiHasModel(endpoint,id,token)){ready=true;break;}
+    }
+    token.ThrowIfCancellationRequested();
+    if(!ready)throw new IOException("模型已載入，但 API 尚未可用。請檢查 LM Studio 的服務位址或驗證設定，再按「重新連線」。");
    }
    token.ThrowIfCancellationRequested();progress("模型已就緒，可以聊天");
   }
