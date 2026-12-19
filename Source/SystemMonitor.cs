@@ -56,6 +56,12 @@ namespace WhaleDesk {
   internal string DiskText{get{return Valid?"剩餘 "+(available/1073741824.0).ToString("0.0")+" GB":"無法讀取";}}
  }
  internal static class MonitorSamples {
+  internal static string Failure(Exception error){
+   if(error is UnauthorizedAccessException||error is System.Security.SecurityException)return "監控權限不足，將自動重試";
+   if(error is TimeoutException||error is OperationCanceledException)return "監控更新中斷，將自動重試";
+   if(error is IOException)return "無法讀取監控資料，將自動重試";
+   return "監控更新失敗，將自動重試";
+  }
   static bool Valid(double value){return value>=0&&!Double.IsInfinity(value);}
   internal static double Cpu(Func<double> read){
    try{
@@ -160,7 +166,7 @@ namespace WhaleDesk {
     diskText.Text=data.Disk.DiskText;diskBar.Value=data.Disk.Percent;
     string model=StartupRuntime.Label(await StartupRuntime.Probe(settings.Endpoint,settings.Model,System.Threading.CancellationToken.None),settings.Model);
     if(active)details.Text=model+"\n檔案索引 "+tools.Index.Count+" 筆 · 新檔 "+tools.Index.NewCount+" 筆\nSunday使用 "+data.AppMemory.ToString("0")+" MB · 每約 2 秒更新\nGPU 顯示最忙引擎；專用記憶體合計所有介面卡。";
-   }catch(Exception e){if(active)details.Text="監控更新失敗："+e.Message;}finally{busy=false;}}
+   }catch(Exception e){if(active)details.Text=MonitorSamples.Failure(e);}finally{busy=false;}}
   public void DisposeCounters(){active=false;timer.Stop();lifetime.Close();}
   void ReleaseCounters(){CounterLifetime.Release(new[]{cpu}.Concat(gpu).Concat(vram));}
  }

@@ -252,6 +252,10 @@ class HardeningTests {
   Check(immediate==1,"idle monitor releases immediately and only once");
  }
  static void Capacity(){
+  Check(MonitorSamples.Failure(new UnauthorizedAccessException("fixture-secret"))=="監控權限不足，將自動重試"&&MonitorSamples.Failure(new System.Security.SecurityException())=="監控權限不足，將自動重試","monitor permission failures use a fixed label");
+  Check(MonitorSamples.Failure(new TimeoutException())=="監控更新中斷，將自動重試"&&MonitorSamples.Failure(new TaskCanceledException())=="監控更新中斷，將自動重試","interrupted monitor refresh uses a fixed label");
+  Check(MonitorSamples.Failure(new UnreadableMessage())=="無法讀取監控資料，將自動重試","monitor IO label never evaluates an exception message");
+  Check(MonitorSamples.Failure(new Exception("fixture-secret"))=="監控更新失敗，將自動重試","unexpected monitor failures do not disclose details");
   var points=new System.Collections.Generic.Queue<double>();
   bool primed=false;
   Check(MonitorSamples.Cpu(()=>Double.NaN)==-1&&MonitorSamples.Cpu(()=>Double.PositiveInfinity)==-1&&MonitorSamples.Cpu(()=>-3)==-1,"invalid CPU readings cannot reach the chart");
