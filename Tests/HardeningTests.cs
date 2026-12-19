@@ -504,6 +504,17 @@ class HardeningTests {
   public override string Message{get{throw new InvalidOperationException("unexpected exception message access");}}
  }
  static void Diagnostics(){
+  const string endpoint="http://127.0.0.1:23456";
+  foreach(string badAddress in new[]{null,"","http://example.invalid/private","http://localhost:1234/?fixture-secret"}){
+   Check(ManualDiagnostics.CatalogFailure(badAddress,new UnreadableMessage())=="請使用本機位址，例如 http://127.0.0.1:1234","invalid catalog address shows a fixed local example");
+  }
+  foreach(var error in new Exception[]{new TimeoutException("fixture-secret"),new TaskCanceledException("fixture-secret")})
+   Check(ManualDiagnostics.CatalogFailure(endpoint,error)=="取得模型清單逾時，請稍後再試。","catalog deadline label: "+error.GetType().Name);
+  foreach(var error in new Exception[]{new System.Net.Http.HttpRequestException("fixture-secret"),new UnreadableMessage()})
+   Check(ManualDiagnostics.CatalogFailure(endpoint,error)=="無法取得模型清單，請確認 LM Studio 服務與連接埠。","catalog transport label: "+error.GetType().Name);
+  foreach(var error in new Exception[]{new ArgumentException(),new InvalidOperationException(),new InvalidCastException(),new System.Collections.Generic.KeyNotFoundException()})
+   Check(ManualDiagnostics.CatalogFailure(endpoint,error)=="模型清單格式異常，請確認服務位址與版本。","catalog format label: "+error.GetType().Name);
+  Check(ManualDiagnostics.CatalogFailure(endpoint,new Exception("fixture-secret"))=="無法取得模型清單，請稍後再試。","unknown catalog failure omits exception and endpoint");
   const string secret="https://example.invalid/private?token=fixture";
   Check(ManualDiagnostics.StartupFailure(new IOException(secret))=="FAILED IO","startup IO failure omits paths and exception message");
   Check(ManualDiagnostics.StartupFailure(new TimeoutException(secret))=="FAILED timeout","startup timeout only logs category");

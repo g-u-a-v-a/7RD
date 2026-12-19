@@ -288,7 +288,17 @@ namespace WhaleDesk {
     }finally{details.IsEnabled=true;}
    };
    row.Children.Add(details);p.Children.Add(row);p.Children.Add(info);
-   check.Click+=async(s,e)=>{try{var list=await client.Models(address.Text);string selected=model.Text;model.ItemsSource=list;model.Text=list.Contains(selected)?selected:list.FirstOrDefault();info.Text=list.Count+" 個模型可選。";diagnostics.Record("設定測試已連線 · "+info.Text,DateTime.Now);}catch(Exception ex){diagnostics.Record("設定測試無法取得模型清單",DateTime.Now);info.Text="無法連線："+ex.Message;}};
+   check.Click+=async(s,e)=>{
+    string endpoint=address.Text;
+    try{
+     var list=await client.Models(endpoint);
+     string selected=model.Text;model.ItemsSource=list;model.Text=list.Contains(selected)?selected:list.FirstOrDefault();
+     info.Text=list.Count+" 個模型可選。";diagnostics.Record("設定測試已連線 · "+info.Text,DateTime.Now);
+    }catch(Exception ex){
+     diagnostics.Record("設定測試無法取得模型清單",DateTime.Now);
+     info.Text=ManualDiagnostics.CatalogFailure(endpoint,ex);
+    }
+   };
    Action saveValues=()=>{string endpoint=LocalClient.Base(address.Text);if(String.IsNullOrWhiteSpace(model.Text))throw new Exception("請填入模型名稱。");host.Settings.Endpoint=endpoint;host.Settings.Model=model.Text.Trim();host.Settings.AutoStartModel=auto.IsChecked==true;Storage.SaveSettings(host.Settings);WindowsStartup.SetEnabled(login.IsChecked==true);};
    start.Click+=async(s,e)=>{try{saveValues();w.Close();await PrepareConnection();}catch(Exception ex){info.Text=ex.Message;}};
    var save=new Button{Content="儲存設定",Padding=new Thickness(12,8,12,8),HorizontalAlignment=HorizontalAlignment.Right};p.Children.Add(save);save.Click+=async(s,e)=>{try{saveValues();w.Close();if(host.Settings.AutoStartModel)await PrepareConnection();else await Check();}catch(Exception ex){info.Text=ex.Message;}};

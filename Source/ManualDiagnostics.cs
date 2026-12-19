@@ -94,6 +94,16 @@ namespace WhaleDesk {
   internal static string KnownModel(string model){
    return model==ModelStartup.Identifier||model==ModelStartup.ExecutorIdentifier?model:null;
   }
+  internal static string CatalogFailure(string endpoint,Exception error){
+   // Reuse the local address validator without displaying any user-supplied URL.
+   try{LocalClient.Base(endpoint);}
+   catch(Exception){return "請使用本機位址，例如 http://127.0.0.1:1234";}
+   if(error is TimeoutException||error is OperationCanceledException)return "取得模型清單逾時，請稍後再試。";
+   if(error is HttpRequestException||error is System.IO.IOException)return "無法取得模型清單，請確認 LM Studio 服務與連接埠。";
+   if(error is ArgumentException||error is InvalidOperationException||error is InvalidCastException||error is KeyNotFoundException)
+    return "模型清單格式異常，請確認服務位址與版本。";
+   return "無法取得模型清單，請稍後再試。";
+  }
   internal static string StartupFailure(Exception error){
    if(error is TimeoutException)return "FAILED timeout";
    if(error is UnauthorizedAccessException)return "FAILED access";
