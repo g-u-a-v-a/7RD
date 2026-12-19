@@ -416,8 +416,11 @@ namespace WhaleDesk {
     timeout.CancelAfter(90000);
     try{
      if(text=="!狀態"||text.Equals("!status",StringComparison.OrdinalIgnoreCase)){
-      var ok=await new StartupRuntime().ApiHasModel(local.Endpoint,local.Model,timeout.Token);
-      return "Sunday 已連線。"+(ok?"LM Studio 已列出指定的 Qwen。":"目前找不到指定的 Qwen，請檢查 LM Studio。");
+      var state=await StartupRuntime.Probe(local.Endpoint,local.Model,timeout.Token);
+      if(state==LocalStatus.Ready)return "Sunday 已連線。LM Studio 已列出指定的 Qwen。";
+      if(state==LocalStatus.Offline)return "LM Studio 尚未連線，請檢查本機服務。";
+      if(state==LocalStatus.TimedOut)return "LM Studio 回應逾時，請稍後再試。";
+      return state==LocalStatus.NotLoaded?"LM Studio 已連線，但找不到指定的 Qwen。":"LM Studio API 回應異常。";
      }
      var context=new List<object>{new{role="system",content=ChatPrompt()}};
      memory.AddContext(context,chatId==null);

@@ -1,0 +1,83 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+using System.Threading.Tasks;
+using WhaleDesk;
+
+class HardeningTests {
+ static void Check(bool ok,string name){
+  if(!ok)throw new Exception(name);
+  Console.WriteLine("PASS "+name);
+ }
+ static string Key(string version,string arch,string publisher="abcdef0123456"){
+  return "OpenAI.Codex_"+version+"_"+arch+"__"+publisher;
+ }
+ static void Registry(){
+  var x=Key("26.9.0.0","x64");
+  var newer=Key("26.10.0.0","x64","different1234");
+  var arm=Key("26.11.0.0","arm64");
+  var neutral=Key("24.0.0.0","neutral");
+  var small=Key("25.0.0.0","x86");
+  var all=new[]{null,"",x,newer,arm,small,neutral,x.ToLowerInvariant()};
+  Check(CodexConnection.PackageNames(all,"AMD64").SequenceEqual(new[]{newer,x,neutral,small}),"numeric versions and alternative publishers");
+  Check(CodexConnection.PackageNames(all,"ARM64").SequenceEqual(new[]{arm,neutral,newer,x,small}),"ARM64 native first");
+  Check(CodexConnection.PackageNames(all,"x86").SequenceEqual(new[]{small,neutral}),"x86 excludes incompatible binaries");
+  Check(CodexConnection.PackageNames(all,"unknown").Single()==neutral,"unknown native architecture");
+  Check(!CodexConnection.PackageNames(null,"x64").Any(),"missing registry");
+  var malformed=new[]{x+"\n",x+@"\..\other",x+".tmp","X"+x,x.Replace("OpenAI.","OpenAIx"),Key("1.2.3","x64"),
+   Key("1.65536.0.0","x64"),Key("1.2.3.4.5","x64"),Key("1.2.3.4","anything"),Key("1.2.3.4","x64","short"),
+   Key("1.2.3.4","x64","path/abcdefgh"),x.Replace("__","_asset_"),x.Replace("Codex","Tools")};
+  foreach(string value in malformed)Check(!CodexConnection.PackageNames(new[]{value},"x64").Any(),"reject malformed package "+Array.IndexOf(malformed,value));
+  Check(!CodexConnection.SignedCli(typeof(HardeningTests).Assembly.Location),"reject unsigned binary");
+ }
+ static async Task Http(){
+  var server=new TcpListener(IPAddress.Loopback,0);server.Start();
+  var url="http://127.0.0.1:"+((IPEndPoint)server.LocalEndpoint).Port;
+  try{
+   foreach(var status in new[]{LocalStatus.Ready,LocalStatus.NotLoaded,LocalStatus.Invalid}){
+    var serve=DiarySummaryTests.Serve(server,status==LocalStatus.Ready?"{\"data\":[{\"id\":\"qwen\"}]}":status==LocalStatus.NotLoaded?"{\"data\":[]}":"{}");
+    Check(await StartupRuntime.Probe(url,"qwen",CancellationToken.None)==status,"loopback "+status);
+    await serve;
+   }
+   var timeout=StartupRuntime.Probe(url,"qwen",CancellationToken.None,150);
+   using(var wait=await server.AcceptTcpClientAsync()){
+    Check(await timeout==LocalStatus.TimedOut,"silent HTTP server times out");
+   }
+   using(var stop=new CancellationTokenSource()){
+    var p=StartupRuntime.Probe(url,"qwen",stop.Token);
+    using(var wait=await server.AcceptTcpClientAsync()){
+     stop.Cancel();bool cancelled=false;
+     try{await p;}catch(OperationCanceledException){cancelled=true;}
+     Check(cancelled,"caller cancellation preserved");
+    }
+   }
+  }finally{server.Stop();}
+  var offline=await StartupRuntime.Probe(url,"qwen",CancellationToken.None,12000);
+  Check(offline==LocalStatus.Offline,"offline API "+offline);
+  Check(StartupRuntime.Label(LocalStatus.Offline,"qwen").Contains("尚未連線"),"offline status");
+  Check(StartupRuntime.Label(LocalStatus.NotLoaded,"qwen").Contains("尚未就緒"),"connected but not loaded");
+  Check(StartupRuntime.Label(LocalStatus.TimedOut,"qwen").Contains("逾時"),"timeout status");
+  var task=new TaskCompletionSource<string>();task.SetCanceled();
+  bool translated=false;
+  try{await LocalClient.WithModelTimeout(task.Task,CancellationToken.None);}
+  catch(TimeoutException ex){translated=ex.InnerException is TaskCanceledException&&ex.Message.Contains("LM Studio");}
+  Check(translated,"TaskCanceledException timeout");
+  bool caller=false;
+  try{await LocalClient.WithModelTimeout(task.Task,new CancellationToken(true));}
+  catch(OperationCanceledException){caller=true;}
+  Check(caller,"explicit cancellation is not timeout");
+ }
+ static int Main(string[] args){
+  try{
+   if(args.Contains("--installed")){
+    var cli=CodexConnection.InstalledCli();
+    Check(cli!=null&&File.Exists(cli)&&CodexConnection.SignedCli(cli),"installed signed CLI "+CodexConnection.NativeArchitecture());
+    return 0;
+   }
+   Registry();Http().GetAwaiter().GetResult();return 0;
+  }catch(Exception e){Console.Error.WriteLine(e);return 1;}
+ }
+}

@@ -64,8 +64,15 @@ namespace WhaleDesk {
  }
  public partial class LocalClient {
   public static string Base(string address){Uri uri;if(!Uri.TryCreate(address,UriKind.Absolute,out uri)||uri.Scheme!="http"||!uri.IsLoopback||!String.IsNullOrEmpty(uri.UserInfo)||!String.IsNullOrEmpty(uri.Query)||!String.IsNullOrEmpty(uri.Fragment)||uri.AbsolutePath!="/")throw new Exception("請使用本機位址，例如 http://127.0.0.1:1234");return uri.GetLeftPart(UriPartial.Authority);}
+  internal static async Task<T> WithModelTimeout<T>(Task<T> request,CancellationToken caller){
+   try{return await request;}
+   catch(OperationCanceledException ex){
+    caller.ThrowIfCancellationRequested();
+    throw new TimeoutException("LM Studio 本機服務回應逾時，請確認服務狀態後再試。",ex);
+   }
+  }
   public async Task<List<string>> Models(string endpoint){
-   using(var h=new HttpClient(new HttpClientHandler{UseProxy=false})){h.Timeout=TimeSpan.FromSeconds(5);string s=await h.GetStringAsync(Base(endpoint)+"/v1/models");var d=Storage.Json().Deserialize<Dictionary<string,object>>(s);var models=new List<string>();
+   using(var h=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false})){h.Timeout=TimeSpan.FromSeconds(5);string s=await WithModelTimeout(h.GetStringAsync(Base(endpoint)+"/v1/models"),CancellationToken.None);var d=Storage.Json().Deserialize<Dictionary<string,object>>(s);var models=new List<string>();
     foreach(var item in (IList)d["data"]){var m=(Dictionary<string,object>)item;models.Add(Convert.ToString(m["id"]));}return models;
    }
   }
@@ -133,7 +140,8 @@ namespace WhaleDesk {
      }
     }
    }
-   }catch(HttpRequestException ex){token.ThrowIfCancellationRequested();throw new IOException("無法連線 LM Studio（"+Base(settings.Endpoint)+"）。請確認 LM Studio 的本機 API 服務已啟動，再按「重新連線」。",ex);}
+   }catch(TaskCanceledException ex){token.ThrowIfCancellationRequested();throw new TimeoutException("LM Studio 本機回覆逾時，未自動重試。",ex);}
+   catch(HttpRequestException ex){token.ThrowIfCancellationRequested();throw new IOException("無法連線 LM Studio（"+Base(settings.Endpoint)+"）。請確認 LM Studio 的本機 API 服務已啟動，再按「重新連線」。",ex);}
    finally{Interlocked.Decrement(ref activeRequests);}
   }
  }

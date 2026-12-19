@@ -1,4 +1,4 @@
-﻿using System;using System.IO;using System.Linq;using System.Text;using System.Threading;using System.Threading.Tasks;using System.Diagnostics;using System.Collections.Generic;using System.Runtime.InteropServices;
+using System;using System.IO;using System.Linq;using System.Text;using System.Threading;using System.Threading.Tasks;using System.Diagnostics;using System.Collections.Generic;using System.Runtime.InteropServices;
 namespace WhaleDesk {
  public static class CodexJson {
   public static Dictionary<string,object> Map(object v){return v as Dictionary<string,object>??new Dictionary<string,object>();}
@@ -12,15 +12,86 @@ namespace WhaleDesk {
   public event Action<string,object> Notification;public string Version{get;private set;}
   public bool IsAlive{get{try{return !disposed&&process!=null&&!process.HasExited;}catch{return false;}}}
   public static string Home{get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Sunday","Codex");}}
+  // Both WindowsApps and the user registration index supply names, never executable paths.
+  internal static IEnumerable<string> PackageNames(IEnumerable<string> names,string architecture){
+   string[] supported;
+   switch((architecture??"").ToLowerInvariant()){
+    case "arm64":supported=new[]{"arm64","neutral","x64","x86"};break;
+    case "amd64":case "x64":supported=new[]{"x64","neutral","x86"};break;
+    case "x86":supported=new[]{"x86","neutral"};break;
+    default:supported=new[]{"neutral"};break;
+   }
+   var candidates=new List<Tuple<string,System.Version,int>>();
+   foreach(var name in names??new string[0]){
+    if(String.IsNullOrEmpty(name)||name.Length>128)continue;
+    var parts=System.Text.RegularExpressions.Regex.Match(name,@"\AOpenAI\.Codex_([0-9]{1,5}(?:\.[0-9]{1,5}){3})_(x64|arm64|neutral|x86)__[a-z0-9]{13}\z",
+      System.Text.RegularExpressions.RegexOptions.IgnoreCase|System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    if(!parts.Success)continue;
+    System.Version v;int rank=Array.IndexOf(supported,parts.Groups[2].Value.ToLowerInvariant());
+    if(rank<0||!System.Version.TryParse(parts.Groups[1].Value,out v)||v.Major>65535||v.Minor>65535||v.Build>65535||v.Revision>65535)continue;
+    candidates.Add(Tuple.Create(name,v,rank));
+   }
+   return candidates.OrderBy(x=>x.Item3).ThenByDescending(x=>x.Item2).Select(x=>x.Item1).Distinct(StringComparer.OrdinalIgnoreCase);
+  }
+  [DllImport("kernel32.dll",SetLastError=true)]
+  static extern bool IsWow64Process2(IntPtr process,out ushort processMachine,out ushort nativeMachine);
+  internal static string NativeArchitecture(){
+   try{
+    ushort machine,native;
+    using(var p=Process.GetCurrentProcess()){
+     if(IsWow64Process2(p.Handle,out machine,out native)){
+      if(native==0xaa64)return "arm64";
+      if(native==0x8664)return "x64";
+      if(native==0x14c)return "x86";
+     }
+    }
+   }catch(EntryPointNotFoundException){}
+   return Environment.GetEnvironmentVariable("PROCESSOR_ARCHITEW6432")??Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE");
+  }
+  internal static string InstalledCli(){
+   var apps=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"WindowsApps");
+   var names=new List<string>();
+   const string packages=@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+   try{using(var key=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(packages)){
+    if(key!=null)names.AddRange(key.GetSubKeyNames());
+   }}catch(UnauthorizedAccessException){}catch(System.Security.SecurityException){}catch(IOException){}
+   try{names.AddRange(Directory.GetDirectories(apps,"OpenAI.Codex_*").Select(d=>Path.GetFileName(d)));}
+   catch(UnauthorizedAccessException){}catch(System.Security.SecurityException){}catch(IOException){}
+   foreach(string name in PackageNames(names,NativeArchitecture())){
+    string f=Path.Combine(apps,name,"app","resources","codex.exe");
+    if(File.Exists(f)&&SignedCli(f))return f;
+   }
+   return null;
+  }
+  [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+  struct TrustFile {public uint Size;public string Path;public IntPtr Handle,Subject;}
+  [StructLayout(LayoutKind.Sequential)]
+  struct TrustData {
+   public uint Size;public IntPtr Policy,Sip;public uint Ui,Revocation,Choice;
+   public IntPtr File;public uint Action;public IntPtr State,Url;public uint Flags,Context;
+  }
+  [DllImport("wintrust.dll",ExactSpelling=true)]
+  static extern int WinVerifyTrust(IntPtr window,ref Guid action,ref TrustData trust);
+  internal static bool SignedCli(string file){
+   // Changing package publisher IDs must not authorize an unrelated executable.
+   var info=new TrustFile{Size=(uint)Marshal.SizeOf(typeof(TrustFile)),Path=file};
+   var trust=new TrustData{Size=(uint)Marshal.SizeOf(typeof(TrustData)),Ui=2,Choice=1,Flags=0x1000};
+   var action=new Guid("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");
+   trust.File=Marshal.AllocHGlobal((int)info.Size);
+   try{
+    Marshal.StructureToPtr(info,trust.File,false);
+    if(WinVerifyTrust(new IntPtr(-1),ref action,ref trust)!=0)return false;
+    using(var signed=System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(file))
+    using(var cert=new System.Security.Cryptography.X509Certificates.X509Certificate2(signed)){
+     string publisher=cert.GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.SimpleName,false);
+     return String.Equals(publisher,"OpenAI OpCo, LLC",StringComparison.OrdinalIgnoreCase)||String.Equals(publisher,"OpenAI, LLC",StringComparison.OrdinalIgnoreCase);
+    }
+   }catch(System.Security.Cryptography.CryptographicException){return false;}
+   finally{Marshal.DestroyStructure(trust.File,typeof(TrustFile));Marshal.FreeHGlobal(trust.File);}
+  }
   public static string FindCli(){
    foreach(string dir in (Environment.GetEnvironmentVariable("PATH")??"").Split(';')){try{string f=Path.Combine(dir.Trim('"'),"codex.exe");if(File.Exists(f))return f;}catch{}}
-   string apps=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"WindowsApps");
-   try{foreach(string dir in Directory.GetDirectories(apps,"OpenAI.Codex_*_x64__*").OrderByDescending(x=>x)){string f=Path.Combine(dir,"app","resources","codex.exe");if(File.Exists(f))return f;}}catch{}
-   // Standard desktop users cannot enumerate WindowsApps, even when Codex is installed.
-   // Use registered package names to probe the same installation without changing permissions.
-   try{using(var packages=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages")){
-    if(packages!=null)foreach(string name in packages.GetSubKeyNames().Where(n=>System.Text.RegularExpressions.Regex.IsMatch(n,@"^OpenAI\.Codex_\d+\.\d+\.\d+\.\d+_x64__2p2nqsd0c76g0$")).OrderByDescending(n=>System.Version.Parse(n.Split('_')[1]))){string f=Path.Combine(apps,name,"app","resources","codex.exe");if(File.Exists(f))return f;}
-   }}catch{}
+   string cli=InstalledCli();if(cli!=null)return cli;
    throw new FileNotFoundException("找不到 Codex CLI；請安裝或更新官方 Codex 桌面程式後重開 Sunday。");
   }
   // Dedicated configuration and OS credential store; never read or copy tokens.

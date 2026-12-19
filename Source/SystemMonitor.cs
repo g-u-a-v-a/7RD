@@ -44,7 +44,7 @@ namespace WhaleDesk {
     gpuText.Text=(data.Gpu<0?"使用率無法讀取":data.Gpu.ToString("0.0")+" %")+"\n專用記憶體 "+(data.Vram<0?"—":(data.Vram/1073741824.0).ToString("0.00")+" GB");gpuBar.Value=Math.Max(0,data.Gpu);
     diskText.Text="剩餘 "+(data.DiskFree/1073741824.0).ToString("0.0")+" GB";diskBar.Value=data.DiskTotal==0?0:100.0*(data.DiskTotal-data.DiskFree)/data.DiskTotal;
     if(sample>1){points.Enqueue(Math.Max(0,Math.Min(100,data.Cpu)));while(points.Count>30)points.Dequeue();history.Points=new PointCollection(points.Select((v,i)=>new Point(i*18,56-v*.5)));}
-    string model="";try{var models=await new LocalClient().Models(settings.Endpoint);model="本機服務已連線 · "+settings.Model+(models.Contains(settings.Model)?"":"（請確認模型名稱）");}catch{model="本機模型服務尚未連線";}
+    string model=StartupRuntime.Label(await StartupRuntime.Probe(settings.Endpoint,settings.Model,System.Threading.CancellationToken.None),settings.Model);
     if(active)details.Text=model+"\n檔案索引 "+tools.Index.Count+" 筆 · 新檔 "+tools.Index.NewCount+" 筆\nSunday使用 "+data.AppMemory.ToString("0")+" MB · 每約 2 秒更新\nGPU 顯示最忙引擎；專用記憶體合計所有介面卡。";
    }catch(Exception e){if(active)details.Text="監控更新失敗："+e.Message;}finally{busy=false;}}
   public void DisposeCounters(){active=false;timer.Stop();if(cpu!=null)cpu.Dispose();foreach(var counter in gpu.Concat(vram))counter.Dispose();}
