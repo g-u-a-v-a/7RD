@@ -109,8 +109,12 @@ namespace WhaleDesk {
   internal async Task<LocalStatus> CheckStatus(Settings settings,CancellationToken token){
    token.ThrowIfCancellationRequested();
    try{
-    var models=ParseModels(await runtime.Run(new[]{"ps","--json"},12,token));
+    var listJson=await runtime.Run(new[]{"ps","--json"},12,token);
     token.ThrowIfCancellationRequested();
+    List<LmsModel> models;
+    try{models=ParseModels(listJson);}
+    catch(ArgumentException){token.ThrowIfCancellationRequested();return LocalStatus.Offline;}
+    catch(InvalidOperationException){token.ThrowIfCancellationRequested();return LocalStatus.Offline;}
     var state=runtime is StartupRuntime?await StartupRuntime.Probe(settings.Endpoint,settings.Model,token):
      await runtime.ApiHasModel(settings.Endpoint,settings.Model,token)?LocalStatus.Ready:LocalStatus.Offline;
     token.ThrowIfCancellationRequested();

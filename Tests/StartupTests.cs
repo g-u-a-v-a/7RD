@@ -10,6 +10,7 @@ using WhaleDesk;
 class FakeStartup:IStartupRuntime {
  public Action BeforeList,BeforeApiResult;
  public Action<string> BeforeCommandResult;
+ public string ListOverride;
  public int ApiCalls,ReadyOnCall;
  public readonly List<int> Delays=new List<int>();
  public List<string[]> Calls=new List<string[]>();public bool Loaded,Api,Server,Missing,BackendDown,ApiNever,AfterLoadAbsent,Ambiguous;public bool CancelLoad,FailLoad;public int Port=1234,BackendStarts;public string Id=ModelStartup.Identifier,Path=ModelStartup.ModelPath,CatalogPath=ModelStartup.ModelPath,CatalogKey="qwen3.5-35b-a3b";
@@ -21,6 +22,7 @@ class FakeStartup:IStartupRuntime {
   else if(args[0]=="server"&&args[1]=="start"){Server=true;Api=true;}
   else throw new Exception("Unexpected mutation/command: "+cmd);
   if(BeforeCommandResult!=null)BeforeCommandResult(cmd);
+  if(cmd=="ps --json"&&ListOverride!=null)result=ListOverride;
   return Task.FromResult(result);
  }
  public Task StartBackend(CancellationToken token){token.ThrowIfCancellationRequested();BackendStarts++;BackendDown=false;return Task.FromResult(true);}
@@ -95,6 +97,21 @@ class StartupTests {
    }
   }
   inspect.BeforeList=null;
+  foreach(string broken in new[]{"{","null","[null]","[1]"}){
+   var invalidList=new FakeStartup{ListOverride=broken,Loaded=true,Api=true};
+   var checker=new ModelStartup(invalidList);
+   Check(await checker.CheckStatus(settings,CancellationToken.None)==LocalStatus.Offline&&invalidList.ApiCalls==0,"unusable CLI list stops before API: "+broken);
+   using(var caller=new CancellationTokenSource()){
+    invalidList.BeforeList=caller.Cancel;
+    bool stoppedBeforeParsing=false;
+    try{await checker.CheckStatus(settings,caller.Token);}
+    catch(OperationCanceledException error){stoppedBeforeParsing=error.CancellationToken==caller.Token;}
+    Check(stoppedBeforeParsing&&invalidList.ApiCalls==0,"cancellation before malformed CLI parsing: "+broken);
+   }
+   invalidList.BeforeList=null;
+   invalidList.ListOverride=null;
+   Check(await checker.IsReady(settings,CancellationToken.None)&&invalidList.ApiCalls==1,"fresh status after malformed CLI list: "+broken);
+  }
   using(var traceBuffer=new StringWriter())
   using(var listener=new System.Diagnostics.TextWriterTraceListener(traceBuffer)){
    System.Diagnostics.Trace.Listeners.Add(listener);
