@@ -112,6 +112,19 @@ class StartupTests {
    failedProbe.BeforeApiResult=null;
    Check(await apiStatus.IsReady(settings,CancellationToken.None)&&failedProbe.ApiCalls==3&&failedProbe.Calls.All(a=>a.SequenceEqual(new[]{"ps","--json"}))&&failedProbe.BackendStarts==0,"API status recovers without startup commands: "+apiError.GetType().Name);
   }
+  var multi=new FakeStartup{Api=true};
+  var multiStatus=new ModelStartup(multi);
+  var target=new LmsModel{identifier=settings.Model};
+  var other=new LmsModel{identifier=ModelStartup.ExecutorIdentifier,path=ModelStartup.ModelPath};
+  foreach(var near in new[]{settings.Model.ToUpperInvariant(),settings.Model+" ",settings.Model+"-copy",null}){
+   multi.ListOverride=Storage.Json().Serialize(new[]{other,new LmsModel{identifier=near}});
+   Check(await multiStatus.CheckStatus(settings,CancellationToken.None)==LocalStatus.NotLoaded,"matching path or similar identifier cannot prove readiness: "+(near??"missing"));
+  }
+  multi.ListOverride=Storage.Json().Serialize(new[]{other,target});
+  Check(await multiStatus.IsReady(settings,CancellationToken.None),"exact identifier after another loaded model is recognized");
+  multi.ListOverride=Storage.Json().Serialize(new[]{other});
+  Check(!await multiStatus.IsReady(settings,CancellationToken.None),"removing only the target clears readiness even if API still lists it");
+  Check(multi.ApiCalls==6&&multi.Calls.Count==6&&multi.Calls.All(a=>a.SequenceEqual(new[]{"ps","--json"})),"multi-model inspection remains read-only and checks each snapshot");
   foreach(string broken in new[]{"{","null","[null]","[1]"}){
    var invalidList=new FakeStartup{ListOverride=broken,Loaded=true,Api=true};
    var checker=new ModelStartup(invalidList);
