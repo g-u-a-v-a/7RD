@@ -148,7 +148,9 @@ namespace WhaleDesk {
    if(selected==null){
     if(id!=Identifier&&id!=ExecutorIdentifier)throw new IOException("此模型尚未配置自動載入。請先在 LM Studio 載入，或選擇 "+ExecutorIdentifier+" / "+Identifier+"。");
     var existing=loaded.FirstOrDefault(m=>SamePath(m.path,expected));if(existing!=null)throw new IOException("這個模型已用「"+existing.identifier+"」載入。請在設定選擇該名稱，避免重複載入。");
-    progress("正在確認 "+label+" 模型檔案");var catalog=ParseModels(await runtime.Run(new[]{"ls","--json"},20,token));var file=catalog.FirstOrDefault(m=>m.type=="llm"&&SamePath(m.path,expected));if(file==null)throw new FileNotFoundException("找不到已下載的 "+label+" 模型。請在 LM Studio 檢查模型資料夾。");
+    progress("正在確認 "+label+" 模型檔案");var catalogJson=await runtime.Run(new[]{"ls","--json"},20,token);
+    token.ThrowIfCancellationRequested();
+    var catalog=ParseModels(catalogJson);var file=catalog.FirstOrDefault(m=>m.type=="llm"&&SamePath(m.path,expected));if(file==null)throw new FileNotFoundException("找不到已下載的 "+label+" 模型。請在 LM Studio 檢查模型資料夾。");
     if(String.IsNullOrWhiteSpace(file.modelKey)||catalog.Count(m=>m.modelKey==file.modelKey)!=1)throw new IOException("模型識別碼對應多個版本，請先在 LM Studio 載入指定的量化版本。");
     progress("正在載入 "+label+"，請稍候");await runtime.Run(new[]{"load",file.modelKey,"--identifier",id,"--context-length",id==ExecutorIdentifier?"8192":"4096","--parallel","1","--gpu",id==ExecutorIdentifier?"0.75":"0.35","--yes"},240,token);
     loaded=ParseModels(await runtime.Run(new[]{"ps","--json"},15,token));selected=loaded.FirstOrDefault(m=>m.identifier==id);
@@ -157,7 +159,9 @@ namespace WhaleDesk {
    if((id==Identifier||id==ExecutorIdentifier)&&!SamePath(selected.path,expected))throw new IOException("目前模型識別名稱指向不同模型，請在 LM Studio 檢查後再連線。");
    token.ThrowIfCancellationRequested();progress("正在連接本機服務");
    if(!await runtime.ApiHasModel(endpoint,id,token)){
-    var status=Storage.Json().Deserialize<LmsServer>(await runtime.Run(new[]{"server","status","--json"},12,token));if(status==null)throw new IOException("無法確認本機服務狀態。");
+    var statusJson=await runtime.Run(new[]{"server","status","--json"},12,token);
+    token.ThrowIfCancellationRequested();
+    var status=Storage.Json().Deserialize<LmsServer>(statusJson);if(status==null)throw new IOException("無法確認本機服務狀態。");
     if(!status.running){progress("正在啟動本機 API");await runtime.Run(new[]{"server","start","--bind","127.0.0.1","--port",uri.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)},30,token);}
     else if(status.port!=uri.Port)throw new IOException("LM Studio 目前使用連接埠 "+status.port+"，請在設定修改服務位址。");
     bool ready=false;

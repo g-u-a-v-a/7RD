@@ -9,6 +9,7 @@ using WhaleDesk;
 
 class FakeStartup:IStartupRuntime {
  public Action BeforeList,BeforeApiResult;
+ public Action<string> BeforeCommandResult;
  public int ApiCalls,ReadyOnCall;
  public readonly List<int> Delays=new List<int>();
  public List<string[]> Calls=new List<string[]>();public bool Loaded,Api,Server,Missing,BackendDown,ApiNever,AfterLoadAbsent,Ambiguous;public bool CancelLoad,FailLoad;public int Port=1234,BackendStarts;public string Id=ModelStartup.Identifier,Path=ModelStartup.ModelPath,CatalogPath=ModelStartup.ModelPath,CatalogKey="qwen3.5-35b-a3b";
@@ -19,6 +20,7 @@ class FakeStartup:IStartupRuntime {
   else if(cmd=="server status --json")result=Storage.Json().Serialize(new LmsServer{running=Server,port=Port});
   else if(args[0]=="server"&&args[1]=="start"){Server=true;Api=true;}
   else throw new Exception("Unexpected mutation/command: "+cmd);
+  if(BeforeCommandResult!=null)BeforeCommandResult(cmd);
   return Task.FromResult(result);
  }
  public Task StartBackend(CancellationToken token){token.ThrowIfCancellationRequested();BackendStarts++;BackendDown=false;return Task.FromResult(true);}
@@ -93,6 +95,17 @@ class StartupTests {
    }
   }
   inspect.BeforeList=null;
+  foreach(string command in new[]{"ls --json","server status --json"}){
+   using(var caller=new CancellationTokenSource()){
+    var fixture=new FakeStartup{Loaded=command=="server status --json"};
+    fixture.BeforeCommandResult=cmd=>{if(cmd==command)caller.Cancel();};
+    var messages=new List<string>();
+    bool cancelledAtCommand=false;
+    try{await new ModelStartup(fixture).Prepare(settings,messages.Add,caller.Token);}
+    catch(OperationCanceledException error){cancelledAtCommand=error.CancellationToken==caller.Token;}
+    Check(cancelledAtCommand&&fixture.Calls.Count==2&&messages.Count==2,"cancel during "+command+" suppresses the next startup stage");
+   }
+  }
   foreach(bool available in new[]{true,false}){
    using(var caller=new CancellationTokenSource()){
     var probe=new FakeStartup{Loaded=true,Api=available,BeforeApiResult=caller.Cancel};
