@@ -15,6 +15,33 @@ class HardeningTests {
  static string Key(string version,string arch,string publisher="abcdef0123456"){
   return "OpenAI.Codex_"+version+"_"+arch+"__"+publisher;
  }
+ static void RegionalFormats(){
+  var thread=Thread.CurrentThread;
+  var saved=thread.CurrentCulture;
+  try{
+   foreach(string region in new[]{"zh-TW","tr-TR","th-TH"}){
+    var culture=new System.Globalization.CultureInfo(region,false);
+    culture.DateTimeFormat.TimeSeparator=".";
+    culture.DateTimeFormat.DateSeparator="/";
+    culture.NumberFormat.NumberDecimalSeparator=",";
+    thread.CurrentCulture=culture;
+    var old=Key("9.1.0.0","x64").ToLowerInvariant();
+    var recent=Key("10.1.0.0","X64").ToUpperInvariant();
+    Check(CodexConnection.PackageNames(new[]{old,recent},"AMD64").SequenceEqual(new[]{recent,old}),"package matching and numeric order independent of culture "+region);
+    var history=new DiagnosticHistory();
+    history.Enable(true);
+    var midnight=new DateTime(2027,1,1);
+    history.Record(midnight.AddSeconds(-1),LoadState.Timeout);
+    history.Record(midnight,LoadState.Loaded);
+    Check(history.Display().Contains("2026-12-31 23:59:59")&&history.Display().Contains("2027-01-01 00:00:00"),"diagnostic dates retain Gregorian year and separators "+region);
+    var report=new ConnectionDiagnostics();
+    report.Record("fixture",midnight.AddSeconds(3));
+    Check(report.Open(()=>null).Contains("2027-01-01 00:00:03"),"last check uses the same timestamp format "+region);
+    var capacity=new MonitorCapacity(1073741824,536870912);
+    Check(capacity.Percent==50&&capacity.RamText=="0,5 / 1,0 GB"&&capacity.DiskText=="剩餘 0,5 GB","monitor capacity honors decimal separator "+region);
+   }
+  }finally{thread.CurrentCulture=saved;}
+ }
  static void Registry(){
   var x=Key("26.9.0.0","x64");
   var newer=Key("26.10.0.0","x64","different1234");
@@ -542,7 +569,7 @@ class HardeningTests {
    ClosedConnection().GetAwaiter().GetResult();
    CodexResponses().GetAwaiter().GetResult();
    CounterClosing().GetAwaiter().GetResult();
-   BrokenDiagnostics();Worker();PetSettings();Capacity();CliMetadata();Diagnostics();Registry();
+   BrokenDiagnostics();Worker();PetSettings();Capacity();CliMetadata();Diagnostics();Registry();RegionalFormats();
    var run=Http();
    if(Task.WhenAny(run,Task.Delay(45000)).GetAwaiter().GetResult()!=run)throw new TimeoutException("Loopback fixture timed out");
    run.GetAwaiter().GetResult();return 0;
