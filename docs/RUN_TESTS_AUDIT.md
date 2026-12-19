@@ -70,6 +70,10 @@ AF 驗證涵蓋上述三支腳本的預設及完整模式，共 6 組。缺少 P
 
 Hardening 113 項與 Codex 替身 29 項通過。未重跑完整 31 支腳本。
 
+### AN 乾淨副本
+
+以 git archive 匯出 `15b9f3d`，6 支支援隔離報表的腳本均指定 `-ReportInWorkDirectory`。Startup 32、Codex 29、DesktopBehavior 17、Hardening 142 項完整通過。受限範圍同上，Run-Tests 115、SecureFeature 41、Away 123、Sandbox 0 項。合計 499 項通過、0 項失敗，未將 SKIP 計入通過。此輪未執行其他 23 支腳本。
+
 ### AC 乾淨副本
 
 以 git archive 匯出 `fe39f02`，重跑本批相關的 8 支腳本。完整執行的 Startup 30、Codex 29、DesktopBehavior 17、Hardening 131 項，共 207 項。上表四支腳本在相同限制下共通過 279 項，略過範圍不變。合計 486 項通過，0 項失敗。SandboxTests 僅完成編譯與先決條件檢查。Away 以 7 組子測試的通過數加總。這輪與 Q 的 1,401 項有重疊，不加總。
