@@ -137,7 +137,11 @@ namespace WhaleDesk {
    try{var init=await Call("initialize",new{clientInfo=new{name="sunday",title="Sunday",version="0.3.0"},capabilities=new{experimentalApi=true}},token);Version=CodexJson.Text(init,"userAgent");Send(new{method="initialized",@params=new{}});}catch{Dispose();throw;}
   }
   public async Task<object> Call(string method,object parameters,CancellationToken token,int seconds=40){
-   token.ThrowIfCancellationRequested();var waiter=new TaskCompletionSource<object>();string id;
+   token.ThrowIfCancellationRequested();
+   // A deadline rejected after Send would leave a request running without a waiter.
+   if(seconds<0||seconds>Int32.MaxValue/1000)throw new ArgumentOutOfRangeException("seconds");
+   if(seconds==0)throw new TimeoutException("Codex 回應逾時；未自動重試。");
+   var waiter=new TaskCompletionSource<object>();string id;
    lock(gate){if(disposed||process==null)throw new IOException("Codex 連線已關閉，請重新連線。");id=(++next).ToString();pending.Add(id,waiter);}
    try{
     Send(new{id=id,method=method,@params=parameters});

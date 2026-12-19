@@ -183,6 +183,27 @@ class HardeningTests {
   }
  }
  static async Task CodexResponses(){
+  using(var connection=new CodexConnection()){
+   foreach(int invalid in new[]{-1,Int32.MinValue,Int32.MaxValue/1000+1,Int32.MaxValue}){
+    bool invalidDeadline=false;
+    try{await connection.Call("fixture",null,CancellationToken.None,invalid);}
+    catch(ArgumentOutOfRangeException error){invalidDeadline=error.ParamName=="seconds";}
+    Check(invalidDeadline&&!connection.IsAlive,"invalid Codex deadline rejected before transport: "+invalid);
+   }
+   bool expiredBeforeSend=false;
+   try{await connection.Call("fixture",null,CancellationToken.None,0);}
+   catch(TimeoutException){expiredBeforeSend=true;}
+   Check(expiredBeforeSend,"expired Codex deadline rejected before transport");
+   var token=new CancellationToken(true);
+   bool callerFirst=false;
+   try{await connection.Call("fixture",null,token,-1);}
+   catch(OperationCanceledException error){callerFirst=error.CancellationToken==token;}
+   Check(callerFirst,"Codex caller cancellation precedes invalid deadline");
+   bool closed=false;
+   try{await connection.Call("fixture",null,CancellationToken.None,Int32.MaxValue/1000);}
+   catch(IOException){closed=true;}
+   Check(closed,"maximum valid Codex deadline reaches normal closed-connection guard");
+  }
   var expired=new TaskCompletionSource<object>();
   bool timedOut=false;
   try{await CodexConnection.WaitForResponse(expired,CancellationToken.None,0);}
