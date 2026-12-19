@@ -150,7 +150,7 @@ class DiaryReferenceTests {
    "R08 real ContextBuilder keeps full history and question with synthetic conversation");
   var discord=new List<object>();
   ChatWindow.AddChatContext(discord,chat);
-  Check(discord.Count==3&&!json.Serialize(discord).Contains("fixture-only-summary"),
+  Check(discord.Count==0&&!json.Serialize(discord).Contains("fixture-only-summary"),
    "R19 shared history builder has no selection");
   Check(s.Preview(ample).Content==payload,"R09 budget recovery preserves full selection");
   s.Close();

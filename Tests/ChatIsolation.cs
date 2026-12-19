@@ -114,8 +114,9 @@ partial class ChatIsolation {
   d.Append(DM,DM);d.Command("!忘記",true);
   Check(d.Turns.Count==0&&d.Notes.Count==0,"T10 forget both");
  }
- [STAThread] static void Main(){
-  Init();Seed();PrivateTest();Backup();Legacy();DiscordBaseline();
+  [STAThread] static void Main(string[] args){
+  if(args.Contains("--preview")){Preview();return;}
+  Init();Seed();PrivateTest();Backup();Legacy();DiscordBaseline();S1();
   Console.WriteLine("PASS_COUNT="+passed);
  }
 }

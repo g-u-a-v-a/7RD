@@ -106,7 +106,7 @@ namespace WhaleDesk {
    Find<Button>("HideButton").Click+=(s,e)=>Window.Hide();Window.Closing+=(s,e)=>{if(!host.Quitting){e.Cancel=true;Window.Hide();}};
    Find<Button>("DiaryQuestionButton").Click+=(s,e)=>OpenQuestion();
    Window.IsVisibleChanged+=(s,e)=>{if(!Window.IsVisible)CloseQuestion();};
-   input.TextChanged+=(s,e)=>{if(input.Text.Length==0)discordDraft=false;Interlocked.Exchange(ref lastDraft,DateTime.UtcNow.Ticks);BackgroundInference.Interrupt();};
+   input.TextChanged+=(s,e)=>{Interlocked.Exchange(ref lastDraft,DateTime.UtcNow.Ticks);BackgroundInference.Interrupt();};
    send.Click+=async(s,e)=>await Send();stop.Click+=(s,e)=>Cancel();input.PreviewKeyDown+=async(s,e)=>{if(e.Key==Key.Enter&&(Keyboard.Modifiers&ModifierKeys.Control)!=0){e.Handled=true;await Send();}};
    toolsButton=Find<Button>("ToolsButton");toolsButton.Click+=(s,e)=>ShowTools(null);
    reconnect=Find<Button>("ReconnectButton");reconnect.Click+=async(s,e)=>await PrepareConnection();send.IsEnabled=false;

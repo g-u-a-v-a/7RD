@@ -13,7 +13,9 @@ namespace WhaleDesk {
 
   // Only fixed labels, generated identifiers and counters may leave the desktop.
   static readonly string[] States={"待核准","排隊中","執行中","等待補充","已停止","完成","未完成","中斷，需確認後繼續"};
-  string Summary(AgentTask task){
+  internal string Summary(AgentTask task){
+   Guid parsed;
+   if(task.Id==null||task.Id.Length!=32||!Guid.TryParseExact(task.Id,"N",out parsed))throw new InvalidDataException();
    string state=States.Contains(task.Status)?task.Status:"狀態未確認";
    if((state=="排隊中"||state=="執行中")&&!service.IsRunning(task.Id))state="沒有執行中的工作，請在桌面確認";
    string run=service.ActiveRun(task.Id);

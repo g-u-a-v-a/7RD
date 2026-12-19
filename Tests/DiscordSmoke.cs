@@ -98,7 +98,7 @@ class DiscordSmoke {
   shared.Messages.Add(new Message{Role="assistant",Text="partial",Incomplete=true});
   var safeContext=new List<object>();
   ChatWindow.AddChatContext(safeContext,shared);
-  Check(safeContext.Count==1&&json.Serialize(safeContext).Contains("ordinary"),"desktop context filtering");
+  Check(safeContext.Count==0,"all desktop context denied");
   foreach(var cmd in new[]{"!任務","!啟動 原神","!停止 1234","!桌面 hello"})
    Check(bot.Answer(settings,cmd,CancellationToken.None).Result.StartsWith("未"),"no default permission "+cmd);
   var ct=CancellationToken.None;

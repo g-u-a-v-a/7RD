@@ -7,6 +7,27 @@ using System.Collections.Generic;
 using System.Web.Script.Serialization;
 
 namespace WhaleDesk {
+ // Scope flows through awaits and child tasks. Independent desktop work remains unaffected.
+ internal sealed class ChannelScope:IDisposable {
+  static readonly System.Threading.AsyncLocal<ChannelScope> current=new System.Threading.AsyncLocal<ChannelScope>();
+  readonly bool dm;
+  ChannelScope(bool discord){
+   if(current.Value!=null)throw new InvalidOperationException("不允許跨通道呼叫。");
+   dm=discord;current.Value=this;
+  }
+  internal static ChannelScope PrivateQuestion(){return new ChannelScope(false);}
+  internal static ChannelScope DirectMessage(){return new ChannelScope(true);}
+  internal static void DesktopRead(){
+   if(current.Value!=null&&current.Value.dm)throw new InvalidOperationException("私訊無法讀取桌面資料。");
+  }
+  internal static void DesktopWrite(){
+   if(current.Value!=null)throw new InvalidOperationException("此通道禁止寫入桌面資料。");
+  }
+  internal static void Persistent(){
+   if(current.Value!=null&&!current.Value.dm)throw new InvalidOperationException("單次提問禁止保存。");
+  }
+  public void Dispose(){if(current.Value==this)current.Value=null;}
+ }
  public static class SecureFiles {
   public static readonly object Gate=new object();
   public static string Home=AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
@@ -25,7 +46,7 @@ namespace WhaleDesk {
   [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]struct FileInformation{public uint Attributes;public System.Runtime.InteropServices.ComTypes.FILETIME Created,Accessed,Written;public uint Volume,SizeHigh,SizeLow,Links,IndexHigh,IndexLow;}
   [System.Runtime.InteropServices.DllImport("kernel32.dll",SetLastError=true)]static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file,out FileInformation information);
   public static IEnumerable<string> Files(string root,int maxFiles=12000){NoLinks(root);var stack=new Stack<string>();stack.Push(root);int count=0;while(stack.Count>0){string dir=stack.Pop();foreach(string item in Directory.GetFileSystemEntries(dir)){NoLinks(item);if(Directory.Exists(item))stack.Push(item);else{if(++count>maxFiles)throw new IOException("檔案數超出本次上限。");yield return item;}}}}
-  public static void Save(string path,object value){lock(Gate){Directory.CreateDirectory(Path.GetDirectoryName(path));string temp=path+".tmp-"+Guid.NewGuid().ToString("N");try{File.WriteAllText(temp,Json().Serialize(value),new UTF8Encoding(false));if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);}finally{if(File.Exists(temp))File.Delete(temp);}}}
+  public static void Save(string path,object value){ChannelScope.Persistent();lock(Gate){Directory.CreateDirectory(Path.GetDirectoryName(path));string temp=path+".tmp-"+Guid.NewGuid().ToString("N");try{File.WriteAllText(temp,Json().Serialize(value),new UTF8Encoding(false));if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);}finally{if(File.Exists(temp))File.Delete(temp);}}}
   public static T Load<T>(string path,int maxBytes=32*1024*1024){NoLinks(path);if(new FileInfo(path).Length>maxBytes)throw new IOException("資料檔案過大。");return Json().Deserialize<T>(File.ReadAllText(path));}
   public static void DeleteTree(string root,string child){string target=Inside(root,child);if(Directory.Exists(target)){foreach(string f in Files(target))File.SetAttributes(f,FileAttributes.Normal);Directory.Delete(target,true);}}
   public static string Clip(string value,int length){return (value??"").Substring(0,Math.Min(length,(value??"").Length));}

@@ -99,10 +99,10 @@ partial class DiaryAutomaticTests {
   }
  }
  sealed class Extractor:IMemoryExtractor{
-  internal Fake Model;
-  internal bool Exclusive;
+  internal int Calls;
+
   public Task<List<MemoryFact>> Extract(Settings settings,string text,CancellationToken token){
-   Exclusive=!Model.Running&&Model.Cancelled;
+   Calls++;
    return Task.FromResult(new List<MemoryFact>());
   }
  }
@@ -139,13 +139,13 @@ partial class DiaryAutomaticTests {
   await active;
   Check(model.Cancelled&&DiaryStore.View(Day).Status=="Generated"&&DiaryStore.Schedule().Successes==0,"C04 manual wins");
   probe=Start();model=new Fake{Delay=4000};
-  var extractor=new Extractor{Model=model};
+  var extractor=new Extractor();
   using(var memory=new AutoMemoryService(new Settings(),extractor,false)){
    memory.Store.SetEnabled(true);
    memory.Observe(new Message{Role="user",Text="我正在學習 Java"},"test");
    active=Run(probe,model);
    await memory.ProcessNow();await active;
-   Check(extractor.Exclusive,"C05 AutoMemoryService preempts without overlap");
+   Check(extractor.Calls==0&&!model.Cancelled&&memory.Store.Snapshot().Pending.Count==0,"C05 disabled auto extraction cannot preempt diary");
   }
   await BackgroundInference.EnterMemory(CancellationToken.None);
   try{

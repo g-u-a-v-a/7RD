@@ -12,7 +12,7 @@ namespace WhaleDesk {
  }
 
  internal static partial class DiaryStore {
-  static string Root {get{return SecureFiles.Inside(SecureFiles.Home,"Data/Diary");}}
+  static string Root {get{ChannelScope.DesktopRead();return SecureFiles.Inside(SecureFiles.Home,"Data/Diary");}}
   static string PathFor(string name){return SecureFiles.Inside(Root,name+".dpapi");}
   static string Day(DateTime date){return date.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);}
   static byte[] Scope(string name){return Encoding.UTF8.GetBytes("Sunday.Diary.v1|"+name);}
@@ -51,7 +51,7 @@ namespace WhaleDesk {
    get{lock(SecureFiles.Gate)return File.Exists(PathFor("enabled"))&&Read<bool>("enabled");}
   }
   // Exclude another instance during read-modify-replace. No directory is made on reads.
-  static FileStream BeginWrite(){
+  static FileStream BeginWrite(){ChannelScope.DesktopWrite();
    SafetyPolicy.Demand("write",ActionOrigin.UserInterface);
    Directory.CreateDirectory(Root);
    return new FileStream(SecureFiles.Inside(Root,"write.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);

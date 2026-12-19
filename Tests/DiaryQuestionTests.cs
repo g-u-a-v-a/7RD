@@ -197,7 +197,7 @@ class DiaryQuestionTests {
       disk==Files()&&host.Tasks.Count==0,"R22 R23 complete private turn no tasks or writes");
      w.Close();
      var boundBot=new DiscordBot();
-     typeof(DiscordBot).GetField("chatId",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).SetValue(boundBot,desktop.BindDiscord());
+     var savedChat=SecureFiles.Json().Serialize(current);
      var incoming=DiarySummaryTests.Serve(server,"data: {\"choices\":[{\"delta\":{\"content\":\"BOUND-OK\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n");
      string delivered="";
      var recipient=new DiscordDelivery(Guid.NewGuid(),"123456789012345678",x=>{delivered=x;return Task.FromResult(0);});
@@ -206,9 +206,9 @@ class DiaryQuestionTests {
      if(!incoming.IsCompleted&&await Task.WhenAny(incoming,Task.Delay(2000))!=incoming)throw new Exception("bound HTTP missing");
      var outbound=await incoming;
      Check(delivered=="BOUND-OK"&&!outbound.Contains("松樹圖書館")&&!outbound.Contains(fakeAnswer)&&!outbound.Contains(query)&&
-      current.Messages.Last().Text==delivered&&current.Messages.Last().Source=="discord"&&
+      savedChat==SecureFiles.Json().Serialize(current)&&snapshot==SecureFiles.Json().Serialize(host.Memory.Store.Snapshot())&&
       !Storage.Json().Serialize(Storage.LoadChats()).Contains(fakeAnswer)&&current.Id==id,
-      "R19 R27 bound DM request, simulated delivery and saved chat clean");
+      "R19 R27 DM request, fake delivery, desktop unchanged");
     }finally{DiscordBot.Attach(null);host.Quitting=true;host.Chat.Window.Close();host.Pet.Stop();}
    }
   }finally{WebRequest.DefaultWebProxy=proxy;server.Stop();target.Stop();}
@@ -228,22 +228,22 @@ class DiaryQuestionTests {
     Start(w);return w;
    };
    var dialog=open();
-   desktop.ApplyDiscordDraft("這次參考日記");
-   button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-   Check(cancel.IsCancellationRequested&&field.GetValue(desktop)==null&&input.Text=="這次參考日記","R21 Discord draft cannot grant access");
-   input.Clear();
-   dialog=open();
+   Check((await desktop.DiscordDraft("legacy","這次參考日記",CancellationToken.None)).StartsWith("未")&&input.Text==""&&!cancel.IsCancellationRequested,
+    "R21 rejected Discord draft cannot access or affect private window");
    ((Button)desktop.Window.FindName("NewButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    Check(cancel.IsCancellationRequested&&field.GetValue(desktop)==null,"R16 change conversation cancels");
    dialog=open();
-   var id=desktop.BindDiscord();
+   bool blocked=false;
+   try{desktop.BindDiscord();}catch(InvalidOperationException){blocked=true;}
+   dialog.Close();
    pending.SetResult(fakeAnswer);
    await Task.Delay(50);
    var shared=new List<object>();
-   await desktop.DiscordContext(id,"普通問題",shared,CancellationToken.None);
+   try{await desktop.DiscordContext("legacy","普通問題",shared,CancellationToken.None);blocked=false;}catch(InvalidOperationException){}
+   Check(blocked&&shared.Count==0,"R20 old binding and context denied");
    string payloadText=SecureFiles.Json().Serialize(shared);
    Check(cancel.IsCancellationRequested&&!payloadText.Contains("松樹圖書館")&&!payloadText.Contains(query)&&
-    !payloadText.Contains(fakeAnswer)&&field.GetValue(desktop)==null,"R20 binding cancels and clears shared context");
+    !payloadText.Contains(fakeAnswer)&&field.GetValue(desktop)==null,"R20 close cancels and clears private context");
    var files=Directory.GetFiles(Storage.Root,"*",SearchOption.AllDirectories).Where(x=>x.EndsWith(".json")||x.EndsWith(".bak")||x.EndsWith(".jsonl"));
    Check(files.All(x=>!File.ReadAllText(x).Contains(query)&&!File.ReadAllText(x).Contains(fakeAnswer)&&!File.ReadAllText(x).Contains("松樹圖書館")),"R24 chat, backup, audit scan");
    host.Quitting=true;desktop.Window.Close();host.Pet.Stop();

@@ -85,11 +85,11 @@ namespace WhaleDesk {
   public sealed class Turn {public string Question,Answer;}
   public List<Turn> Turns=new List<Turn>();
   public List<string> Notes=new List<string>();
-  public void Append(string question,string answer){
+  public void Append(string question,string answer){ChannelScope.Persistent();
    Turns.Add(new Turn{Question=question,Answer=answer});
    if(Turns.Count>6)Turns.RemoveAt(0);
   }
-  public string Command(string text,bool persistent){
+  public string Command(string text,bool persistent){ChannelScope.Persistent();
    if(text=="!清除"){Turns.Clear();return "已清除近期對話，保留指定記憶。";}
    if(text=="!忘記"){
     Notes.Clear();Turns.Clear();

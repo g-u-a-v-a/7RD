@@ -38,7 +38,9 @@ namespace WhaleDesk {
   internal DiscordSpeechSession Bound {get{lock(sync)return enabled&&DiscordCurrent()?destination:null;}}
   internal bool QueueGenerated(DiscordSpeechSession session,ProactiveClockPolicy run,string text,int tokens,int input){
    if(session==null||run==null||input<1||input>1024)return false;
-   return SubmitCore(run,run.Candidate,desktop,text,DiscordConversation.Fact,tokens,session.Address,true,input);
+   if(!DiscordConversation.Safe(text))return false;
+   // The model can opt out but its prose never crosses the channel boundary.
+   return SubmitCore(run,run.Candidate,desktop,DiscordConversation.Fact,DiscordConversation.Fact,tokens,session.Address,true,input);
   }
   bool Refund(SpeechDraft draft){
    if(draft.GeneratedDiscord)return false;
@@ -183,7 +185,7 @@ namespace WhaleDesk {
     Task<DiscordReceipt> post;
     lock(sync){
      CheckRoute(view,bound,ct);
-     if(!Valid(view.Text,view.Background)||view.GeneratedDiscord&&!DiscordConversation.Safe(view.Text))throw new SpeechBlocked("敏感內容或長度檢查未通過");
+     if(!Valid(view.Text,view.Background)||view.GeneratedDiscord&&view.Text!=DiscordConversation.Fact)throw new SpeechBlocked("敏感內容或長度檢查未通過");
      SafetyPolicy.SpeechAudit(view.Id,"claim",true);
      busy=probe.Activity().Busy();
      if(busy!=null)throw new SpeechBlocked("前景狀態變更，已停止 · "+busy);

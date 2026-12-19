@@ -42,12 +42,12 @@ class ConversationTests {
   }while(sw.ElapsedMilliseconds<35000);
   throw new TimeoutException();
  }
- static ConversationPreview Lab(ConversationModel custom=null){
+ static ConversationPreview Lab(ConversationModel custom=null,DateTimeOffset? initial=null){
   SecureFiles.Home=Path.Combine(Path.GetTempPath(),"Desk-"+Guid.NewGuid().ToString("N"));
   Storage.Root=Path.Combine(SecureFiles.Home,"Data");Directory.CreateDirectory(Storage.Root);
   return new ConversationPreview(custom??((input,start,ct,usage)=>{
    start();usage(100,31);return System.Threading.Tasks.Task.FromResult(Speak("書單還需要協助嗎？"));
-  }));
+  }),initial);
  }
  static async System.Threading.Tasks.Task Http(){
   var server=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0);
@@ -77,8 +77,7 @@ class ConversationTests {
   }
  }
  static void Stored(){
-  using(var l=Lab()){
-   l.Time=new DateTimeOffset(DateTime.Today.AddHours(10));
+  using(var l=Lab(initial:new DateTimeOffset(DateTime.Today.AddHours(10)))){
    var date=DateTime.Today.AddDays(-1);
    DiaryStore.SetEnabled(true);
    DiaryStore.AddNote(new Message{Role="user",Text="raw-private-marker"},new DateTimeOffset(date.AddHours(10)));
