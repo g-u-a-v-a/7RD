@@ -76,6 +76,38 @@ class DesktopBehaviorTests {
   Check(value==summary&&!value.Contains("23:59:59")&&!value.Contains("00:00:00"),"cross-year dates and times stay out of the copied summary");
   option.IsChecked=false;
   Check(!dated.Text.Contains("2026-12-31")&&!dated.Text.Contains("2027-01-01")&&dated.Text.Contains(privateValue),"disabling history removes dates without hiding the local report");
+  CheckCopyStates();
+ }
+ static void CheckCopyStates(){
+  const string custom="fixture-model\r\nhttps://example.invalid/private";
+  const string local=@"C:\fixture-local\codex.exe";
+  var history=new DiagnosticHistory();
+  history.Enable(true);
+  foreach(LoadState state in Enum.GetValues(typeof(LoadState))){
+   history.Record(new DateTime(2026,12,20,21,48,57),state);
+   string summary=ManualDiagnostics.Summary(custom,state),copied=null;
+   var panel=ManualDiagnostics.Content(summary,local,text=>copied=text,history);
+   panel.Children.OfType<Button>().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   Check(copied==summary&&copied.EndsWith("載入狀態  "+ManualDiagnostics.Label(state),StringComparison.Ordinal)
+    &&!copied.Contains("fixture-")&&!copied.Contains("example.invalid")&&!copied.Contains("21:48:57"),
+    "clipboard excludes custom model, URL, local path and history for "+state);
+  }
+  int attempts=0;
+  string result=null;
+  var builtIn=ManualDiagnostics.Summary(ModelStartup.ExecutorIdentifier,LoadState.Loaded);
+  var retry=ManualDiagnostics.Content(builtIn,local,text=>{
+   if(++attempts==2)throw new IOException(local);
+   result=text;
+  },history);
+  var button=retry.Children.OfType<Button>().Single();
+  var status=retry.Children.OfType<TextBlock>().Single();
+  button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  Check(attempts==1&&result==builtIn&&result.Contains(ModelStartup.ExecutorIdentifier)&&status.Text.Contains("已複製"),"approved built-in name survives copy");
+  result=null;
+  button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  Check(attempts==2&&result==null&&status.Text=="剪貼簿無法使用，請稍後再試。","a failed second copy replaces stale success without leaking a path");
+  button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  Check(attempts==3&&result==builtIn&&status.Text.Contains("已複製"),"only explicit retry restores success");
  }
  [STAThread] static void Main(string[] args){
 #if DIAGNOSTICS_ONLY
