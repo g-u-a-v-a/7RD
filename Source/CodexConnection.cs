@@ -165,7 +165,31 @@ namespace WhaleDesk {
   }
   public static object DenyRequest(object id,string method){if(method=="item/commandExecution/requestApproval"||method=="item/fileChange/requestApproval")return new{id=id,result=new{decision="decline"}};if(method=="item/permissions/requestApproval")return new{id=id,result=new{permissions=new{},scope="turn"}};return new{id=id,error=new{code=-32601,message="Sunday does not grant extra permissions or expose external tools."}};}
   void Fail(Exception error){TaskCompletionSource<object>[] all;lock(gate)all=pending.Values.ToArray();foreach(var x in all)x.TrySetException(error);var handler=Notification;if(handler!=null)handler("sunday/disconnected",null);}
-  public void Dispose(){lock(gate){if(disposed)return;disposed=true;try{if(job!=IntPtr.Zero){CloseHandle(job);job=IntPtr.Zero;}}catch{}try{if(process!=null&&!process.HasExited)process.Kill();}catch{}}Fail(new IOException("Codex 連線已關閉。"));}
+  [Flags] internal enum CleanupFailure { None=0,Job=1,ProcessStop=2 }
+  internal static CleanupFailure Cleanup(Func<bool> closeJob,Action stopProcess){
+   var failures=CleanupFailure.None;
+   try{if(!closeJob())failures|=CleanupFailure.Job;}catch(Exception){failures|=CleanupFailure.Job;}
+   try{stopProcess();}catch(Exception){failures|=CleanupFailure.ProcessStop;}
+   return failures;
+  }
+  internal static void ReportCleanup(CleanupFailure failures){
+   if((failures&CleanupFailure.Job)!=0)CleanupWarning("job close failed");
+   if((failures&CleanupFailure.ProcessStop)!=0)CleanupWarning("process stop failed");
+  }
+  static void CleanupWarning(string reason){
+   try{Trace.TraceWarning("{0}: {1}","Codex cleanup",reason);}catch(Exception){}
+  }
+  public void Dispose(){
+   CleanupFailure failures;
+   lock(gate){
+    if(disposed)return;
+    disposed=true;
+    failures=Cleanup(()=>job==IntPtr.Zero||CloseHandle(job),()=>{if(process!=null&&!process.HasExited)process.Kill();});
+    job=IntPtr.Zero;
+   }
+   Fail(new IOException("Codex 連線已關閉。"));
+   ReportCleanup(failures);
+  }
   [StructLayout(LayoutKind.Sequential)]struct BasicLimits{public long User,Job;public uint LimitFlags;public UIntPtr Min,Max;public uint Active;public UIntPtr Affinity;public uint Priority,Scheduling;}
   [StructLayout(LayoutKind.Sequential)]struct IoCounters{public ulong A,B,C,D,E,F;}
   [StructLayout(LayoutKind.Sequential)]struct JobInfo{public BasicLimits Basic;public IoCounters Io;public UIntPtr ProcessMemory,JobMemory,PeakProcess,PeakJob;}

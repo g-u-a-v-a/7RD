@@ -205,6 +205,21 @@ class HardeningTests {
   }
  }
  static void Worker(){
+  using(var buffer=new StringWriter())
+  using(var capture=new System.Diagnostics.TextWriterTraceListener(buffer)){
+   System.Diagnostics.Trace.Listeners.Add(capture);
+   try{
+    CodexConnection.ReportCleanup(CodexConnection.Cleanup(()=>true,()=>{}));
+    Check(buffer.ToString()=="","successful Codex cleanup stays silent");
+    int stops=0;
+    CodexConnection.ReportCleanup(CodexConnection.Cleanup(()=>false,()=>{stops++;}));
+    Check(stops==1&&buffer.ToString().Contains("Codex cleanup: job close failed")&&!buffer.ToString().Contains("process stop"),"native job close failure still attempts process stop");
+    buffer.GetStringBuilder().Clear();
+    CodexConnection.ReportCleanup(CodexConnection.Cleanup(()=>{throw new IOException("fixture-secret");},()=>{throw new InvalidOperationException("fixture-secret");}));
+    string warnings=buffer.ToString();
+    Check(warnings.Contains("Codex cleanup: job close failed")&&warnings.Contains("Codex cleanup: process stop failed")&&!warnings.Contains("fixture-secret"),"both cleanup exceptions use fixed labels");
+   }finally{System.Diagnostics.Trace.Listeners.Remove(capture);}
+  }
   using(var listener=new WarningCapture()){
    System.Diagnostics.Trace.Listeners.Add(listener);
    try{
