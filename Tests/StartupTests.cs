@@ -52,6 +52,17 @@ class StartupTests {
   Check(lastChance.ApiCalls==11&&lastChance.Delays.Count==9&&!lastChance.Did("server start"),"final verification can succeed without restarting an existing server");
   var absent=new FakeStartup{AfterLoadAbsent=true};Check(await Fails(absent,settings)&&!absent.Did("server start"),"CLI success without loaded instance is not reported ready");
   var backend=new FakeStartup{BackendDown=true};await new ModelStartup(backend).Prepare(settings,s=>{},CancellationToken.None);Check(backend.BackendStarts==1&&backend.Loaded,"Stopped backend is started and rechecked before model load");
+  foreach(bool recovers in new[]{false,true}){
+   var delayed=new FakeStartup{Loaded=true,Api=true};
+   int attempts=0;
+   delayed.BeforeList=()=>{
+    attempts++;
+    if(!recovers||attempts<21)throw new IOException("fixture unavailable");
+   };
+   Check(await Fails(delayed,settings)==!recovers,"backend outcome honors the final allowed inspection: "+recovers);
+   Check(attempts==21&&delayed.BackendStarts==1&&delayed.Delays.SequenceEqual(Enumerable.Repeat(1000,19)),"backend starts once and waits only between 20 retries: "+recovers);
+   Check(!delayed.Did("load")&&!delayed.Did("server start")&&delayed.ApiCalls==(recovers?1:0),"no extra model or server changes during backend retries: "+recovers);
+  }
   var cancelled=new FakeStartup();using(var cts=new CancellationTokenSource()){cts.Cancel();bool caught=false;try{await new ModelStartup(cancelled).Prepare(settings,s=>{},cts.Token);}catch(OperationCanceledException){caught=true;}Check(caught&&cancelled.Calls.Count==0,"Pre-cancelled startup performs no CLI operations");}
   var mid=new FakeStartup{CancelLoad=true};bool midCancelled=false;try{await new ModelStartup(mid).Prepare(settings,s=>{},CancellationToken.None);}catch(OperationCanceledException){midCancelled=true;}Check(midCancelled&&!mid.Did("server start"),"Cancellation during load cannot report ready or start API");
   var fail=new FakeStartup{FailLoad=true};Check(await Fails(fail,settings)&&!fail.Did("server start"),"Load error surfaces without success state");
