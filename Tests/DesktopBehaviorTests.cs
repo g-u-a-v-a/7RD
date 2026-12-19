@@ -54,6 +54,13 @@ class DesktopBehaviorTests {
   Check(!history.Display().Contains("07:01:")&&!new DiagnosticHistory().Enabled,"cleared entries cannot return in this or another settings session");
  }
  [STAThread] static void Main(string[] args){
+#if DIAGNOSTICS_ONLY
+  if(args.Length!=1){Environment.ExitCode=2;return;}
+   // Do not create a Host, load settings, or open any windows in this mode.
+   try{CopyDiagnostics();}
+   catch(Exception error){report.Add("FAIL: "+error);Environment.ExitCode=1;}
+   File.WriteAllLines(args[0],report,Encoding.UTF8);
+#else
   Storage.Root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"TestData-"+Guid.NewGuid().ToString("N"));
   Storage.SaveSettings(new Settings{AutoStartModel=false,Endpoint="http://127.0.0.1:1",SearchFolders=new List<string>(),PetX=20,PetY=20});
   var application=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};Host host=null;
@@ -75,5 +82,6 @@ class DesktopBehaviorTests {
    }catch(Exception e){report.Add("FAIL: "+e);Environment.ExitCode=1;}
    finally{if(host!=null){host.Quitting=true;host.Chat.Cancel();host.Pet.Stop();host.Dispose();host.Chat.Window.Close();host.Pet.Close();}File.WriteAllLines(args[0],report,Encoding.UTF8);application.Shutdown();}
   }));application.Run();
+#endif
  }
 }

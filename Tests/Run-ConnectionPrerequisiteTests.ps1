@@ -14,11 +14,13 @@ if(Get-ConnectionTestSkipReason Fixture $work){throw 'Unexpected skip'}
 Write-Output 'PASS complete fixture'
 # Exercise only the early return in isolated copies. No build script or live app is present.
 Set-Content -LiteralPath (Join-Path $work 'ConnectionTestPrerequisites.ps1') -Value 'function Get-ConnectionTestSkipReason($Suite) { "SKIP: $Suite fixture" }'
-foreach($suite in 'StartupTests','CodexTests','HardeningTests'){
- $script=Join-Path $work "Run-$suite.ps1"
- Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Run-$suite.ps1") -Destination $script
+foreach($suite in 'StartupTests','CodexTests','HardeningTests','DesktopBehaviorTests','DesktopDiagnosticsTests'){
+ $runner=if($suite -eq 'DesktopDiagnosticsTests'){'DesktopBehaviorTests'}else{$suite}
+ $script=Join-Path $work "Run-$runner.ps1"
+ Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Run-$runner.ps1") -Destination $script -Force
  $options=@{}
  if($suite -ne 'HardeningTests'){$options=@{WorkDirectory=$work;ReportInWorkDirectory=$true}}
+ if($suite -eq 'DesktopDiagnosticsTests'){$options.DiagnosticsOnly=$true}
  $result=& $script @options
  if($result -ne "SKIP: $suite fixture"){throw "Missing skip for $suite"}
  if($options.Count -and (Get-Content -LiteralPath (Join-Path $work "$suite.txt")) -ne $result){throw "Wrong report for $suite"}
