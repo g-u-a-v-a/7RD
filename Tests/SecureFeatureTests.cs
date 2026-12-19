@@ -5,6 +5,11 @@ class SecureFeatureTests {
  static void Reject(Action action,string label){bool rejected=false;try{action();}catch{rejected=true;}Check(rejected,label);}
  static async Task RejectAsync(Func<Task> action,string label){bool rejected=false;try{await action();}catch{rejected=true;}Check(rejected,label);}
  static void Main(string[] args){try{SecureFiles.Home=Path.GetFullPath(args[1]);Run().GetAwaiter().GetResult();}catch(Exception e){report.Add("FAIL: "+e);Environment.ExitCode=1;}File.WriteAllLines(args[0],report,Encoding.UTF8);}
+ static bool HasPython(){
+  try{File.GetAttributes(Path.Combine(SandboxRunner.Runtime,"python.exe"));return true;}
+  catch(FileNotFoundException){return false;}
+  catch(DirectoryNotFoundException){return false;}
+ }
  static async Task Run(){
   Directory.CreateDirectory(SecureFiles.Home);SafetyPolicy.Save(new SafetySettings{AutoBackup=false});
   foreach(string bad in new[]{"../escape.py","C:\\outside.py","safe.txt:stream","NUL.txt","dir/../outside.txt","folder./x.py","folder /x.py"})Reject(()=>SecureFiles.Inside(SecureFiles.Home,bad),"unsafe path rejected: "+bad);
@@ -28,11 +33,14 @@ class SecureFeatureTests {
   await RejectAsync(()=>denied.WriteProject("denied.py","print(1)",ActionOrigin.LocalModel,none),"declining a proposed file write performs no write");Check(!File.Exists(SecureFiles.Inside(work.Projects,"denied.py")),"declined target remains absent");
   await work.WriteProject("analysis.py","print('old')",ActionOrigin.LocalModel,none);await work.WriteProject("analysis.py","print('new')",ActionOrigin.LocalModel,none);var version=WorkService.Versions().Single();Check(work.ReadProject("analysis.py").Contains("new"),"approved workspace overwrite writes new content");await work.RestoreFile(version,none);Check(work.ReadProject("analysis.py").Contains("old")&&WorkService.Versions().Count==2,"single-file restore recovers old content and preserves replaced current version");
   var racing=new WorkService((r,t)=>{File.WriteAllText(SecureFiles.Inside(work.Projects,"analysis.py"),"human edit");return Task.FromResult(true);});await RejectAsync(()=>racing.WriteProject("analysis.py","model edit",ActionOrigin.LocalModel,none),"file changed during review is not overwritten");Check(work.ReadProject("analysis.py")=="human edit","human edit survives a stale proposal");
-  var task=await work.RunPython("fixture calculation","from pathlib import Path\nprint(6*7)\nPath('out/result.txt').write_text('42',encoding='utf-8')",null,ActionOrigin.LocalModel,none);Check(task.ExitCode==0&&task.Output.Trim()=="42"&&task.Artifacts.Count==1,"reviewed model-style task executes real isolated Python and captures artifact");Check(!Directory.Exists(SecureFiles.Inside(SandboxRunner.Runs,task.Id)),"accepted task artifacts persist while scratch copies are removed");
-  string exported=Path.Combine(Path.GetTempPath(),"SundayExport-"+Guid.NewGuid().ToString("N")+".txt");File.WriteAllText(exported,"original");await work.Export(task,task.Artifacts[0],exported,none);Check(File.ReadAllText(exported)=="42"&&WorkService.Versions().Any(v=>v.Destination==exported),"export versions an existing destination before replacement");await work.RestoreFile(WorkService.Versions().First(v=>v.Destination==exported),none);Check(File.ReadAllText(exported)=="original","external exported-file version can be restored");
-  await RejectAsync(()=>work.Export(task,task.Artifacts[0],SecureFiles.Area("Data/settings.json"),none),"artifact export cannot overwrite internal Sunday data");
+  bool python=HasPython();if(python){
+   var task=await work.RunPython("fixture calculation","from pathlib import Path\nprint(6*7)\nPath('out/result.txt').write_text('42',encoding='utf-8')",null,ActionOrigin.LocalModel,none);Check(task.ExitCode==0&&task.Output.Trim()=="42"&&task.Artifacts.Count==1,"reviewed model-style task executes real isolated Python and captures artifact");Check(!Directory.Exists(SecureFiles.Inside(SandboxRunner.Runs,task.Id)),"accepted task artifacts persist while scratch copies are removed");
+   string exported=Path.Combine(Path.GetTempPath(),"SundayExport-"+Guid.NewGuid().ToString("N")+".txt");File.WriteAllText(exported,"original");await work.Export(task,task.Artifacts[0],exported,none);Check(File.ReadAllText(exported)=="42"&&WorkService.Versions().Any(v=>v.Destination==exported),"export versions an existing destination before replacement");await work.RestoreFile(WorkService.Versions().First(v=>v.Destination==exported),none);Check(File.ReadAllText(exported)=="original","external exported-file version can be restored");
+   await RejectAsync(()=>work.Export(task,task.Artifacts[0],SecureFiles.Area("Data/settings.json"),none),"artifact export cannot overwrite internal Sunday data");
+  }else report.Add("SKIP: missing Runtime/Python/python.exe (5 execution and export checks)");
   await RejectAsync(()=>work.RunPython("untrusted","print(1)",null,ActionOrigin.ExternalAdvisor,none),"external origin cannot reach sandbox through execution service");
-  await Knowledge();BackupTests();
+  if(python)await Knowledge();else report.Add("SKIP: knowledge import requires isolated Python");
+  BackupTests();
   Check(Directory.GetFiles(SecureFiles.Area("Data/Audit"),"*.jsonl").Length>0&&!String.Join("",Directory.GetFiles(SecureFiles.Area("Data/Audit"),"*.jsonl").Select(File.ReadAllText)).Contains("print('old')"),"audit stores action metadata and fingerprints, not raw source code");
  }
  static async Task Knowledge(){

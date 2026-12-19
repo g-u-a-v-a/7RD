@@ -2,7 +2,13 @@
 class SandboxTests {
  static List<string> report=new List<string>();static void Check(bool good,string label){if(!good)throw new Exception(label);report.Add("PASS: "+label);}
  static void Main(string[] args){try{SecureFiles.Home=args[1];Run().GetAwaiter().GetResult();}catch(Exception e){report.Add("FAIL: "+e);Environment.ExitCode=1;}File.WriteAllLines(args[0],report,Encoding.UTF8);}
+ static bool HasPython(){
+  try{File.GetAttributes(Path.Combine(SandboxRunner.Runtime,"python.exe"));return true;}
+  catch(FileNotFoundException){return false;}
+  catch(DirectoryNotFoundException){return false;}
+ }
  static async Task Run(){
+  if(!HasPython()){report.Add("SKIP: SandboxTests require Runtime/Python/python.exe (missing)");return;}
   var runner=new SandboxRunner();string privateDir=Path.Combine(Path.GetTempPath(),"SundayPrivateFixture-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(privateDir);string secret=Path.Combine(privateDir,"private.txt");File.WriteAllText(secret,"test-fixture-only");
   var basic=await runner.Run("from pathlib import Path\nprint(sum([1,2,3]))\nPath('out/result.txt').write_text('成功', encoding='utf-8')",null,CancellationToken.None);
   Check(basic.Isolated&&basic.ExitCode==0&&basic.Output.Trim()=="6"&&File.ReadAllText(Path.Combine(basic.Directory,"out/result.txt"))=="成功","real AppContainer Python computes and writes within its task folder");
