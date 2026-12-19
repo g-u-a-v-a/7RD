@@ -72,6 +72,13 @@ class HardeningTests {
    var redirect=DiarySummaryTests.Serve(server,"",url+"/other");
    Check(await ManualDiagnostics.Read(url,"q",500)==LoadState.Unavailable,"no redirect follow");await redirect;
    Check(await ManualDiagnostics.Read("https://example.invalid","q")==LoadState.Unknown&&!server.Pending(),"reject remote diagnostics");
+   foreach(string address in new[]{url+"/chat",url+"?token=fixture",url+"#private",url.Replace("://","://user:fixture@"),url.Replace("http:","https:")})
+    Check(await ManualDiagnostics.Read(address,"q",300)==LoadState.Unknown&&!server.Pending(),"unsafe endpoint rejected before network access");
+   Check(await ManualDiagnostics.Read(url," ",300)==LoadState.Unknown&&!server.Pending(),"blank selection does not query models");
+   foreach(string payload in new[]{"null","{\"models\":{}}","{\"models\":[null]}","{\"models\":[{\"key\":\"q\"}]}","{\"models\":[{\"key\":\"q\",\"loaded_instances\":[{\"id\":1}]}]}","{\"models\":[{\"key\":\"q\",\"loaded_instances\":[{\"id\":\"q\"}]},null]}"})
+    Check(ManualDiagnostics.Parse(payload,"q")==LoadState.Unknown,"invalid native list cannot produce partial status");
+   Check(ManualDiagnostics.Parse("{\"models\":[]}","q")==LoadState.Missing,"valid empty native list");
+   Check(ManualDiagnostics.Parse(native,"Q")==LoadState.Missing,"model identifiers remain case sensitive");
    var slow=ManualDiagnostics.Read(url,"q",200);
    using(var silent=await server.AcceptTcpClientAsync())Check(await slow==LoadState.Timeout,"manual diagnostics bounded");
    var recovery=DiarySummaryTests.Serve(server,"{\"data\":[{\"id\":\"123\"}]}");
@@ -90,6 +97,7 @@ class HardeningTests {
     }
    }
   }finally{server.Stop();}
+  Check(await ManualDiagnostics.Read(url,"q",12000)==LoadState.Unavailable,"offline native API leaves load state undetermined");
   var offline=await StartupRuntime.Probe(url,"qwen",CancellationToken.None,12000);
   Check(offline==LocalStatus.Offline,"offline API "+offline);
   var label=StartupRuntime.Label(offline,"qwen");
@@ -141,7 +149,10 @@ class HardeningTests {
     Check(cli!=null&&File.Exists(cli)&&CodexConnection.SignedCli(cli),"installed signed CLI "+CodexConnection.NativeArchitecture());
     return 0;
    }
-   Diagnostics();Registry();Http().GetAwaiter().GetResult();return 0;
+   Diagnostics();Registry();
+   var run=Http();
+   if(Task.WhenAny(run,Task.Delay(45000)).GetAwaiter().GetResult()!=run)throw new TimeoutException("Loopback fixture timed out");
+   run.GetAwaiter().GetResult();return 0;
   }catch(Exception e){Console.Error.WriteLine(e);return 1;}
  }
 }

@@ -35,6 +35,7 @@ namespace WhaleDesk {
   }
   internal static async Task<LoadState> Read(string endpoint,string selected,int timeoutMs=3000){
    try{
+    if(String.IsNullOrWhiteSpace(selected))return LoadState.Unknown;
     string url=LocalClient.Base(endpoint)+"/api/v1/models";
     using(var client=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,UseCookies=false})){
      client.Timeout=TimeSpan.FromMilliseconds(timeoutMs);
