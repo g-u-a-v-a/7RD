@@ -218,6 +218,9 @@ class HardeningTests {
   var denied=report.Open(()=>{throw new UnauthorizedAccessException("fixture-secret");});
   Check(denied.Contains("無法讀取檔案資訊")&&!denied.Contains("fixture-secret"),"access error does not reveal exception details");
  }
+ sealed class UnreadableMessage:IOException {
+  public override string Message{get{throw new InvalidOperationException("unexpected exception message access");}}
+ }
  static void Diagnostics(){
   const string secret="https://example.invalid/private?token=fixture";
   Check(ManualDiagnostics.StartupFailure(new IOException(secret))=="FAILED IO","startup IO failure omits paths and exception message");
@@ -225,6 +228,15 @@ class HardeningTests {
   Check(ManualDiagnostics.StartupFailure(new UnauthorizedAccessException(secret))=="FAILED access","startup access error only logs category");
   Check(ManualDiagnostics.StartupFailure(new System.Net.Http.HttpRequestException(secret))=="FAILED connection","startup HTTP error omits URL");
   Check(ManualDiagnostics.StartupFailure(new Exception(secret))=="FAILED other","unrecognized startup exception uses fixed fallback");
+  Check(ManualDiagnostics.StartupFailure(new UnreadableMessage())=="FAILED IO","classification never evaluates an exception message");
+  Check(ManualDiagnostics.StartupFailure(new AggregateException(secret,new IOException(secret)))=="FAILED other","nested exceptions do not expose inner details");
+  string hidden=ManualDiagnostics.Summary(null,LoadState.Unknown);
+  foreach(string value in new[]{ModelStartup.Identifier+"\r\nREADY",ModelStartup.ExecutorIdentifier+" ",secret,"\t"})
+   Check(ManualDiagnostics.KnownModel(value)==null&&ManualDiagnostics.Summary(value,(LoadState)999)==hidden,"noncanonical model and unknown state use safe defaults");
+  var history=new DiagnosticHistory();
+  history.Enable(true);
+  history.Record(new DateTime(2026,12,20,12,34,56),(LoadState)999);
+  Check(history.Display().EndsWith("12:34:56  無法判定",StringComparison.Ordinal),"unknown history status uses the same fixed label as the summary");
   Check(ManualDiagnostics.KnownModel(secret)==null&&ManualDiagnostics.KnownModel(ModelStartup.Identifier)==ModelStartup.Identifier,"startup logs retain only built-in model names");
   string shared=ManualDiagnostics.Summary(ModelStartup.ExecutorIdentifier,LoadState.Loaded);
   Check(shared.Contains("Sunday  v")&&shared.Contains(".NET Framework")&&shared.Contains("Windows  ")&&shared.Contains(ModelStartup.ExecutorIdentifier)&&shared.Contains("已載入"),"shareable system versions and known model");
