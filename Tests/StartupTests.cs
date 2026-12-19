@@ -55,7 +55,18 @@ class StartupTests {
   string exe=System.Reflection.Assembly.GetExecutingAssembly().Location;string[] literals={"中文 空白", "a\"b", "C:\\folder with spaces\\", "$() & echo never-executed", "", "slashes\\\"quoted"};string output=await StartupRuntime.RunProcess(exe,new[]{"--echo"}.Concat(literals).ToArray(),5,CancellationToken.None);Check(Storage.Json().Deserialize<string[]>(output).SequenceEqual(literals),"Real process arguments preserve Unicode, spaces, quotes, trailing slashes and shell metacharacters");
   bool nonzero=false;try{await StartupRuntime.RunProcess(exe,new[]{"--fail"},5,CancellationToken.None);}catch(IOException e){nonzero=e.Message.Contains("expected child failure");}Check(nonzero,"Nonzero child exit surfaces stderr");
   bool timedOut=false;try{await StartupRuntime.RunProcess(exe,new[]{"--sleep"},1,CancellationToken.None);}catch(TimeoutException){timedOut=true;}Check(timedOut,"Child timeout terminates the startup command and returns");
-  using(var cts=new CancellationTokenSource(150)){bool stopped=false;try{await StartupRuntime.RunProcess(exe,new[]{"--sleep"},5,cts.Token);}catch(OperationCanceledException){stopped=true;}Check(stopped,"User cancellation interrupts a real running startup command");}
+  using(var cts=new CancellationTokenSource(150)){
+   bool stopped=false;
+   try{await StartupRuntime.RunProcess(exe,new[]{"--sleep"},5,cts.Token);}
+   catch(OperationCanceledException error){stopped=error.CancellationToken==cts.Token;}
+   Check(stopped,"User cancellation interrupts a real running startup command and preserves the caller token");
+   bool skipped=false;
+   try{await StartupRuntime.RunProcess(exe+".missing",new[]{"--sleep"},5,cts.Token);}
+   catch(OperationCanceledException error){skipped=error.CancellationToken==cts.Token;}
+   Check(skipped,"An already cancelled request exits before starting a process");
+  }
+  string fresh=await StartupRuntime.RunProcess(exe,new[]{"--echo","fresh"},5,CancellationToken.None);
+  Check(Storage.Json().Deserialize<string[]>(fresh).SequenceEqual(new[]{"fresh"}),"A new command succeeds after timeout and cancellation without stale output");
  }
  static int Main(string[] args){Console.OutputEncoding=new UTF8Encoding(false);if(args[0]=="--echo"){Console.Write(Storage.Json().Serialize(args.Skip(1).ToArray()));return 0;}if(args[0]=="--fail"){Console.Error.Write("expected child failure");return 7;}if(args[0]=="--sleep"){Thread.Sleep(10000);return 0;}
   try{Run().GetAwaiter().GetResult();File.WriteAllLines(args[0],log,Encoding.UTF8);Console.WriteLine(String.Join(Environment.NewLine,log));return 0;}catch(Exception e){log.Add("FAIL: "+e);File.WriteAllLines(args[0],log,Encoding.UTF8);Console.WriteLine(e);return 1;}
