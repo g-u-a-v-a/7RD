@@ -147,6 +147,23 @@ class HardeningTests {
    Received.TrySetResult(String.Format(format,args));
   }
  }
+ static async Task ClosedConnection(){
+  using(var connection=new CodexConnection())
+  using(var stop=new CancellationTokenSource()){
+   stop.Cancel();
+   foreach(var phase in new[]{"before start","after dispose"}){
+    Check(!connection.IsAlive,"Codex inactive "+phase);
+    bool cancelled=false,closed=false;
+    try{await connection.Call("fixture",null,stop.Token);}
+    catch(OperationCanceledException e){cancelled=e.CancellationToken==stop.Token;}
+    Check(cancelled,"Codex respects pre-cancellation "+phase);
+    try{await connection.Call("fixture",null,CancellationToken.None);}
+    catch(IOException){closed=true;}
+    Check(closed,"Codex rejects requests "+phase);
+    connection.Dispose();
+   }
+  }
+ }
  static void Worker(){
   string original=Environment.GetEnvironmentVariable("PATH");
   string fixture=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"))).FullName;
@@ -242,6 +259,7 @@ class HardeningTests {
     Check(cli!=null&&File.Exists(cli)&&CodexConnection.SignedCli(cli),"installed signed CLI "+CodexConnection.NativeArchitecture());
     return 0;
    }
+   ClosedConnection().GetAwaiter().GetResult();
    Worker();CliMetadata();Diagnostics();Registry();
    var run=Http();
    if(Task.WhenAny(run,Task.Delay(45000)).GetAwaiter().GetResult()!=run)throw new TimeoutException("Loopback fixture timed out");
