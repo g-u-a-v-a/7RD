@@ -8,7 +8,7 @@ if($reason){
  return
 }
 $root=Split-Path $PSScriptRoot -Parent
-$work=Join-Path $env:TEMP ('SundayHardening-'+[guid]::NewGuid().ToString('N'))
+$work=Join-Path ([IO.Path]::GetTempPath()) ('SundayHardening-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $work | Out-Null
 . (Join-Path $root 'Build.ps1') -OutputPath (Join-Path $work 'WhaleDesk.exe')
 $exe=Join-Path $work 'HardeningTests.exe'

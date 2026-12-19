@@ -1,4 +1,4 @@
-param([string]$WorkDirectory=(Join-Path $env:TEMP 'SundayCodexTests'),[switch]$ReportInWorkDirectory,[switch]$RequireComplete)
+param([string]$WorkDirectory=(Join-Path $(if($env:TEMP){$env:TEMP}else{[IO.Path]::GetTempPath()}) 'SundayCodexTests'),[switch]$ReportInWorkDirectory,[switch]$RequireComplete)
 $ErrorActionPreference='Stop'
 $appDir=Split-Path $PSScriptRoot -Parent
 if($ReportInWorkDirectory){$WorkDirectory=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WorkDirectory)}

@@ -1,4 +1,4 @@
-param([string]$WorkDirectory = (Join-Path $env:TEMP 'SundayDesktopTests'),[switch]$ReportInWorkDirectory,[switch]$DiagnosticsOnly,[switch]$RequireComplete)
+param([string]$WorkDirectory = (Join-Path $(if($env:TEMP){$env:TEMP}else{[IO.Path]::GetTempPath()}) 'SundayDesktopTests'),[switch]$ReportInWorkDirectory,[switch]$DiagnosticsOnly,[switch]$RequireComplete)
 $ErrorActionPreference='Stop'
 $appDir=Split-Path $PSScriptRoot -Parent
 $suite=if($DiagnosticsOnly){'DesktopDiagnosticsTests'}else{'DesktopBehaviorTests'}

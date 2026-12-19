@@ -1,6 +1,6 @@
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'ConnectionTestPrerequisites.ps1')
-$work=Join-Path $env:TEMP ('Sunday prerequisites '+[guid]::NewGuid().ToString('N'))
+$work=Join-Path ([IO.Path]::GetTempPath()) ('Sunday prerequisites '+[guid]::NewGuid().ToString('N'))
 $base=Join-Path $work 'Microsoft.NET\Framework64\v4.0.30319'
 New-Item -ItemType Directory -Path (Join-Path $base 'WPF') -Force | Out-Null
 if((Get-ConnectionTestSkipReason Fixture '') -ne 'SKIP: Fixture requires Windows'){throw 'Missing Windows'}
@@ -28,4 +28,20 @@ foreach($suite in 'StartupTests','CodexTests','HardeningTests','DesktopBehaviorT
  try{& $script @options -RequireComplete | Out-Null;throw 'Strict mode returned'}
  catch{if($_.Exception.Message -ne "Incomplete test suite: $suite"){throw}}
  Write-Output "PASS $suite strict"
+}
+if([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT){
+ $previousTemp=$env:TEMP
+ $previousTmp=$env:TMP
+ try{
+  $env:TEMP=$null
+  $env:TMP=$work
+  foreach($suite in 'Startup','Codex','DesktopBehavior'){
+   $result=& (Join-Path $work "Run-${suite}Tests.ps1") -ReportInWorkDirectory
+   if($result -ne "SKIP: ${suite}Tests fixture"){throw "Missing TEMP fallback for $suite"}
+   Write-Output "PASS $suite default directory without TEMP"
+  }
+ }finally{
+  $env:TEMP=$previousTemp
+  $env:TMP=$previousTmp
+ }
 }
