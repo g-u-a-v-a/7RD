@@ -176,6 +176,13 @@ class HardeningTests {
   Check(report.ReadStartup(()=>true)&&report.Warnings()=="\n程式清單更新失敗","registry recovery preserves unrelated warning");
   report.RefreshApps(()=>Task.FromResult(0)).GetAwaiter().GetResult();
   Check(!report.ReadStartup(()=>false)&&report.Warnings()=="","successful refresh clears stale warnings");
+  report.WriteLog(path,"fixture-secret");
+  Check(report.Warnings()=="\n無法寫入啟動記錄","file in place of directory emits a fixed warning");
+  var folder=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,Guid.NewGuid().ToString("N"));
+  report.WriteLog(folder,"BEGIN");report.WriteLog(folder,"READY");
+  var lines=File.ReadAllLines(Path.Combine(folder,"startup.log"));
+  Check(lines.Length==2&&lines[0].EndsWith(" BEGIN")&&lines[1].EndsWith(" READY"),"successful writes append the original chronological format");
+  Check(report.Warnings()=="","successful startup log write clears failure");
   var time=new DateTime(2026,12,20,7,5,3);
   Check(calls==0&&report.Open(find).Contains("尚未檢查"),"initial diagnostics without LM probe");
   report.Record("offline",time);

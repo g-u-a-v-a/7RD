@@ -24,7 +24,7 @@ using Forms=System.Windows.Forms;
 namespace WhaleDesk {
  internal sealed class ConnectionDiagnostics {
   string last="尚未檢查";
-  volatile bool appsFailed,startupFailed;
+  volatile bool appsFailed,startupFailed,logFailed;
   internal async Task RefreshApps(Func<Task> refresh){
    try{await refresh();appsFailed=false;}
    catch(Exception){appsFailed=true;}
@@ -33,8 +33,17 @@ namespace WhaleDesk {
    try{bool enabled=read();startupFailed=false;return enabled;}
    catch(Exception){startupFailed=true;return false;}
   }
+  internal void WriteLog(string root,string message){
+   lock(SecureFiles.Gate){
+    try{
+     Directory.CreateDirectory(root);
+     File.AppendAllText(Path.Combine(root,"startup.log"),DateTime.Now.ToString("s")+" "+message+Environment.NewLine,Encoding.UTF8);
+     logFailed=false;
+    }catch(Exception){logFailed=true;}
+   }
+  }
   internal string Warnings(){
-   return (appsFailed?"\n程式清單更新失敗":"")+(startupFailed?"\n無法讀取登入啟動設定":"");
+   return (appsFailed?"\n程式清單更新失敗":"")+(startupFailed?"\n無法讀取登入啟動設定":"")+(logFailed?"\n無法寫入啟動記錄":"");
   }
   internal void Record(string status,DateTime time){
    last=status+"\n最後檢查（本機時間）  "+time.ToString("yyyy-MM-dd HH:mm:ss",System.Globalization.CultureInfo.InvariantCulture);
@@ -196,7 +205,7 @@ namespace WhaleDesk {
    messages.Children.Add(ResultButton(h.Kind=="app"?"選擇程式":"選擇檔案",()=>{var picker=new Microsoft.Win32.OpenFileDialog{Title="選擇「"+h.Query+"」的位置",Filter=h.Kind=="app"?"程式或捷徑|*.exe;*.lnk":"檔案|*.*",CheckFileExists=true};if(picker.ShowDialog(Window)==true)SendSelection(picker.FileName);}));messages.Children.Add(ResultButton("取消這次尋找",()=>SendSelection("取消")));
   }
   void BusyControls(bool value){Find<Button>("ImageButton").IsEnabled=!value&&!preparingImage;Find<Button>("PasteImageButton").IsEnabled=!value&&!preparingImage;Find<Button>("RemoveImageButton").IsEnabled=!value&&!preparingImage;send.IsEnabled=!value&&!preparingImage&&ready;stop.IsEnabled=value;newButton.IsEnabled=!value;settingsButton.IsEnabled=!value;toolsButton.IsEnabled=!value;sessions.IsEnabled=!value;reconnect.IsEnabled=!value;}
-  void StartupLog(string message){try{lock(SecureFiles.Gate){Directory.CreateDirectory(Storage.Root);File.AppendAllText(Path.Combine(Storage.Root,"startup.log"),DateTime.Now.ToString("s")+" "+message+Environment.NewLine,Encoding.UTF8);}}catch{}}
+  void StartupLog(string message){diagnostics.WriteLog(Storage.Root,message);}
   readonly ConnectionDiagnostics diagnostics=new ConnectionDiagnostics();
   async Task Check(){try{var state=await startup.CheckStatus(host.Settings,CancellationToken.None);ready=state==LocalStatus.Ready;connection.Text=StartupRuntime.Label(state,host.Settings.Model);}catch{ready=false;connection.Text="○ 尚未連線 · 可按重新連線啟動模型";}diagnostics.Record(connection.Text,DateTime.Now);send.IsEnabled=ready&&!busy;}
   async Task PrepareConnection(){if(busy)return;CloseQuestion();busy=true;ready=false;BusyControls(true);host.Pet.BeginWorking();cancellation=new CancellationTokenSource(TimeSpan.FromMinutes(5));watch=Stopwatch.StartNew();phase="正在準備本機模型";elapsed.Start();connection.Text="◌ "+phase;string result="";bool cancelled=false;StartupLog("BEGIN");
