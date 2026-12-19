@@ -1,4 +1,4 @@
-param([string]$WorkDirectory=(Join-Path $env:TEMP ('SundayAway-'+[guid]::NewGuid().ToString('N'))))
+param([string]$WorkDirectory=(Join-Path $env:TEMP ('SundayAway-'+[guid]::NewGuid().ToString('N'))),[switch]$RestrictedEnvironment)
 $ErrorActionPreference='Stop'
 $appDir=Split-Path $PSScriptRoot -Parent
 $WorkDirectory=[IO.Path]::GetFullPath($WorkDirectory)
@@ -11,11 +11,18 @@ foreach($name in @('AwayBrokerTests','AwaySetupTests','AwayFlowTests','AwayPanel
  $assembly=if($name -in @('AwayBrokerTests','AwaySetupTests','AwayProcessTests','AwayMultiGameBrokerTests')){'SundayApprovedRunner.exe'}else{'WhaleDesk.exe'}
  & "$fw\csc.exe" /nologo /target:winexe /codepage:65001 ('/r:'+(Join-Path $WorkDirectory $assembly)) ('/out:'+(Join-Path $WorkDirectory ($name+'.exe'))) @refs (Join-Path $PSScriptRoot ($name+'.cs'))
  if($LASTEXITCODE -ne 0){throw "$name compile failed"}
+ if($RestrictedEnvironment -and $name -eq 'AwayProcessTests'){
+  Write-Output 'SKIP: AwayProcessTests (-RestrictedEnvironment, requires job breakaway and WMI)'
+  continue
+ }
  $fixture=Join-Path $env:TEMP ('awaytest-'+[guid]::NewGuid().ToString('N'))
  $report=Join-Path $WorkDirectory ($name+'.txt')
- $test=Start-Process -FilePath (Join-Path $WorkDirectory ($name+'.exe')) -ArgumentList @(('"'+$fixture+'"'),('"'+$report+'"')) -WindowStyle Hidden -PassThru
+ $testArguments=@(('"'+$fixture+'"'),('"'+$report+'"'))
+ if($RestrictedEnvironment -and $name -eq 'AwaySetupTests'){$testArguments+='--restricted'}
+ $test=Start-Process -FilePath (Join-Path $WorkDirectory ($name+'.exe')) -ArgumentList $testArguments -WindowStyle Hidden -PassThru
  if(-not $test.WaitForExit(90000)){$test.Kill();throw "$name timeout"}
  if($name -eq 'AwayPanelTests'){Copy-Item -LiteralPath (Join-Path $fixture 'AwayPanelTests.txt') -Destination $report -Force;if($test.ExitCode -eq 0){Copy-Item -LiteralPath (Join-Path $fixture 'away-panel.png') -Destination (Join-Path $WorkDirectory 'away-panel.png') -Force}}
  if($test.ExitCode -ne 0){Get-Content -LiteralPath $report;throw "$name failed"}
+ Get-Content -LiteralPath $report | Where-Object {$_ -match '^SKIP:'}
  Write-Output ($name+': '+@(Select-String -LiteralPath $report -Pattern '^PASS').Count+' passed')
 }
