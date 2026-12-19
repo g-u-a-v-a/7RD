@@ -1,0 +1,42 @@
+# Run 腳本離線驗收紀錄
+
+2026-12-20，增量 E。31 支腳本以隔離副本或此 worktree 的 artifacts 執行，修正後重跑受影響項目。統計最後一次執行的 PASS 行或子套件回報數，重複執行的共用案例分列於各腳本。失敗欄計入中止該腳本的環境錯誤，未執行部分不算通過。
+
+- Sandbox、SecureFeature 需要另行安裝的 Runtime/Python/python.exe 與相依套件，請見 Runtime/Python/README.md。兩者已編譯，未替換正式隔離環境。
+- Run-Tests 在 ExperienceTests 建立 HKCU 測試機碼時遭拒。自動審核未允許提升權限，因為測試結束會刪除該測試機碼。
+- Away 需要 Windows 工作排程器讀取權限及允許測試子程序脫離工作的環境。GoogleSearch 使用獨立 Edge 設定檔與合成網頁。
+- 未執行 Live、Gateway、真實模型、帳號登入、預覽及效能觀測等選用模式。Discord 僅測試替身。檔案整理測試應在 AppData 以外執行，保留產品對系統資料夾的限制。
+
+| 腳本 | 通過 | 失敗 |
+|---|---:|---:|
+| Run-AnimationTests.ps1 | 35 | 0 |
+| Run-AutonomyTests.ps1 | 221 | 0 |
+| Run-AwayTests.ps1 | 124 | 1 |
+| Run-BilibiliTests.ps1 | 29 | 0 |
+| Run-ChatTaskTests.ps1 | 60 | 0 |
+| Run-ClockIntegrationTests.ps1 | 9 | 0 |
+| Run-CodexTests.ps1 | 29 | 0 |
+| Run-ConversationTests.ps1 | 101 | 0 |
+| Run-DesktopBehaviorTests.ps1 | 7 | 0 |
+| Run-DiaryAutomaticTests.ps1 | 30 | 0 |
+| Run-DiaryQuestionTests.ps1 | 44 | 0 |
+| Run-DiaryReferenceTests.ps1 | 51 | 0 |
+| Run-DiaryScheduleTests.ps1 | 49 | 0 |
+| Run-DiarySummaryTests.ps1 | 37 | 0 |
+| Run-DiaryTests.ps1 | 28 | 0 |
+| Run-Discord.ps1 | 51 | 0 |
+| Run-DiscordCompletionTests.ps1 | 16 | 0 |
+| Run-DiscordSpeechTests.ps1 | 68 | 0 |
+| Run-GoogleSearchTests.ps1 | 17 | 0 |
+| Run-HardeningTests.ps1 | 52 | 0 |
+| Run-ModelFirstTests.ps1 | 34 | 0 |
+| Run-P1Tests.ps1 | 51 | 0 |
+| Run-ProactiveClockTests.ps1 | 83 | 0 |
+| Run-RuntimeTests.ps1 | 69 | 0 |
+| Run-SandboxTests.ps1 | 0 | 1 |
+| Run-SecureFeatureTests.ps1 | 30 | 1 |
+| Run-SpeechGateTests.ps1 | 30 | 0 |
+| Run-Stage5Tests.ps1 | 56 | 0 |
+| Run-StartupTests.ps1 | 30 | 0 |
+| Run-TaskEngineTests.ps1 | 77 | 0 |
+| Run-Tests.ps1 | 114 | 1 |

@@ -1,10 +1,11 @@
-param([string]$WorkDirectory, [string]$PreviewImage, [switch]$SkipBuild)
+param([string]$WorkDirectory=(Join-Path $env:TEMP ('SundayStage5-'+[guid]::NewGuid().ToString('N'))), [string]$PreviewImage, [switch]$SkipBuild)
 $ErrorActionPreference='Stop'
 $appDir=Split-Path $PSScriptRoot -Parent
 $WorkDirectory=[IO.Path]::GetFullPath($WorkDirectory)
 New-Item -ItemType Directory -Path (Join-Path $WorkDirectory 'Source') -Force | Out-Null
 if(-not $SkipBuild){& (Join-Path $appDir 'Build.ps1') -OutputPath (Join-Path $WorkDirectory 'WhaleDesk.exe')}
 Copy-Item -LiteralPath (Join-Path $appDir 'Source\Chat.xaml') -Destination (Join-Path $WorkDirectory 'Source\Chat.xaml') -Force
+if(-not $PreviewImage){$PreviewImage=Join-Path $appDir 'Assets\Sunday-preview.png'}
 $fw='C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
 $refs=@('System.Xaml.dll','System.Web.Extensions.dll','System.Net.Http.dll','System.Drawing.dll','System.Windows.Forms.dll','WPF\PresentationCore.dll','WPF\PresentationFramework.dll','WPF\WindowsBase.dll')|ForEach-Object{'/r:'+(Join-Path $fw $_)}
 foreach($name in @('Stage5Tests','Stage5Probe','Stage5LaunchTests','Stage5PanelTests')){

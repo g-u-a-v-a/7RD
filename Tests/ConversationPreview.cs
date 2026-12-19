@@ -21,7 +21,8 @@ sealed class ConversationPreview:IDiaryProbe,IDisposable {
  public DiaryActivity Activity(){return new DiaryActivity{Chat=busy,IdleMinutes=10,FullScreen=full,Draft=draft,Jobs=job?1:0};}
  public double Gpu(CancellationToken token){return gpu;}
  public DiaryResources Resources(CancellationToken token){return new DiaryResources{AvailableGiB=12,AvailablePercent=65};}
- internal ConversationPreview(ConversationModel model){
+ internal ConversationPreview(ConversationModel model,DateTimeOffset? initial=null){
+  if(initial.HasValue)Time=initial.Value;
   Clock=new ProactiveClock(Now,()=>watch.Elapsed+offset);
   Service=new DesktopConversation(Clock,this,async (input,start,ct,usage)=>{
    captured=input;active=true;
