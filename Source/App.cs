@@ -22,6 +22,41 @@ using Forms=System.Windows.Forms;
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace WhaleDesk {
+ internal sealed class ConnectionDiagnostics {
+  string last="尚未檢查";
+  internal void Record(string status,DateTime time){
+   last=status+"\n最後檢查（本機時間）  "+time.ToString("yyyy-MM-dd HH:mm:ss",System.Globalization.CultureInfo.InvariantCulture);
+  }
+  static string Architecture(string path){
+   using(var reader=new BinaryReader(File.OpenRead(path))){
+    if(reader.ReadUInt16()!=0x5a4d)return "未知";
+    reader.BaseStream.Position=0x3c;
+    reader.BaseStream.Position=reader.ReadUInt32();
+    if(reader.ReadUInt32()!=0x4550)return "未知";
+    switch(reader.ReadUInt16()){
+     case 0x8664:return "x64";
+     case 0xaa64:return "ARM64";
+     case 0x14c:return "x86";
+     default:return "未知";
+    }
+   }
+  }
+  // Read file metadata only. Never run an executable from PATH to query its version.
+  internal string Open(Func<string> findCli){
+   string cli="找不到 Codex CLI";
+   try{
+    string candidate=findCli();
+    if(candidate==null)return "Codex CLI\n略過非本機固定磁碟路徑\n\nLM Studio\n"+last;
+    string path=Path.GetFullPath(candidate);
+    cli=path;
+    string version=FileVersionInfo.GetVersionInfo(path).FileVersion;
+    cli+="\n檔案版本  "+(String.IsNullOrWhiteSpace(version)?"未知":version);
+    cli+="\n架構  "+Architecture(path);
+   }catch(FileNotFoundException){cli="找不到 Codex CLI";}
+   catch(Exception){cli+="\n無法讀取檔案資訊";}
+   return "Codex CLI\n"+cli+"\n\nLM Studio\n"+last;
+  }
+ }
  public class Entry {
   static Mutex mutex;
   [STAThread] public static void Main(string[] args){
@@ -150,12 +185,13 @@ namespace WhaleDesk {
   }
   void BusyControls(bool value){Find<Button>("ImageButton").IsEnabled=!value&&!preparingImage;Find<Button>("PasteImageButton").IsEnabled=!value&&!preparingImage;Find<Button>("RemoveImageButton").IsEnabled=!value&&!preparingImage;send.IsEnabled=!value&&!preparingImage&&ready;stop.IsEnabled=value;newButton.IsEnabled=!value;settingsButton.IsEnabled=!value;toolsButton.IsEnabled=!value;sessions.IsEnabled=!value;reconnect.IsEnabled=!value;}
   void StartupLog(string message){try{lock(SecureFiles.Gate){Directory.CreateDirectory(Storage.Root);File.AppendAllText(Path.Combine(Storage.Root,"startup.log"),DateTime.Now.ToString("s")+" "+message+Environment.NewLine,Encoding.UTF8);}}catch{}}
-  async Task Check(){try{var state=await startup.CheckStatus(host.Settings,CancellationToken.None);ready=state==LocalStatus.Ready;connection.Text=StartupRuntime.Label(state,host.Settings.Model);}catch{ready=false;connection.Text="○ 尚未連線 · 可按重新連線啟動模型";}send.IsEnabled=ready&&!busy;}
+  readonly ConnectionDiagnostics diagnostics=new ConnectionDiagnostics();
+  async Task Check(){try{var state=await startup.CheckStatus(host.Settings,CancellationToken.None);ready=state==LocalStatus.Ready;connection.Text=StartupRuntime.Label(state,host.Settings.Model);}catch{ready=false;connection.Text="○ 尚未連線 · 可按重新連線啟動模型";}diagnostics.Record(connection.Text,DateTime.Now);send.IsEnabled=ready&&!busy;}
   async Task PrepareConnection(){if(busy)return;CloseQuestion();busy=true;ready=false;BusyControls(true);host.Pet.BeginWorking();cancellation=new CancellationTokenSource(TimeSpan.FromMinutes(5));watch=Stopwatch.StartNew();phase="正在準備本機模型";elapsed.Start();connection.Text="◌ "+phase;string result="";bool cancelled=false;StartupLog("BEGIN");
    try{await host.Memory.Foreground();await startup.Prepare(host.Settings,message=>{phase=message;connection.Text="◌ "+message;progress.Text=message+" · 可按停止";StartupLog(message);},cancellation.Token);ready=true;connection.Text="● 本機已連線  ·  "+host.Settings.Model;result="模型已就緒 · "+watch.Elapsed.TotalSeconds.ToString("0.0")+" 秒 · 可以開始聊天";StartupLog("READY "+host.Settings.Model+" "+watch.Elapsed.TotalSeconds.ToString("0.0")+"s");ExperienceMemory.Current.TryObserve("model_startup",host.Settings.Model,host.Settings,"observed","已載入清單與本機 API 均確認指定模型可用。",result);}
    catch(OperationCanceledException){cancelled=true;connection.Text="○ 準備已停止 · 可按重新連線";result="已停止等待；LM Studio 可能仍在完成載入，重新連線時會先檢查狀態。";StartupLog("CANCELLED");}
    catch(Exception ex){connection.Text="○ 模型尚未就緒 · 可按重新連線";result=ex.Message;StartupLog("FAILED "+ex.Message);ExperienceMemory.Current.TryObserve("model_startup",host.Settings.Model,host.Settings,"failed","未通過啟動與 API 檢查。",ex.Message);}
-   finally{elapsed.Stop();watch.Stop();host.Memory.Idle();busy=false;if(!host.Quitting){host.Pet.Finish(ready,cancelled);BusyControls(false);progress.Text=result;input.Focus();}cancellation.Dispose();cancellation=null;}
+   finally{if(!cancelled)diagnostics.Record(connection.Text,DateTime.Now);elapsed.Stop();watch.Stop();host.Memory.Idle();busy=false;if(!host.Quitting){host.Pet.Finish(ready,cancelled);BusyControls(false);progress.Text=result;input.Focus();}cancellation.Dispose();cancellation=null;}
   }
   public void Cancel(){CloseQuestion();if(cancellation!=null)cancellation.Cancel();}
   async Task Send(){
@@ -195,8 +231,17 @@ namespace WhaleDesk {
    var auto=new CheckBox{Content="開啟 Sunday 時自動載入模型並連線",IsChecked=host.Settings.AutoStartModel,Foreground=Brushes.White,Margin=new Thickness(0,2,0,16)};p.Children.Add(auto);
    bool startupEnabled=false;try{startupEnabled=WindowsStartup.IsEnabled();}catch{}var login=new CheckBox{Content="登入 Windows 時啟動 Sunday（先只顯示精靈）",IsChecked=startupEnabled,Foreground=Brushes.White,Margin=new Thickness(0,0,0,16)};p.Children.Add(login);
    var info=new TextBlock{Text="支援 Qwen 9B Q4 與原本的 35B Q3 自動載入。模型已載入時沿用；不會自動卸載其他模型。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)};
-   var row=new StackPanel{Orientation=Orientation.Horizontal};var check=new Button{Content="檢查連線",Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,0,8,10)};var start=new Button{Content="載入模型並連線",Padding=new Thickness(10,6,10,6),VerticalAlignment=VerticalAlignment.Top};row.Children.Add(check);row.Children.Add(start);p.Children.Add(row);p.Children.Add(info);
-   check.Click+=async(s,e)=>{try{var list=await client.Models(address.Text);string selected=model.Text;model.ItemsSource=list;model.Text=list.Contains(selected)?selected:list.FirstOrDefault();info.Text=list.Count+" 個模型可選。";}catch(Exception ex){info.Text="無法連線："+ex.Message;}};
+   var row=new StackPanel{Orientation=Orientation.Horizontal};var check=new Button{Content="檢查連線",Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,0,8,10)};var start=new Button{Content="載入模型並連線",Padding=new Thickness(10,6,10,6),VerticalAlignment=VerticalAlignment.Top};row.Children.Add(check);row.Children.Add(start);
+   var details=new Button{Content="連線診斷",Padding=new Thickness(10,6,10,6),Margin=new Thickness(8,0,0,10)};
+   details.Click+=async(s,e)=>{
+    details.IsEnabled=false;
+    try{
+     string report=await Task.Run(()=>diagnostics.Open(()=>CodexConnection.FindCli(true)));
+     if(w.IsVisible)MessageBox.Show(w,report,"連線診斷");
+    }finally{details.IsEnabled=true;}
+   };
+   row.Children.Add(details);p.Children.Add(row);p.Children.Add(info);
+   check.Click+=async(s,e)=>{try{var list=await client.Models(address.Text);string selected=model.Text;model.ItemsSource=list;model.Text=list.Contains(selected)?selected:list.FirstOrDefault();info.Text=list.Count+" 個模型可選。";diagnostics.Record("設定測試已連線 · "+info.Text,DateTime.Now);}catch(Exception ex){diagnostics.Record("設定測試無法取得模型清單",DateTime.Now);info.Text="無法連線："+ex.Message;}};
    Action saveValues=()=>{string endpoint=LocalClient.Base(address.Text);if(String.IsNullOrWhiteSpace(model.Text))throw new Exception("請填入模型名稱。");host.Settings.Endpoint=endpoint;host.Settings.Model=model.Text.Trim();host.Settings.AutoStartModel=auto.IsChecked==true;Storage.SaveSettings(host.Settings);WindowsStartup.SetEnabled(login.IsChecked==true);};
    start.Click+=async(s,e)=>{try{saveValues();w.Close();await PrepareConnection();}catch(Exception ex){info.Text=ex.Message;}};
    var save=new Button{Content="儲存設定",Padding=new Thickness(12,8,12,8),HorizontalAlignment=HorizontalAlignment.Right};p.Children.Add(save);save.Click+=async(s,e)=>{try{saveValues();w.Close();if(host.Settings.AutoStartModel)await PrepareConnection();else await Check();}catch(Exception ex){info.Text=ex.Message;}};

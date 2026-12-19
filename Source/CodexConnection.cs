@@ -100,8 +100,19 @@ namespace WhaleDesk {
    }catch(System.Security.Cryptography.CryptographicException){return false;}
    finally{Marshal.DestroyStructure(trust.File,typeof(TrustFile));Marshal.FreeHGlobal(trust.File);}
   }
-  public static string FindCli(){
-   foreach(string dir in (Environment.GetEnvironmentVariable("PATH")??"").Split(';')){try{string f=Path.Combine(dir.Trim('"'),"codex.exe");if(File.Exists(f))return f;}catch{}}
+  internal static bool LocalCandidate(string path){
+   string root=Path.GetPathRoot(Path.GetFullPath(path));
+   return !root.StartsWith(@"\\")&&new DriveInfo(root).DriveType==DriveType.Fixed;
+  }
+  public static string FindCli(){return FindCli(false);}
+  internal static string FindCli(bool localOnly){
+   foreach(string dir in (Environment.GetEnvironmentVariable("PATH")??"").Split(';')){
+    try{
+     string f=Path.Combine(dir.Trim('"'),"codex.exe");
+     if(localOnly&&!LocalCandidate(f))return null;
+     if(File.Exists(f))return f;
+    }catch{}
+   }
    string cli=InstalledCli();if(cli!=null)return cli;
    throw new FileNotFoundException("找不到 Codex CLI；請安裝或更新官方 Codex 桌面程式後重開 Sunday。");
   }

@@ -91,6 +91,23 @@ class HardeningTests {
   catch(OperationCanceledException){caller=true;}
   Check(caller,"explicit cancellation is not timeout");
  }
+ static void Diagnostics(){
+  int calls=0;
+  string path=typeof(HardeningTests).Assembly.Location;
+  Func<string> find=()=>{calls++;return path;};
+  var report=new ConnectionDiagnostics();
+  var time=new DateTime(2026,12,20,7,5,3);
+  Check(calls==0&&report.Open(find).Contains("尚未檢查"),"initial diagnostics without LM probe");
+  report.Record("offline",time);
+  report.Record("ready",time.AddSeconds(1));
+  Check(calls==1,"status changes do not trigger CLI discovery");
+  string text=report.Open(find);
+  Check(text.Contains(path)&&text.Contains(System.Diagnostics.FileVersionInfo.GetVersionInfo(path).FileVersion)&&text.Contains("x64"),"CLI path, file version and PE architecture");
+  Check(text.Contains("ready")&&!text.Contains("offline")&&text.Contains("2026-12-20 07:05:04"),"latest completed check replaces previous status");
+  Check(!CodexConnection.LocalCandidate(@"\\server\share\codex.exe")&&report.Open(()=>null).Contains("略過"),"skip UNC paths without accessing the share");
+  string missing=report.Open(()=>{throw new FileNotFoundException("sensitive");});
+  Check(missing.Contains("找不到")&&missing.Contains("ready")&&!missing.Contains("sensitive"),"missing CLI preserves LM status without exception detail");
+ }
  static int Main(string[] args){
   try{
    if(args.Contains("--installed")){
@@ -98,7 +115,7 @@ class HardeningTests {
     Check(cli!=null&&File.Exists(cli)&&CodexConnection.SignedCli(cli),"installed signed CLI "+CodexConnection.NativeArchitecture());
     return 0;
    }
-   Registry();Http().GetAwaiter().GetResult();return 0;
+   Diagnostics();Registry();Http().GetAwaiter().GetResult();return 0;
   }catch(Exception e){Console.Error.WriteLine(e);return 1;}
  }
 }
