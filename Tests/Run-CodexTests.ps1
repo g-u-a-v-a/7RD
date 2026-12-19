@@ -1,6 +1,7 @@
-param([string]$WorkDirectory=(Join-Path $env:TEMP 'SundayCodexTests'))
+param([string]$WorkDirectory=(Join-Path $env:TEMP 'SundayCodexTests'),[switch]$ReportInWorkDirectory)
 $ErrorActionPreference='Stop'
 $appDir=Split-Path $PSScriptRoot -Parent
+$reportRoot=if($ReportInWorkDirectory){[IO.Path]::GetFullPath($WorkDirectory)}else{$appDir}
 New-Item -ItemType Directory -Path $WorkDirectory -Force | Out-Null
 $assembly=Join-Path $WorkDirectory 'Sunday-Codex-Tests-Build.exe'
 & (Join-Path $appDir 'Build.ps1') -OutputPath $assembly
@@ -8,5 +9,5 @@ if($LASTEXITCODE -ne 0){throw 'Build failed'}
 $exe=Join-Path $WorkDirectory 'CodexTests.exe'
 & C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe /nologo /target:exe /platform:x64 /codepage:65001 "/out:$exe" "/r:$assembly" (Join-Path $PSScriptRoot 'CodexTests.cs')
 if($LASTEXITCODE -ne 0){throw 'Tests build failed'}
-& $exe (Join-Path $appDir 'CodexTests.txt')
+& $exe (Join-Path $reportRoot 'CodexTests.txt')
 if($LASTEXITCODE -ne 0){throw 'Codex tests failed'}

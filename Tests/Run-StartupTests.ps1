@@ -1,6 +1,7 @@
-param([string]$WorkDirectory = (Join-Path $env:TEMP 'SundayStartupTests'))
+param([string]$WorkDirectory = (Join-Path $env:TEMP 'SundayStartupTests'),[switch]$ReportInWorkDirectory)
 $ErrorActionPreference='Stop'
 $appDir=Split-Path $PSScriptRoot -Parent
+$reportRoot=if($ReportInWorkDirectory){[IO.Path]::GetFullPath($WorkDirectory)}else{$appDir}
 New-Item -ItemType Directory -Path $WorkDirectory -Force | Out-Null
 $exe=Join-Path $WorkDirectory 'StartupTests.exe'
 # Reuse the application source list (including DiscordCompletion and ChatTaskOptions).
@@ -9,5 +10,5 @@ $exe=Join-Path $WorkDirectory 'StartupTests.exe'
 $testArgs=@($arguments | Where-Object {$_ -notmatch '^/(out|target):'})
 & "$framework\csc.exe" /target:exe /main:StartupTests "/out:$exe" @testArgs (Join-Path $PSScriptRoot 'StartupTests.cs')
 if($LASTEXITCODE -ne 0){throw 'Startup tests build failed'}
-& $exe (Join-Path $appDir 'StartupTests.txt')
+& $exe (Join-Path $reportRoot 'StartupTests.txt')
 if($LASTEXITCODE -ne 0){throw 'Startup tests failed'}
