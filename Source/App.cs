@@ -248,8 +248,12 @@ namespace WhaleDesk {
    details.Click+=async(s,e)=>{
     details.IsEnabled=false;
     try{
+     string selected=model.Text,endpoint=address.Text;
+     var probe=ManualDiagnostics.Read(endpoint,selected);
      string report=await Task.Run(()=>diagnostics.Open(()=>CodexConnection.FindCli(true)));
-     if(w.IsVisible)MessageBox.Show(w,report,"連線診斷");
+     string summary=ManualDiagnostics.Summary(selected,await probe);
+     if(w.IsVisible)ManualDiagnostics.Show(w,summary,"本次查詢模型  "+selected+"\n"+report);
+    }catch(Exception){info.Text="無法顯示診斷，請稍後再試。";
     }finally{details.IsEnabled=true;}
    };
    row.Children.Add(details);p.Children.Add(row);p.Children.Add(info);

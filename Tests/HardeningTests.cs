@@ -58,6 +58,22 @@ class HardeningTests {
     Check(await StartupRuntime.Probe(url,"123",CancellationToken.None)==LocalStatus.Invalid,"invalid model response "+body);
     await serve;
    }
+   const string native="{\"models\":[{\"key\":\"vendor/q\",\"loaded_instances\":[{\"id\":\"q\"}]},{\"key\":\"other\",\"loaded_instances\":[]}]}";
+   var get=DiarySummaryTests.Serve(server,native);
+   Check(await ManualDiagnostics.Read(url,"q")==LoadState.Loaded,"loaded by instance ID");
+   Check((await get)=="GET /api/v1/models HTTP/1.1\n","single read-only native list GET without body");
+   Check(ManualDiagnostics.Parse(native,"vendor/q")==LoadState.Loaded,"loaded by model key");
+   Check(ManualDiagnostics.Parse(native,"other")==LoadState.Unloaded,"installed without instances");
+   Check(ManualDiagnostics.Parse(native,"absent")==LoadState.Missing,"missing model distinct from unloaded");
+   Check(ManualDiagnostics.Parse("{}", "q")==LoadState.Unknown,"unsupported API cannot imply unloaded");
+   Check(ManualDiagnostics.Parse("{\"models\":[{\"key\":\"q\",\"loaded_instances\":[{}]}]}","q")==LoadState.Unknown,"malformed instance");
+   var invalid=DiarySummaryTests.Serve(server,"{");
+   Check(await ManualDiagnostics.Read(url,"q")==LoadState.Unknown,"malformed JSON isolated");await invalid;
+   var redirect=DiarySummaryTests.Serve(server,"",url+"/other");
+   Check(await ManualDiagnostics.Read(url,"q",500)==LoadState.Unavailable,"no redirect follow");await redirect;
+   Check(await ManualDiagnostics.Read("https://example.invalid","q")==LoadState.Unknown&&!server.Pending(),"reject remote diagnostics");
+   var slow=ManualDiagnostics.Read(url,"q",200);
+   using(var silent=await server.AcceptTcpClientAsync())Check(await slow==LoadState.Timeout,"manual diagnostics bounded");
    var recovery=DiarySummaryTests.Serve(server,"{\"data\":[{\"id\":\"123\"}]}");
    Check(await StartupRuntime.Probe(url,"123",CancellationToken.None)==LocalStatus.Ready,"valid response after invalid list");
    await recovery;
@@ -92,6 +108,9 @@ class HardeningTests {
   Check(caller,"explicit cancellation is not timeout");
  }
  static void Diagnostics(){
+  string shared=ManualDiagnostics.Summary(ModelStartup.ExecutorIdentifier,LoadState.Loaded);
+  Check(shared.Contains("Sunday  v")&&shared.Contains(".NET Framework")&&shared.Contains("Windows  ")&&shared.Contains(ModelStartup.ExecutorIdentifier)&&shared.Contains("已載入"),"shareable system versions and known model");
+  Check(ManualDiagnostics.Summary("private\nhttps://example.invalid/token",LoadState.Unknown)==ManualDiagnostics.Summary("diary",LoadState.Unknown),"all custom identifiers omitted from copy");
   int calls=0;
   string path=typeof(HardeningTests).Assembly.Location;
   Func<string> find=()=>{calls++;return path;};

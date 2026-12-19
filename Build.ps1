@@ -6,6 +6,7 @@ $refs+=@('PresentationCore.dll','PresentationFramework.dll','WindowsBase.dll')|F
 $arguments=@('/nologo','/target:winexe','/platform:x64','/codepage:65001','/optimize+',('/out:'+$OutputPath))
 $arguments+=('/win32icon:'+(Join-Path $PSScriptRoot 'WhaleDesk.ico'))
 foreach($r in $refs){$arguments+=('/reference:'+$r)}
+$arguments+=(Join-Path $PSScriptRoot 'Source\ManualDiagnostics.cs')
 $arguments+=@((Join-Path $PSScriptRoot 'Source\Core.cs'),(Join-Path $PSScriptRoot 'Source\App.cs'),(Join-Path $PSScriptRoot 'Source\LocalTools.cs'),(Join-Path $PSScriptRoot 'Source\OperationHelp.cs'),(Join-Path $PSScriptRoot 'Source\Toolbox.cs'))
 $arguments+=@((Join-Path $PSScriptRoot 'Source\FileIndex.cs'),(Join-Path $PSScriptRoot 'Source\FilePreview.cs'),(Join-Path $PSScriptRoot 'Source\SystemMonitor.cs'))
 $arguments+=@((Join-Path $PSScriptRoot 'Source\AutoMemory.cs'),(Join-Path $PSScriptRoot 'Source\MemoryPanel.cs'))
