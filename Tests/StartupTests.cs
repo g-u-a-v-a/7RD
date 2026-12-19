@@ -52,6 +52,16 @@ class StartupTests {
   var migrated=Storage.Json().Deserialize<Settings>("{\"Model\":\"qwen3.5-35b-a3b-q3\",\"PetX\":77}");Check(migrated.AutoStartModel&&migrated.PetX==77,"Existing settings gain autoload default and retain prior values");
   var disabled=Storage.Json().Deserialize<Settings>("{\"AutoStartModel\":false}");Check(!disabled.AutoStartModel,"Explicitly disabled autoload persists");
   var inspect=new FakeStartup{Loaded=true,Api=true};Check(await new ModelStartup(inspect).IsReady(settings,CancellationToken.None)&&inspect.Calls.Count==1,"Readiness check is read-only");
+  var status=new ModelStartup(inspect);
+  inspect.Loaded=false;
+  Check(await status.CheckStatus(settings,CancellationToken.None)==LocalStatus.NotLoaded,"API listing alone cannot prove a model is loaded");
+  inspect.Loaded=true;inspect.Api=false;
+  Check(await status.CheckStatus(settings,CancellationToken.None)==LocalStatus.Offline,"loaded CLI model alone cannot establish API connectivity");
+  inspect.Api=true;inspect.BackendDown=true;
+  Check(await status.CheckStatus(settings,CancellationToken.None)==LocalStatus.Offline,"failed CLI inspection clears previous readiness");
+  inspect.BackendDown=false;
+  Check(await status.CheckStatus(settings,CancellationToken.None)==LocalStatus.Ready,"CLI and API agreement restores readiness");
+  Check(inspect.BackendStarts==0&&inspect.Calls.Count==5&&inspect.Calls.All(a=>a.SequenceEqual(new[]{"ps","--json"})),"status transitions never load a model or start the backend");
   string exe=System.Reflection.Assembly.GetExecutingAssembly().Location;string[] literals={"中文 空白", "a\"b", "C:\\folder with spaces\\", "$() & echo never-executed", "", "slashes\\\"quoted"};string output=await StartupRuntime.RunProcess(exe,new[]{"--echo"}.Concat(literals).ToArray(),5,CancellationToken.None);Check(Storage.Json().Deserialize<string[]>(output).SequenceEqual(literals),"Real process arguments preserve Unicode, spaces, quotes, trailing slashes and shell metacharacters");
   bool nonzero=false;try{await StartupRuntime.RunProcess(exe,new[]{"--fail"},5,CancellationToken.None);}catch(IOException e){nonzero=e.Message.Contains("expected child failure");}Check(nonzero,"Nonzero child exit surfaces stderr");
   bool timedOut=false;try{await StartupRuntime.RunProcess(exe,new[]{"--sleep"},1,CancellationToken.None);}catch(TimeoutException){timedOut=true;}Check(timedOut,"Child timeout terminates the startup command and returns");
