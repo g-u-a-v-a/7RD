@@ -1,7 +1,8 @@
 param([string]$WorkDirectory=(Join-Path $env:TEMP 'SundayCodexTests'),[switch]$ReportInWorkDirectory)
 $ErrorActionPreference='Stop'
 $appDir=Split-Path $PSScriptRoot -Parent
-$reportRoot=if($ReportInWorkDirectory){[IO.Path]::GetFullPath($WorkDirectory)}else{$appDir}
+if($ReportInWorkDirectory){$WorkDirectory=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WorkDirectory)}
+$reportRoot=if($ReportInWorkDirectory){$WorkDirectory}else{$appDir}
 New-Item -ItemType Directory -Path $WorkDirectory -Force | Out-Null
 $assembly=Join-Path $WorkDirectory 'Sunday-Codex-Tests-Build.exe'
 & (Join-Path $appDir 'Build.ps1') -OutputPath $assembly

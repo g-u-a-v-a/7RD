@@ -2,7 +2,8 @@ param([string]$WorkDirectory = (Join-Path $env:TEMP 'WhaleDeskTests'),[string[]]
 $ErrorActionPreference='Stop'
 $appDir = Split-Path $PSScriptRoot -Parent
 $fw='C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
-$reportRoot=if($ReportInWorkDirectory){[IO.Path]::GetFullPath($WorkDirectory)}else{$appDir}
+if($ReportInWorkDirectory){$WorkDirectory=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WorkDirectory)}
+$reportRoot=if($ReportInWorkDirectory){$WorkDirectory}else{$appDir}
 New-Item -ItemType Directory -Path $WorkDirectory -Force | Out-Null
 . (Join-Path $appDir 'Build.ps1') -OutputPath (Join-Path $WorkDirectory 'WhaleDesk.exe')
 $testArgs=@($arguments | Where-Object {$_ -notmatch '^/(out|target):'})
