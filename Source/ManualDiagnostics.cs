@@ -98,7 +98,7 @@ namespace WhaleDesk {
    var panel=new DockPanel{Margin=new Thickness(18)};
    var copy=new Button{Content="複製診斷文字",Padding=new Thickness(12,6,12,6),HorizontalAlignment=HorizontalAlignment.Left};
    DockPanel.SetDock(copy,Dock.Bottom);panel.Children.Add(copy);
-   var status=new TextBlock{Text="只複製上方摘要，略過路徑和自訂模型名稱。",Margin=new Thickness(0,10,0,10)};
+   var status=new TextBlock{Text="只複製上方摘要，略過路徑和自訂模型名稱。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,10,0,10)};
    DockPanel.SetDock(status,Dock.Bottom);panel.Children.Add(status);
    panel.Children.Add(new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Content=new TextBlock{TextWrapping=TextWrapping.Wrap,
     Text=summary+"\n\n僅供本機查看（不複製）\n"+local,Padding=new Thickness(10)}});

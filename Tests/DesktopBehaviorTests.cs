@@ -23,6 +23,10 @@ class DesktopBehaviorTests {
   });
   var copy=panel.Children.OfType<Button>().Single();
   var status=panel.Children.OfType<TextBlock>().Single();
+    status.Measure(new Size(Double.PositiveInfinity,Double.PositiveInfinity));
+    double singleLine=status.DesiredSize.Height;
+    status.Measure(new Size(150,Double.PositiveInfinity));
+    Check(status.DesiredSize.Height>singleLine,"narrow diagnostics wrap the clipboard privacy notice");
   var body=panel.Children.OfType<ScrollViewer>().Single().Content as TextBlock;
   Check(calls==0&&body.Text.Contains(privateValue)&&!summary.Contains(privateValue),"manual report is visible but cannot copy local fields via text selection");
   copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
