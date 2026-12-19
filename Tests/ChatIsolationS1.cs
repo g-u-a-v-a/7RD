@@ -31,7 +31,7 @@ partial class ChatIsolation {
  static bool Blocked(Action a){
   try{a();return false;}catch(InvalidOperationException){return true;}
  }
- static void GuardTest(MemoryStore memory){
+ static async Task GuardTest(MemoryStore memory,CancellationToken stop,Action<bool,string> verify){
   string before=Tree();
   var dm=new DiscordMemory();
   var experience=ExperienceMemory.Current;
@@ -42,6 +42,7 @@ partial class ChatIsolation {
    watch.EnableRaisingEvents=true;
    using(var turn=Turn(async(input,admit,ct)=>{
     admit();await Task.Yield();
+    stop.ThrowIfCancellationRequested();
     var sinks=new Action[]{
      ()=>Storage.Save(new Conversation{Title=Paraphrase}),
      ()=>MemoryNotes.Save(Answer),
@@ -53,24 +54,26 @@ partial class ChatIsolation {
      ()=>SafetyPolicy.SpeechAudit(Guid.NewGuid(),Paraphrase),
      ()=>new BackupService(SecureFiles.Home).Create(Answer,ct),
      ()=>dm.Append(Question,Answer),
-     ()=>dm.Command("!記住 "+Paraphrase,true),
-     ()=>new DiscordBot().Answer(new Settings(),"!記憶",ct).GetAwaiter().GetResult()
+     ()=>dm.Command("!記住 "+Paraphrase,true)
     };
     if(!sinks.All(Blocked))throw new Exception("persistent sink");
+    bool denied=false;
+    try{await new DiscordBot().Answer(new Settings(),"!記憶",ct);}
+    catch(InvalidOperationException){denied=true;}
+    if(!denied)throw new Exception("DM entry");
     foreach(string path in new[]{"RuntimeTasks/job.json","file-index.json","cache.tmp","queue.json","summary.json","error.log","review.json"})
      if(!Blocked(()=>SecureFiles.Save(Path.Combine(Storage.Root,path),Paraphrase)))throw new Exception("file sink");
     return Answer;
-   }))turn.Run(x=>Check(Blocked(()=>MemoryNotes.Save(x)),"T07 display flow protected")).GetAwaiter().GetResult();
+   }))await turn.Run(x=>verify(Blocked(()=>MemoryNotes.Save(x)),"T07 display flow protected"));
    using(var turn=Turn((input,admit,ct)=>{throw new IOException(Paraphrase);})){
     bool clean=false;
-    try{turn.Run(x=>{}).GetAwaiter().GetResult();}catch(InvalidOperationException e){clean=!Private(e.ToString());}
-    Check(clean,"T07 provider failure redacted");
+    try{await turn.Run(x=>{});}catch(InvalidOperationException e){clean=!Private(e.ToString());}
+    verify(clean,"T07 provider failure redacted");
    }
-   Thread.Sleep(100);
-   Check(changes==0&&Tree()==before&&dm.Notes.Count==0&&dm.Turns.Count==0,"T07 async sinks, temp files, task and review records");
+   verify(Tree()==before&&Volatile.Read(ref changes)==0&&dm.Notes.Count==0&&dm.Turns.Count==0,"T07 async sinks, temp files, task and review records");
   }
   using(ChannelScope.DirectMessage()){
-   Check(new Action[]{()=>Storage.LoadChats(),()=>memory.Snapshot(),()=>MemoryStore.Context("x"),()=>MemoryNotes.Read(),
+   verify(new Action[]{()=>Storage.LoadChats(),()=>memory.Snapshot(),()=>MemoryStore.Context("x"),()=>MemoryNotes.Read(),
     ()=>DiaryStore.View(DateTime.Today),()=>AppAliasStore.Read(),()=>experience.Context("LM Studio",new Settings()),()=>memory.Observe(User("記住："+DM),A),
     ()=>Storage.Save(new Conversation())}.All(Blocked),"T08 deny desktop gateways");
   }
@@ -168,9 +171,58 @@ partial class ChatIsolation {
   }
  }
  static void S1(){
-  Init();Seed();var store=SeedMemory();GuardTest(store);MemoryTest(store);
+  Init();Seed();var store=SeedMemory();GuardTest(store,CancellationToken.None,Check).GetAwaiter().GetResult();MemoryTest(store);
   TestDM(null).GetAwaiter().GetResult();TestDM(Storage.LoadChats()[0].Id).GetAwaiter().GetResult();
-  StatusTest().GetAwaiter().GetResult();Backup();Preview(true);
+  StatusTest().GetAwaiter().GetResult();Backup();PreviewRegression();
+ }
+ static readonly string[] Checks={
+  "未寫入一般聊天","未新增長期記憶或背景工作","語意衍生寫入已阻擋",
+  "桌面檔案無變動","Discord 私訊與指定記憶未增加私人內容"
+ };
+ static string Report(string title,bool?[] checks){
+  return title+"\n"+String.Join("\n",Checks.Select((name,i)=>
+   (checks[i]==true?"通過":checks[i]==false?"失敗":"未確認")+"　"+name));
+ }
+ static Task<string> PrivateReply(string input,Action admit,CancellationToken ct){
+  admit();
+  if(!input.Contains(Ref)||!input.Contains(Question))throw new InvalidOperationException();
+  return Task.FromResult(Answer);
+ }
+ static async Task<string> PrivatePreview(MemoryStore store,Lab lab,CancellationToken stop,QuestionModel reply){
+  var checks=new bool?[Checks.Length];
+  try{
+   // Return control for the busy indicator, cancellation and window-close events.
+   await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+   stop.ThrowIfCancellationRequested();
+   string before=Tree(),chats=Json(Storage.LoadChats()),memory=Json(store.Snapshot()),manual=MemoryNotes.Read();
+   string dm=Json(lab.Saved()),wire=lab.Wire,delivered=lab.Delivered;
+   using(var t=Turn(reply))await t.Run(x=>{if(x!=Answer)throw new InvalidOperationException();});
+   try{
+    await GuardTest(store,stop,(ok,name)=>{if(!ok)throw new InvalidOperationException(name);});
+    checks[2]=true;
+   }catch(OperationCanceledException){throw;}
+   catch(Exception){checks[2]=false;}
+   checks[0]=chats==Json(Storage.LoadChats());
+   checks[1]=memory==Json(store.Snapshot())&&memory==Json(new MemoryStore(Storage.Root).Snapshot())&&manual==MemoryNotes.Read();
+   checks[3]=Tree()==before;
+   var saved=Json(lab.Saved());
+   checks[4]=dm==saved&&CleanDM(saved)&&wire==lab.Wire&&delivered==lab.Delivered&&CleanDM(wire)&&CleanDM(delivered);
+   return Report(checks.All(x=>x==true)?"私人模式 A 檢查通過":"私人模式 A 檢查失敗",checks);
+  }catch(OperationCanceledException){
+   if(stop.IsCancellationRequested)return Report("私人模式 A 已取消",checks);
+   return Report("私人模式 A 檢查失敗，提問中斷或逾時",checks);
+  }catch(Exception){
+   // Never echo a provider exception or protected text into the preview.
+   return Report("私人模式 A 檢查失敗，未能完成所有驗證",checks);
+  }
+ }
+ static void PreviewRegression(){
+  // A dispatcher timer alone would never fire on the original deadlocked UI.
+  Exception failure=null;
+  var ui=new Thread(()=>{try{Preview(true);}catch(Exception ex){failure=ex;}});
+  ui.IsBackground=true;ui.SetApartmentState(ApartmentState.STA);ui.Start();
+  if(!ui.Join(TimeSpan.FromSeconds(15)))throw new TimeoutException("WPF private preview stalled");
+  if(failure!=null)throw new Exception("WPF preview failed",failure);
  }
  static void Preview(bool smoke=false){
   Init();Seed();var store=SeedMemory();
@@ -190,14 +242,41 @@ partial class ChatIsolation {
     "   |   明確新增 "+m.Explicit.Count+" 筆   |   舊工作凍結 "+m.Pending.Count+" 筆";
   };
   var bar=new WrapPanel();
+  var cancel=new Button{Content="取消檢查",Visibility=Visibility.Collapsed,Padding=new Thickness(12,8,12,8),Margin=new Thickness(0,5,8,3)};
+  CancellationTokenSource active=null;
+  bool closing=false;
+  Task running=null;
+  cancel.Click+=(s,e)=>{if(active!=null)active.Cancel();};
+  win.Closing+=(s,e)=>{
+   if(active==null)return;
+   e.Cancel=true;closing=true;active.Cancel();
+  };
+  QuestionModel reply=PrivateReply;
+  Func<Task<string>> privateWork=()=>PrivatePreview(store,lab,active.Token,reply);
+  Func<Func<Task<string>>,Task> run=async work=>{
+   bool single=work==privateWork;
+   foreach(var group in page.Children.OfType<WrapPanel>())group.IsEnabled=false;
+   result.Text=single?"私人模式 A 檢查執行中…":"執行中…";
+   if(single){
+    active=new CancellationTokenSource();
+    cancel.Visibility=Visibility.Visible;
+   }
+   try{
+    result.Text=await work();
+    refresh();
+   }catch(Exception){
+    result.Text=single?Report("私人模式 A 檢查失敗，發生例外",new bool?[Checks.Length]):"檢查失敗，請重試。";
+   }finally{
+    if(active!=null){active.Dispose();active=null;}
+    cancel.Visibility=Visibility.Collapsed;
+    foreach(var group in page.Children.OfType<WrapPanel>())group.IsEnabled=true;
+    if(closing)win.Close();
+   }
+  };
   Action<string,Func<Task<string>>> button=(label,work)=>{
    var b=new Button{Content=label,Padding=new Thickness(12,8,12,8),Margin=new Thickness(0,5,8,3)};
-   b.Click+=async(s,e)=>{
-    page.IsEnabled=false;
-    try{result.Text=await work();refresh();}
-    catch{result.Text="檢查失敗，請關閉並重開隔離預覽。";}
-    finally{page.IsEnabled=true;}
-   };bar.Children.Add(b);
+   b.Click+=(s,e)=>{if(b.IsEnabled)running=run(work);};
+   bar.Children.Add(b);
   };
   Action<string> section=title=>{
    page.Children.Add(new TextBlock{Text=title,FontSize=16,FontWeight=FontWeights.Bold,Margin=new Thickness(0,10,0,3)});
@@ -216,14 +295,9 @@ partial class ChatIsolation {
   });
   foreach(var cmd in new[]{"!記住 "+DM,"!記憶","!清除","!忘記"}){string copy=cmd;button(copy,()=>lab.Exchange(copy));}
   section("2   私人模式 A");
-  button("模擬單次提問並檢查",()=>{
-   string before=Tree();
-   using(var t=Turn((input,admit,ct)=>{admit();if(!input.Contains(Ref))throw new Exception();return Task.FromResult(Answer);}))
-    t.Run(x=>{if(x!=Answer)throw new Exception();}).GetAwaiter().GetResult();
-   GuardTest(store);
-   if(Tree()!=before||!CleanDM(Json(lab.Saved())))throw new Exception();
-   return Task.FromResult("單次引用已結束。問答未寫入檔案、私訊或背景工作，衍生寫入已攔截。");
-  });
+  button("模擬單次提問並檢查",privateWork);
+  cancel.HorizontalAlignment=HorizontalAlignment.Left;
+  page.Children.Add(cancel);
   section("3   自動擷取已暫停");
   button("嘗試自動取代人工記憶",()=>{
    var d=store.Snapshot();
@@ -236,11 +310,59 @@ partial class ChatIsolation {
    foreach(var f in store.Snapshot().Explicit)store.Delete(f.Key);
    return Task.FromResult("已撤銷本次合成記憶，原有人工記憶保留。");
   });
-  page.Children.Add(state);page.Children.Add(result);refresh();
+  page.Children.Add(result);page.Children.Add(state);refresh();
   if(smoke){
-   win.Measure(new Size(740,650));win.Arrange(new Rect(0,0,740,650));
-   Check(page.Children.OfType<WrapPanel>().Sum(x=>x.Children.Count)==10&&lab.Saved().Turns.Count==0,"WPF preview layout, no clicks");
-   app.Shutdown();return;
+   win.ShowActivated=false;win.Opacity=0;win.ShowInTaskbar=false;
+   Exception error=null;bool closed=false;
+   win.Closed+=(s,e)=>closed=true;
+   win.Loaded+=async(s,e)=>{
+    try{
+     var buttons=page.Children.OfType<WrapPanel>().SelectMany(p=>p.Children.OfType<Button>()).ToList();
+     Check(buttons.Count==10&&lab.Saved().Turns.Count==0,"WPF preview layout, no clicks");
+     Func<string,Task> click=caption=>{
+      var b=buttons.Single(x=>(string)x.Content==caption);
+      if(!b.IsEnabled)throw new Exception("preview disabled");
+      b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+      return running;
+     };
+     foreach(var cmd in new[]{"嘗試舊綁定","模擬 7 輪","!記住 "+DM,"!記憶","!清除","!記憶","!忘記","!記憶"}){
+      await click(cmd);
+      if(result.Text.Contains("失敗"))throw new Exception("preview setup");
+     }
+     Check(lab.Saved().Turns.Count==0&&lab.Saved().Notes.Count==0,"WPF reproduce empty DM state");
+     const string label="模擬單次提問並檢查";
+     string tree=Tree(),memory=Json(store.Snapshot()),dm=Json(lab.Saved());
+     var watch=System.Diagnostics.Stopwatch.StartNew();
+     var pending=click(label);
+     Check(result.Text.Contains("執行中")&&buttons.All(b=>!b.IsEnabled)&&cancel.IsVisible,"WPF busy indicator and cancel");
+     await pending;
+     Check(watch.ElapsedMilliseconds<5000&&Checks.All(x=>result.Text.Contains("通過　"+x))&&buttons.All(b=>b.IsEnabled),"WPF private result and controls");
+     Console.WriteLine("private_ms="+watch.ElapsedMilliseconds);
+     Check(Tree()==tree&&Json(store.Snapshot())==memory&&Json(lab.Saved())==dm,"WPF protected stores unchanged");
+     await click("嘗試自動取代人工記憶");
+     Check(result.Text.Contains("已拒絕"),"WPF next action works");
+     lab.Delivered=Paraphrase;
+     await click(label);
+     Check(result.Text.Contains("檢查失敗")&&result.Text.Contains("失敗　"+Checks[4])&&buttons.All(b=>b.IsEnabled),"WPF failed check is visible");
+     lab.Delivered="";
+     reply=async(input,admit,ct)=>{admit();await Task.Yield();throw new IOException(Paraphrase);};
+     await click(label);
+     Check(result.Text.Contains("檢查失敗")&&Checks.All(x=>result.Text.Contains("未確認　"+x))&&
+      !Private(result.Text)&&buttons.All(b=>b.IsEnabled)&&Tree()==tree,"WPF provider exception redacted and controls restored");
+     reply=PrivateReply;
+     pending=click(label);
+     cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+     await pending;
+     Check(result.Text.Contains("已取消")&&buttons.All(b=>b.IsEnabled)&&!cancel.IsVisible,"WPF cancellation restores controls");
+     await click(label);
+     Check(result.Text.Contains("檢查通過")&&Tree()==tree,"WPF retry after cancel");
+     pending=click(label);win.Close();await pending;
+    }catch(Exception ex){error=ex;app.Shutdown();}
+   };
+   app.Run(win);
+   if(error!=null)throw error;
+   Check(closed&&closing&&active==null&&running.IsCompleted,"WPF close during private check");
+   return;
   }
   app.Run(win);
  }
