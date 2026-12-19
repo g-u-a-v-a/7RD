@@ -119,6 +119,7 @@ namespace WhaleDesk {
   }
   public async Task<bool> IsReady(Settings settings,CancellationToken token){return await CheckStatus(settings,token)==LocalStatus.Ready;}
   public async Task Prepare(Settings settings,Action<string> progress,CancellationToken token){
+   token.ThrowIfCancellationRequested();
    try{await PrepareCore(settings,progress,token);}
    catch(TaskCanceledException ex){token.ThrowIfCancellationRequested();throw new TimeoutException("LM Studio 準備逾時。可按「重新連線」再試。",ex);}
   }
@@ -128,6 +129,7 @@ namespace WhaleDesk {
    progress("正在檢查 LM Studio");List<LmsModel> loaded=null;
    try{loaded=ParseModels(await runtime.Run(new[]{"ps","--json"},12,token));}catch(OperationCanceledException){throw;}catch(FileNotFoundException){throw;}catch{}
    if(loaded==null){
+    token.ThrowIfCancellationRequested();
     progress("正在啟動 LM Studio");await runtime.StartBackend(token);
     for(int i=0;i<20&&loaded==null;i++){token.ThrowIfCancellationRequested();try{loaded=ParseModels(await runtime.Run(new[]{"ps","--json"},5,token));}catch(OperationCanceledException){throw;}catch{if(i==19)throw new IOException("LM Studio 尚未就緒，請開啟 LM Studio 後按「重新連線」。");}if(loaded==null)await runtime.Delay(1000,token);}
    }

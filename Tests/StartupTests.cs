@@ -76,6 +76,17 @@ class StartupTests {
    }
   }
   inspect.BeforeList=null;
+  foreach(bool preCancelled in new[]{true,false}){
+   using(var stop=new CancellationTokenSource()){
+    if(preCancelled)stop.Cancel();
+    var fake=new FakeStartup{BeforeList=()=>{stop.Cancel();throw new IOException("fixture");}};
+    var progress=new List<string>();
+    bool sawStop=false;
+    try{await new ModelStartup(fake).Prepare(settings,progress.Add,stop.Token);}
+    catch(OperationCanceledException error){sawStop=error.CancellationToken==stop.Token;}
+    Check(sawStop&&fake.BackendStarts==0&&progress.Count==(preCancelled?0:1),"no startup or fallback progress after cancellation "+(preCancelled?"before inspection":"during failed inspection"));
+   }
+  }
   string exe=System.Reflection.Assembly.GetExecutingAssembly().Location;string[] literals={"中文 空白", "a\"b", "C:\\folder with spaces\\", "$() & echo never-executed", "", "slashes\\\"quoted"};string output=await StartupRuntime.RunProcess(exe,new[]{"--echo"}.Concat(literals).ToArray(),5,CancellationToken.None);Check(Storage.Json().Deserialize<string[]>(output).SequenceEqual(literals),"Real process arguments preserve Unicode, spaces, quotes, trailing slashes and shell metacharacters");
   bool nonzero=false;try{await StartupRuntime.RunProcess(exe,new[]{"--fail"},5,CancellationToken.None);}catch(IOException e){nonzero=e.Message.Contains("expected child failure");}Check(nonzero,"Nonzero child exit surfaces stderr");
   bool timedOut=false;try{await StartupRuntime.RunProcess(exe,new[]{"--sleep"},1,CancellationToken.None);}catch(TimeoutException){timedOut=true;}Check(timedOut,"Child timeout terminates the startup command and returns");
