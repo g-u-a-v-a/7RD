@@ -24,6 +24,14 @@
 | N | `957bf6c` | 補上 I 至 M 的驗收結果與隔離副本回歸統計。 |
 | O | `bdfb0cc` | 新寫入的 startup.log 改用固定失敗分類，隱藏自訂模型名稱。Hardening 100、Startup 30、DesktopBehavior 10 項通過。 |
 | P | `12e363e` | 啟動記錄寫入失敗時顯示固定提示，後續成功寫入即清除。Hardening 103、Startup 30、DesktopBehavior 10 項通過。 |
+| Q | `2bfca07` | 記錄 26 支腳本的隔離回歸，合計 1,401 項。 |
+| R | `5c69b03` | Run-Tests 通過 115 項。HKCU 測試機碼建立遭拒，略過 4 項。 |
+| S | `621d11c` | 缺少隔離 Python 時列出略過範圍。SecureFeature 通過 41 項，Sandbox 整套略過。 |
+| T | `1dcdd25` | Away 加上選用的受限模式，通過 123 項。完整模式仍須驗收。 |
+| U | `fd2c11a` | LM Studio 預先取消、精確名稱及異常清單測試，Hardening 通過 111 項。 |
+| V | `4f5169f` | Codex 搜尋遇到無效 PATH 項目時只記錄固定警告。Hardening 113、Codex 29 項通過。 |
+
+本批未合併、未部署。[受限測試明細](RUN_TESTS_AUDIT.md#受限環境複驗)與[待真人驗收](CONNECTION_DIAGNOSTICS.md#待真人驗收)另列。
 
 以下為原有連線檢查和主線盤點。
 

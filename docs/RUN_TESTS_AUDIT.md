@@ -41,6 +41,19 @@
 | Run-TaskEngineTests.ps1 | 77 | 0 |
 | Run-Tests.ps1 | 114 | 1 |
 
+## 受限環境複驗
+
+2026-12-20，R 至 V。以下為各腳本最後一次執行結果。退出碼 0 仍須查看 SKIP 行，略過項目不計入通過數。
+
+| 腳本 | 通過 | 待補驗 |
+|---|---:|---|
+| Run-Tests | 115 | HKCU 測試機碼建立遭拒，略過登錄設定與原值核對共 4 項。 |
+| Run-SandboxTests | 0 | 編譯成功，缺少 Runtime/Python/python.exe，整套略過。 |
+| Run-SecureFeatureTests | 41 | 同一相依項缺失，略過執行與匯出 5 項及知識匯入整組。 |
+| Run-AwayTests -RestrictedEnvironment | 123 | 只在指定此參數時排除排程器原生探測與 AwayProcessTests。完整模式在排程器探測遇到 0x80070003，仍須釐清。 |
+
+Hardening 113 項與 Codex 替身 29 項通過。未重跑完整 31 支腳本。
+
 ## 後續回歸
 
 在 `12e363e` 的乾淨副本再次執行相同 26 支腳本，26 支皆成功，共 1,401 項通過、0 項失敗。相較下方第一輪，Hardening 新增 18 項、合計 103 項，其餘數量相同。另以 PowerShell 語法分析器檢查 31 支腳本，全數通過。這輪未重跑下列五支受限或需要額外權限的腳本。
