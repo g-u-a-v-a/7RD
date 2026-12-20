@@ -61,7 +61,7 @@ namespace WhaleDesk {
   }
   internal DiaryQuestionWindow(Conversation conversation,Settings config,Func<bool?> channel,QuestionModel provider,AutoMemoryService foreground=null){
    chat=conversation;settings=config;binding=channel;model=provider;memory=foreground;
-   Title="Sunday  ·  這次參考日記";Background=new SolidColorBrush(Color.FromRgb(18,31,48));
+   Title="7RD // SUNDAY · 這次參考日記";Background=new SolidColorBrush(Color.FromRgb(18,31,48));
    Width=Math.Min(740,SystemParameters.WorkArea.Width*0.94);Height=Math.Min(880,SystemParameters.WorkArea.Height*0.93);
    FontFamily=new FontFamily("Microsoft JhengHei UI");WindowStartupLocation=WindowStartupLocation.CenterScreen;
    var body=new StackPanel{Margin=new Thickness(22,16,22,22)};

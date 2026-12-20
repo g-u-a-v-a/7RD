@@ -20,7 +20,7 @@ namespace WhaleDesk {
   readonly DiarySchedule schedule;
   internal Toolbox(Window owner,LocalTools engine,Settings config,Action<string,ToolOutcome> onResult,Message show,AutoMemoryService autoMemory,Action<string> modelRequest,DiarySchedule schedule){
    this.schedule=schedule;
-   request=modelRequest;memory=autoMemory;tools=engine;settings=config;record=onResult;Title="Sunday · 本機工具";Width=900;Height=780;MinWidth=700;MinHeight=620;Owner=owner;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=new SolidColorBrush(Color.FromRgb(22,25,43));Foreground=Ink;FontFamily=owner.FontFamily;FontSize=14;
+   request=modelRequest;memory=autoMemory;tools=engine;settings=config;record=onResult;Title="7RD // SUNDAY · 本機工具";Width=900;Height=780;MinWidth=700;MinHeight=620;Owner=owner;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=new SolidColorBrush(Color.FromRgb(22,25,43));Foreground=Ink;FontFamily=owner.FontFamily;FontSize=14;
    var root=new DockPanel{Margin=new Thickness(20)};Content=root;
    var header=new DockPanel{Margin=new Thickness(0,0,0,14)};DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
    var enable=new CheckBox{Content="啟用本機工具",IsChecked=settings.LocalToolsEnabled,VerticalAlignment=VerticalAlignment.Center,Foreground=Ink};DockPanel.SetDock(enable,Dock.Right);header.Children.Add(enable);header.Children.Add(new TextBlock{Text="本機工具",FontSize=25,FontWeight=FontWeights.Bold,Foreground=Ink});

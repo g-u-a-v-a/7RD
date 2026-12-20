@@ -40,7 +40,7 @@ namespace WhaleDesk {
   }
   public DiarySummaryWindow(Window owner,DateTime date,Settings config){
    day=date.Date;settings=config;
-   Title="Sunday · 每日摘要 · "+day.ToString("yyyy-MM-dd");Owner=owner;
+   Title="7RD // SUNDAY · 每日摘要 · "+day.ToString("yyyy-MM-dd");Owner=owner;
    Width=650;Height=690;MinWidth=470;MinHeight=460;WindowStartupLocation=WindowStartupLocation.CenterOwner;
    Background=new SolidColorBrush(Color.FromRgb(22,25,43));FontSize=14;
    var root=new DockPanel{Margin=new Thickness(18)};Content=root;

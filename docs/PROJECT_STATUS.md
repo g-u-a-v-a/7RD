@@ -1,4 +1,6 @@
-# Sunday 目前功能與開發進度
+# 7RD 目前功能與開發進度
+
+7RD（Seven Rest Days，七休日）是系統名稱，Sunday 是系統內的助手本體。
 
 更新日期 2026-12-19（Asia/Taipei）。
 

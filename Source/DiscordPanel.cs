@@ -114,7 +114,7 @@ namespace WhaleDesk {
     refresh();
    };
    forget.Click+=(s,e)=>{
-    if(MessageBox.Show("移除已儲存的權杖及自動連線設定？私訊記憶會保留。","Sunday",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+    if(MessageBox.Show("移除已儲存的權杖及自動連線設定？私訊記憶會保留。","7RD",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
     try{store.Forget();savedOwner="";error.Text="已移除登入設定。";}
     catch(Exception){error.Text="移除失敗，請檢查寫入權限。";}
     refresh();
@@ -125,7 +125,7 @@ namespace WhaleDesk {
      string bot=saved==null?savedBot:saved.Bot;
      string id=saved==null?owner.Text.Trim():saved.Owner;
      if(!DiscordBot.ValidId(id)){error.Text="請輸入要清除的使用者 ID。";return;}
-     if(MessageBox.Show("清除 Bot "+bot+" 與帳號 "+id+" 的本機對話及指定記憶？","Sunday",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+     if(MessageBox.Show("清除 Bot "+bot+" 與帳號 "+id+" 的本機對話及指定記憶？","7RD",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
      store.SaveMemory(bot,id,new DiscordMemory(),CancellationToken.None);
      error.Text="已清除這組私訊的本機記憶。";
     }catch(Exception){error.Text="清除失敗，請檢查權限。";}

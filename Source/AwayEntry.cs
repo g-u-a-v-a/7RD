@@ -54,7 +54,7 @@ namespace WhaleDesk {
     String.Join("\n",AwayGames.All().Select(p=>p.Name+"\n"+p.Path+"\n"+p.Arguments))+"\n\n"+
     "同時核對目前已安裝版本的 HoYoPlay 視窗程序（launcher.exe／HYP.exe）。\n不接受任意程式、命令或路徑；不操作 UAC／鎖定畫面、不儲存密碼、不啟用通訊軟體。\n"+
     "建立一項僅登入時可執行的高權限排程；執行器閒置90秒後退出。更新程式需重新核對版本。\n\n要安裝這個固定授權嗎？";
-   if(MessageBox.Show(message,"Sunday · 預先授權三款遊戲",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+   if(MessageBox.Show(message,"7RD · 預先授權三款遊戲",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
    string root=AwayPolicy.InstallRoot;
    if(!Directory.Exists(root)){SecureFiles.NoLinks(root);Directory.CreateDirectory(root,ProtectedAcl());}
    AwayPolicy.CheckProtectedPath(root);
@@ -90,13 +90,13 @@ namespace WhaleDesk {
     string extra=rollback.Run();
     throw new IOException("安裝未完成："+error.Message+(extra.Length>0?"\n"+extra:"\n執行器及排程的復原步驟已完成；權限狀態以上方結果為準。"),error);
    }
-   MessageBox.Show("固定授權已安裝。返回 Sunday 的『無人值守』頁，檢查狀態後開啟流程。","Sunday");
+   MessageBox.Show("固定授權已安裝。返回 Sunday 的『無人值守』頁，檢查狀態後開啟流程。","7RD");
   }
   static bool Remove(){
-   if(MessageBox.Show("移除 Sunday 的預先授權排程？\n不改動 HoYoPlay 權限，也不刪除聊天。","Sunday · 撤銷授權",MessageBoxButtons.YesNo)!=DialogResult.Yes)return false;
+   if(MessageBox.Show("移除 Sunday 的預先授權排程？\n不改動 HoYoPlay 權限，也不刪除聊天。","7RD · 撤銷授權",MessageBoxButtons.YesNo)!=DialogResult.Yes)return false;
    dynamic service=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));service.Connect();DeleteTask(service.GetFolder("\\"));
    if(File.Exists(AwayPolicy.ConfigFile)){AwayPolicy.CheckProtectedPath(AwayPolicy.ConfigFile);File.Delete(AwayPolicy.ConfigFile);}
-   MessageBox.Show("已撤銷啟動入口。執行器與稽核檔案保留在 Program Files，沒有遊戲自動啟動授權。","Sunday");return true;
+   MessageBox.Show("已撤銷啟動入口。執行器與稽核檔案保留在 Program Files，沒有遊戲自動啟動授權。","7RD");return true;
   }
   static void Setup(string command){
    using(var mutex=new Mutex(false,"Local\\SundayApprovedSetup-"+SecureFiles.HashText(AwayPolicy.CurrentSid).Substring(0,20))){
@@ -109,7 +109,7 @@ namespace WhaleDesk {
      else if(command=="--remove")Remove();
      else if(command=="--restore-permissions"){
       if(!Remove())return;
-      if(MessageBox.Show("要還原備份中的 HoYoPlay 目錄權限嗎？固定授權已撤銷。","Sunday · 還原原始權限",MessageBoxButtons.YesNo)==DialogResult.Yes){AwayAcl.Restore();MessageBox.Show("已還原備份的原始權限。","Sunday");}
+      if(MessageBox.Show("要還原備份中的 HoYoPlay 目錄權限嗎？固定授權已撤銷。","7RD · 還原原始權限",MessageBoxButtons.YesNo)==DialogResult.Yes){AwayAcl.Restore();MessageBox.Show("已還原備份的原始權限。","7RD");}
      }else throw new IOException("只提供安裝、撤銷及固定流程服務。");
     }finally{if(held)mutex.ReleaseMutex();}
    }
@@ -121,7 +121,7 @@ namespace WhaleDesk {
      if(!Application.ExecutablePath.Equals(AwayPolicy.Executable,StringComparison.OrdinalIgnoreCase))throw new IOException("執行器必須位於受保護安裝位置。");AwayBroker.Serve();
     }else if(args.Length==1)Setup(args[0]);else throw new IOException("只提供安裝、撤銷及固定流程服務。");
     return 0;
-   }catch(Exception e){if(!args.Contains("--serve"))MessageBox.Show(e.Message,"Sunday · 尚未啟用",MessageBoxButtons.OK,MessageBoxIcon.Warning);return 1;}
+   }catch(Exception e){if(!args.Contains("--serve"))MessageBox.Show(e.Message,"7RD · 尚未啟用",MessageBoxButtons.OK,MessageBoxIcon.Warning);return 1;}
   }
  }
 }

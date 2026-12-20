@@ -29,9 +29,9 @@ namespace WhaleDesk {
    if(args.Contains("--self-test")){SelfTest.Run();return;}
    if(SecureUi.ResumeRecovery())return;
    bool created;mutex=new Mutex(true,"Local\\WhaleDesk.Desktop.v1",out created);
-   if(!created){if(!args.Contains("--startup"))MessageBox.Show("Sunday已在執行。按 Ctrl + Alt + W，或點系統匣的Sunday圖示。","Sunday");return;}
+   if(!created){if(!args.Contains("--startup"))MessageBox.Show("7RD 已在執行。按 Ctrl + Alt + W，或點系統匣的 7RD 圖示。","7RD");return;}
    var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
-   app.DispatcherUnhandledException+=(s,e)=>{File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"error.log"),DateTime.Now+" "+e.Exception+Environment.NewLine);MessageBox.Show("Sunday遇到問題："+e.Exception.Message,"Sunday");e.Handled=true;};
+   app.DispatcherUnhandledException+=(s,e)=>{File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"error.log"),DateTime.Now+" "+e.Exception+Environment.NewLine);MessageBox.Show("7RD 遇到問題："+e.Exception.Message,"7RD");e.Handled=true;};
    var host=new Host();app.Exit+=(s,e)=>host.Dispose();host.Start(args.Contains("--startup"));app.Run();mutex.ReleaseMutex();
   }
  }
@@ -46,15 +46,15 @@ namespace WhaleDesk {
    var conversation=Schedule.Conversation=new DesktopConversation(Schedule.Proactive,new DiaryIdleProbe(Chat.ScheduleActivity),
     DesktopConversation.Local(Settings),()=>String.IsNullOrEmpty(DiscordBot.ActiveChatId)&&String.IsNullOrEmpty((DiscordStore.Desktop().BindingProfile()??new DiscordProfile()).ChatId));
    conversation.ConnectRemote(Schedule.Speech);
-   conversation.DiscordReminder=()=>{if(tray!=null&&!Quitting)tray.ShowBalloonTip(5000,"Sunday","有一則待審私訊，請開啟記憶 → 發言審核",Forms.ToolTipIcon.Info);};
-   conversation.Reminder=()=>{if(tray!=null&&!Quitting)tray.ShowBalloonTip(5000,"Sunday","有一則待審搭話，請開啟記憶 → 主動搭話",Forms.ToolTipIcon.Info);};
+   conversation.DiscordReminder=()=>{if(tray!=null&&!Quitting)tray.ShowBalloonTip(5000,"7RD","有一則待審私訊，請開啟記憶 → 發言審核",Forms.ToolTipIcon.Info);};
+   conversation.Reminder=()=>{if(tray!=null&&!Quitting)tray.ShowBalloonTip(5000,"7RD","有一則待審搭話，請開啟記憶 → 主動搭話",Forms.ToolTipIcon.Info);};
    Tasks.DesktopCompleted+=(id,chat)=>Pet.Dispatcher.BeginInvoke(new Action(()=>{
     if(!Quitting&&conversation.Tasks&&DiaryQuestion.Binding(chat,DiscordBot.ActiveChatId,()=>DiscordStore.Desktop().BindingProfile())==false)
      conversation.TaskCompleted(id);
    }));
    DiscordBot.Attach(this);DiscordBot.Restore(Settings);
    Pet.Show();source=HwndSource.FromHwnd(new WindowInteropHelper(Pet).Handle);source.AddHook(Hook);registered=RegisterHotKey(source.Handle,1,0x4003,0x57);stopRegistered=RegisterHotKey(source.Handle,2,0x4003,0x1B);
-   tray=new Forms.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location),Text="Sunday · Ctrl+Alt+W",Visible=true};
+   tray=new Forms.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location),Text="7RD · Ctrl+Alt+W",Visible=true};
    var menu=new Forms.ContextMenuStrip();menu.Items.Add("開啟聊天",null,(s,e)=>ShowChat());menu.Items.Add("顯示／隱藏精靈",null,(s,e)=>{if(Pet.IsVisible)Pet.Hide();else Pet.Show();});menu.Items.Add("離開",null,(s,e)=>Quit());var discordState=new Forms.ToolStripMenuItem{Enabled=false};menu.Items.Insert(0,discordState);menu.Opening+=(s,e)=>discordState.Text="Discord · "+DiscordBot.Status;tray.ContextMenuStrip=menu;tray.DoubleClick+=(s,e)=>ShowChat();
    if(quiet)Pet.Dispatcher.BeginInvoke(new Action(async()=>await Chat.Initialize()));else ShowChat();if(!registered)Chat.Notice("Ctrl+Alt+W 已被其他程式使用；可點精靈或系統匣開啟聊天。");
   }
@@ -66,7 +66,7 @@ namespace WhaleDesk {
  }
  public class PetWindow:Window {
   Host host;AnimatedSpirit spirit;DispatcherTimer timer;Point down;double startX,startY;bool dragging;double petHeight;DateTime activity=DateTime.UtcNow;public bool Busy{get;private set;}
-  public PetWindow(Host h){host=h;Title="Sunday · 桌面精靈";WindowStyle=WindowStyle.None;AllowsTransparency=true;Background=Brushes.Transparent;Topmost=true;ShowInTaskbar=false;ResizeMode=ResizeMode.NoResize;ShowActivated=false;
+  public PetWindow(Host h){host=h;Title="7RD // SUNDAY · 桌面精靈";WindowStyle=WindowStyle.None;AllowsTransparency=true;Background=Brushes.Transparent;Topmost=true;ShowInTaskbar=false;ResizeMode=ResizeMode.NoResize;ShowActivated=false;
    int iconSize=48;try{object value=Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\Shell\Bags\1\Desktop","IconSize",48);iconSize=Convert.ToInt32(value);}catch{}petHeight=1.5*Math.Max(16,Math.Min(256,iconSize));
    spirit=new AnimatedSpirit();Content=spirit;SizePet();spirit.AssetsReady+=()=>{SizePet();Clamp();};Cursor=Cursors.Hand;ToolTip="Sunday · 點我展開／收起聊天 · 拖曳移動 · 右鍵選單";
    var area=SystemParameters.WorkArea;Left=h.Settings.PetX<0?area.Right-Width-28:h.Settings.PetX;Top=h.Settings.PetY<0?area.Bottom-Height-25:h.Settings.PetY;Clamp();
@@ -187,7 +187,7 @@ namespace WhaleDesk {
    }
   }
   void SettingsDialog(){
-   var w=new Window{Title="Sunday設定",Width=500,Height=540,ResizeMode=ResizeMode.NoResize,Owner=Window,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=(Brush)new BrushConverter().ConvertFromString("#1B1E33"),Foreground=Brushes.White,FontFamily=Window.FontFamily};
+   var w=new Window{Title="7RD // SUNDAY · 設定",Width=500,Height=540,ResizeMode=ResizeMode.NoResize,Owner=Window,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=(Brush)new BrushConverter().ConvertFromString("#1B1E33"),Foreground=Brushes.White,FontFamily=Window.FontFamily};
    var p=new StackPanel{Margin=new Thickness(24)};w.Content=p;
    p.Children.Add(new TextBlock{Text="本機連線",FontSize=23,FontWeight=FontWeights.Bold,Margin=new Thickness(0,0,0,16)});
    p.Children.Add(new TextBlock{Text="服務位址"});var address=new TextBox{Text=host.Settings.Endpoint,Margin=new Thickness(0,6,0,12),Padding=new Thickness(8)};p.Children.Add(address);

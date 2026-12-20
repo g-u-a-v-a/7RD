@@ -1,6 +1,6 @@
-# Sunday
+# 7RD
 
-Sunday 是以 C#、WPF 與 .NET Framework 4.8 建置的 Windows 桌面助手，結合桌寵、本機模型聊天、受限工具、背景任務與可選 Codex 協作。
+7RD（Seven Rest Days，七休日）是以 C#、WPF 與 .NET Framework 4.8 建置的 Windows 桌面助手系統，Sunday 是系統內的助手本體。7RD 結合桌寵、本機模型聊天、受限工具、背景任務與可選 Codex 協作。
 
 目前基線為 2026-12-11 的第六階段與三款遊戲啟動擴充。原神、崩壞：星穹鐵道、絕區零已有固定授權啟動流程；遊戲視窗出現不代表已登入或可遊玩。
 
