@@ -100,7 +100,7 @@ namespace WhaleDesk {
     Model=DiaryStore.ManualBusy||LocalClient.ModelBusy||host.Memory.IsWorking
    };
   }
-  public ChatWindow(Host h){host=h;using(var stream=File.OpenRead(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Source","Chat.xaml")))Window=(Window)XamlReader.Load(stream);Window.Title+=" · "+FileVersionInfo.GetVersionInfo(typeof(Entry).Assembly.Location).ProductVersion;Window.Topmost=true;
+  public ChatWindow(Host h){host=h;using(var stream=File.OpenRead(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Source","Chat.xaml")))Window=(Window)XamlReader.Load(stream);Window.Title="7RD // SUNDAY · 本機聊天 · "+FileVersionInfo.GetVersionInfo(typeof(Entry).Assembly.Location).ProductVersion;Window.Topmost=true;
    input=Find<TextBox>("Input");connection=Find<TextBlock>("ConnectionText");progress=Find<TextBlock>("ProgressText");send=Find<Button>("SendButton");stop=Find<Button>("StopButton");sessions=Find<ComboBox>("Sessions");messages=Find<StackPanel>("Messages");scroll=Find<ScrollViewer>("MessagesScroll");newButton=Find<Button>("NewButton");settingsButton=Find<Button>("SettingsButton");
    Find<Grid>("Header").MouseLeftButtonDown+=(s,e)=>{if(e.OriginalSource is TextBlock||e.OriginalSource is Grid)Window.DragMove();};
    Find<Button>("HideButton").Click+=(s,e)=>Window.Hide();Window.Closing+=(s,e)=>{if(!host.Quitting){e.Cancel=true;Window.Hide();}};
