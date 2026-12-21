@@ -24,8 +24,8 @@ namespace WhaleDesk {
  public static class AppAliasStore {
   public static string FilePath{get{return System.IO.Path.Combine(Storage.Root,"app-aliases.json");}}
   public static bool ValidName(string name){return !String.IsNullOrWhiteSpace(name)&&name==name.Trim()&&Regex.IsMatch(name,@"^[\p{L}\p{N} _.\-（）()·]{1,80}$");}
-  public static List<AppAlias> Read(){lock(SecureFiles.Gate){if(!File.Exists(FilePath))return new List<AppAlias>();var rows=SecureFiles.Load<List<AppAlias>>(FilePath,512*1024);if(rows==null||rows.Count>100||rows.Any(x=>x==null||!ValidName(x.Alias)||String.IsNullOrWhiteSpace(x.Path)||x.Arguments==null||x.Arguments.Length>4096||x.AppId!=LocalTools.CatalogId(x.Path,x.Arguments))||rows.Select(x=>x.Alias).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=rows.Count)throw new IOException("程式別名資料無法驗證，原檔保留，請先修復資料。");return rows;}}
-  internal static void Save(List<AppAlias> rows){SecureFiles.Save(FilePath,rows);Read();}
+  public static List<AppAlias> Read(){ChannelScope.DesktopRead();lock(SecureFiles.Gate){if(!File.Exists(FilePath))return new List<AppAlias>();var rows=SecureFiles.Load<List<AppAlias>>(FilePath,512*1024);if(rows==null||rows.Count>100||rows.Any(x=>x==null||!ValidName(x.Alias)||String.IsNullOrWhiteSpace(x.Path)||x.Arguments==null||x.Arguments.Length>4096||x.AppId!=LocalTools.CatalogId(x.Path,x.Arguments))||rows.Select(x=>x.Alias).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=rows.Count)throw new IOException("程式別名資料無法驗證，原檔保留，請先修復資料。");return rows;}}
+  internal static void Save(List<AppAlias> rows){ChannelScope.DesktopWrite();SecureFiles.Save(FilePath,rows);Read();}
   public static string Context(string query){if(String.IsNullOrWhiteSpace(query))return "";try{return SecureFiles.Clip(String.Join("\n",Read().Where(x=>query.IndexOf(x.Alias,StringComparison.OrdinalIgnoreCase)>=0||(!String.IsNullOrWhiteSpace(x.Name)&&query.IndexOf(x.Name,StringComparison.OrdinalIgnoreCase)>=0)||query.IndexOf(Path.GetFileNameWithoutExtension(x.Path),StringComparison.OrdinalIgnoreCase)>=0).Take(3).Select(x=>x.Alias+" → "+x.Name)),400);}catch{return "";}}
  }
  public static class AppAliasStatement {

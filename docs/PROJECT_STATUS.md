@@ -155,3 +155,22 @@
 - 在專案根目錄執行 `.\Tests\Run-DiaryTests.ps1`，每次使用新暫存目錄建置並測試。D01–D18、任務與設定 6 項、WPF 4 項已通過。Windows 上實際使用 DPAPI、檔案及第二個程序。時間、文字、任務與 UI 操作使用測試資料和程式觸發。
 - 執行 `.\Tests\Run-DiaryTests.ps1 -Preview` 可開啟獨立日記面板，附一筆合成任務。另一次執行會建立新的目錄。要重開同一份預覽，使用該次輸出目錄的 DiaryTests.exe --preview。
 - 使用者已在隔離預覽模式完成人工驗收，六項全數通過。確認預設關閉、啟用後可儲存與查詢、重複儲存會被擋下、任務摘要可預覽並確認加入、清除前會要求確認，且現有版面可用。版面調整留待後續統一處理。此次驗收未涵蓋正式版部署或真實私人資料。
+
+## 2026-12-22 增補 · 7RD 聊天隔離 S0＋S1（未部署）
+
+Master 核准將 feature/chat-isolation-s0-s1（f5f7291、c02d439、d3337a0）以雙親合併提交納入 main（c69a8c8）。唯一衝突在 Source/MemoryPanel.cs，保留停用長期記憶時手動筆記不加入聊天的提示，儲存對話框標題採用 7RD。聊天視窗保留「7RD // SUNDAY」。移除 Discord 與桌面雙向同步，舊綁定不授權，私人模式 A 排除持久化，自動擷取暫停至 S8，明確記住可撤銷。未進入 S2，未變更程式本體名稱或資料路徑。
+
+- **真人驗收**　Master 於 02:29–02:34 在合併前隔離預覽重跑全數通過。舊綁定遭拒、7 輪留 6、!記住／!清除／!忘記、私人模式 A 五項及重跑、自動取代遭拒、明確記住與撤銷、正常關窗均符合預期。
+- **合併後隔離測試**　Tests/Run-ChatIsolation.ps1 預設模式 51/51。使用短路徑的獨立測試目錄及合成資料，未送真實 Discord 訊息。
+- **合併後回歸**　依 docs/HARDENING_RESULTS.txt 的 35 組口徑計算，1,689 項通過、0 失敗，含跨組重複覆蓋。先前 702 項未附逐組對照，本次以實測明細為準。
+
+| 測試組與通過數 | 小計 |
+| --- | ---: |
+| Hardening 30、Conversation 101、DiscordSpeech 68、SpeechGate 30、ClockIntegration 9、ProactiveClock 83 | 321 |
+| DiaryQuestion 45、DiaryReference 51、Diary 28、DiarySummary 37、DiarySchedule 49、DiaryAutomatic 30 | 240 |
+| Memory 34、Runtime 69、DiscordCompletion 16、DiscordSmoke 51、ChatTask 58、ModelFirst 34 | 262 |
+| Animation 35、Autonomy 221、Away 130、Bilibili 29、Codex 29、GoogleSearch 17、P1 51、TaskEngine 77 | 589 |
+| Stage5 56、Sandbox 11、DesktopBehavior 7、SecureFeature 59、Startup 30 | 163 |
+| Run-Tests 預設四組 Protocol 11、LocalTools 31、Memory 34、Experience 38 | 114 |
+
+建置使用 Build.ps1 -OutputPath。P1 測試目錄放在 AppData 外，Away 使用獨立 Windows 程序及已建置的測試組件。沙箱使用 d622a84 候選版的嵌入式 Python。DesktopBehavior 編譯補入 UIAutomationClient、UIAutomationTypes 參照，SecureFeature、Startup 以 Build.ps1 完整來源及各自測試入口編譯。以上只調整測試執行環境，未修改測試判準。CodexConnection.cs 與 ResearchBrowser.cs 的 CS4014 在基準原始碼已存在。未部署，未啟動或重啟正式 Sunday。

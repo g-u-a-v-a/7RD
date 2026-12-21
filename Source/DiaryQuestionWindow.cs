@@ -9,7 +9,7 @@ using System.Windows.Threading;
 namespace WhaleDesk {
  public partial class ChatWindow {
   DiaryQuestionWindow questionWindow;
-  bool discordDraft;
+
   int questionRunning;
   internal void CloseQuestion(){
    if(!Window.Dispatcher.CheckAccess()){Window.Dispatcher.Invoke(new Action(CloseQuestion));return;}
@@ -17,9 +17,9 @@ namespace WhaleDesk {
   }
   void OpenQuestion(){
    if(questionWindow!=null){questionWindow.Activate();return;}
-   if(busy||preparingImage||discordDraft||host.Quitting){Notice("請先結束目前操作或清空 Discord 草稿。");return;}
+   if(busy||preparingImage||host.Quitting){Notice("請先結束目前操作。");return;}
    var chat=current;
-   Func<bool?> bound=()=>current!=chat||discordDraft||host.Quitting?true:
+   Func<bool?> bound=()=>current!=chat||host.Quitting?true:
     DiaryQuestion.Binding(chat.Id,DiscordBot.ActiveChatId,()=>DiscordStore.Desktop().BindingProfile());
    if(bound()!=false){Notice("此對話已綁定 Discord 或無法確認狀態，請改用未綁定對話。");return;}
    var dialog=new DiaryQuestionWindow(chat,host.Settings,bound,DiaryQuestion.Local(host.Settings),host.Memory){Owner=Window};

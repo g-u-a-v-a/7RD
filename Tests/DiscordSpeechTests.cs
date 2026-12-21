@@ -112,6 +112,7 @@ class DiscordSpeechTests {
        Check(draft==null&&captured==null&&l.Clock.Last.Attempts==0&&l.Api.Messages==0);return;
       }
       Check(draft!=null&&draft.GeneratedDiscord&&!draft.Local&&draft.Address==l.Session.Address);
+      Check(draft.Text==DiscordConversation.Fact&&!l.Gate.Edit(draft,"合成的自由文字"));
       Check(l.Api.Messages==0&&l.Api.Channels==0&&l.Api.Lookups==1&&captured==ConversationText.Input("桌面任務已完成"));
       Check(!c.Gate.Approve(draft,c.Session)&&!l.Gate.Edit(draft,"日記內容")&&!l.Gate.Edit(draft,"投資"));
       if(mode.StartsWith("input-")){

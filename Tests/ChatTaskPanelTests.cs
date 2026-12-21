@@ -18,20 +18,12 @@ class ChatTaskPanelTests {
   DiscordBot.Attach(host);
   Invoke(host.Chat,"New");
   var shared=Current(host);
-  string chatId=DiscordBot.BindChat();
+  try{DiscordBot.BindChat();throw new Exception("binding accepted");}catch(InvalidOperationException){}
   var context=new List<object>();
-  string last=await host.Chat.DiscordContext(chatId,"fixture",context,CancellationToken.None);
-  await host.Chat.DiscordAppend(chatId,last,"hello fixture","answer fixture",CancellationToken.None);
-  Check(Storage.LoadChats().Single(x=>x.Id==chatId).Messages.Count==2&&shared.Messages.All(m=>m.Source=="discord"),"synced DM saved to the bound chat");
-  var nextContext=new List<object>();
-  await host.Chat.DiscordContext(chatId,"next",nextContext,CancellationToken.None);
-  Check(SecureFiles.Json().Serialize(nextContext).Contains("answer fixture"),"bound desktop history available on next DM");
-  bool stale=false;
-  try{await host.Chat.DiscordAppend(chatId,last,"old","response",CancellationToken.None);}catch(InvalidOperationException){stale=true;}
-  Check(stale&&shared.Messages.Count==2,"reject stale response");
+  try{await host.Chat.DiscordContext(shared.Id,"fixture",context,CancellationToken.None);throw new Exception("read accepted");}catch(InvalidOperationException){}
+  try{await host.Chat.DiscordAppend(shared.Id,"","fixture","answer",CancellationToken.None);throw new Exception("write accepted");}catch(InvalidOperationException){}
+  Check(context.Count==0&&shared.Messages.Count==0,"legacy binding cannot read or append");
   Invoke(host.Chat,"New");
-  bool switched=false;
-  try{await host.Chat.DiscordContext(chatId,"next",new List<object>(),CancellationToken.None);}catch(InvalidOperationException){switched=true;}
-  Check(switched&&Current(host).Messages.Count==0,"switching chats pauses sharing");
+  Check(Current(host).Messages.Count==0,"new chat has no DM history");
  }catch(Exception e){report.Add("FAIL: "+e);Environment.ExitCode=1;}finally{if(host!=null){host.Quitting=true;host.Chat.Cancel();host.Pet.Stop();host.Dispose();foreach(var w in app.Windows.Cast<Window>().ToArray())w.Close();}File.WriteAllLines(Path.Combine(root,"ChatTaskPanelTests.txt"),report);app.Shutdown();}}));app.Run();return Environment.ExitCode;}
 }

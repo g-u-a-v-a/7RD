@@ -166,7 +166,7 @@ namespace WhaleDesk {
    return SubmitCore(run,candidate,target,text,background,tokens,null);
   }
   bool SubmitCore(ProactiveClockPolicy run,Guid candidate,Guid target,string text,string background,int tokens,SpeechAddress route,bool generated=false,int input=0){
-   bool accepted=false;
+   ChannelScope.Persistent();bool accepted=false;
    lock(sync){
     CheckTime();
     if(run==null||run.Stage!=ClockStage.Running||candidate!=run.Candidate||!settled.Add(candidate))return false;
@@ -216,7 +216,7 @@ namespace WhaleDesk {
     if(view==null||pending!=view||flight!=null)return false;
     try{
      SafetyPolicy.Demand("speech",ActionOrigin.UserInterface);
-     if(!Valid(text,view.Background)||view.GeneratedDiscord&&!DiscordConversation.Safe(text)){
+     if(!Valid(text,view.Background)||view.GeneratedDiscord&&text!=DiscordConversation.Fact){
       Status="修訂內容未通過檢查，請修改或拒絕";return false;
      }
      SafetyPolicy.SpeechAudit(view.Id,"edited",view.Address!=null);

@@ -16,7 +16,7 @@ namespace WhaleDesk {
   public static SafetySettings Read(){try{if(!File.Exists(FilePath))return new SafetySettings();var value=SecureFiles.Load<SafetySettings>(FilePath,8192);if(value==null||value.Version!=1)throw new IOException();return value;}catch{throw new IOException("權限設定無法讀取；已拒絕操作，請先修復設定。");}}
   public static void Save(SafetySettings settings){if(settings==null||settings.Version!=1)throw new IOException("無效的權限設定。");lock(SecureFiles.Gate){if(File.Exists(FilePath)){bool damaged=false;try{Read();}catch{damaged=true;}if(damaged){string preserved=SecureFiles.Area("Recovery/CorruptPolicy/"+Guid.NewGuid().ToString("N")+".json");Directory.CreateDirectory(Path.GetDirectoryName(preserved));File.Copy(FilePath,preserved);}}SecureFiles.Save(FilePath,settings);}Audit("policy","UserInterface","changed",SecureFiles.HashText(SecureFiles.Json().Serialize(settings)));}
   public static void Demand(string kind,ActionOrigin origin){var s=Read();if(!new[]{"read","launch","script","write","restore","backup","cloud","web","speech","discord-speech"}.Contains(kind))throw new UnauthorizedAccessException("未提供此操作權限。");if(StopToken.IsCancellationRequested&&kind!="read")throw new OperationCanceledException("Sunday 任務已停止，請先到權限頁恢復。");if((kind=="cloud"||kind=="web"||kind=="speech"||kind=="discord-speech")&&origin!=ActionOrigin.UserInterface)throw new UnauthorizedAccessException("只有使用者核准的介面流程可提出對外傳送。");if(origin==ActionOrigin.ExternalAdvisor)throw new UnauthorizedAccessException("外部推理來源沒有本機操作權限；請由本機助手提出並審核具體操作。");if(s.ReadOnly&&kind!="read")throw new UnauthorizedAccessException("目前為唯讀模式，已拒絕此操作。");if(kind=="script"&&!s.ScriptsEnabled)throw new UnauthorizedAccessException("隔離程式執行已停用。");}
-  internal static void SpeechAudit(Guid correlation,string result,bool discord=false){
+  internal static void SpeechAudit(Guid correlation,string result,bool discord=false){ChannelScope.Persistent();
    lock(SecureFiles.Gate){
     string dir=SecureFiles.Area("Data/Audit");
     Directory.CreateDirectory(dir);
@@ -55,7 +55,7 @@ namespace WhaleDesk {
   public static CancellationToken StopToken{get{lock(auditGate)return emergency.Token;}}
   public static void StopAll(){lock(auditGate){emergency.Cancel();}Audit("emergency","UserInterface","stopped","");}
   public static void Resume(){lock(auditGate){if(emergency.IsCancellationRequested){emergency.Dispose();emergency=new CancellationTokenSource();}}Audit("emergency","UserInterface","resumed","");}
-  public static void Audit(string kind,string origin,string result,string fingerprint){lock(SecureFiles.Gate){string dir=SecureFiles.Area("Data/Audit");Directory.CreateDirectory(dir);string path=Path.Combine(dir,DateTime.UtcNow.ToString("yyyy-MM-dd")+".jsonl");File.AppendAllText(path,SecureFiles.Json().Serialize(new{utc=DateTime.UtcNow.ToString("o"),action=kind,source=origin,result=result,contentHash=fingerprint})+Environment.NewLine,new UTF8Encoding(false));}}
+  public static void Audit(string kind,string origin,string result,string fingerprint){ChannelScope.Persistent();lock(SecureFiles.Gate){string dir=SecureFiles.Area("Data/Audit");Directory.CreateDirectory(dir);string path=Path.Combine(dir,DateTime.UtcNow.ToString("yyyy-MM-dd")+".jsonl");File.AppendAllText(path,SecureFiles.Json().Serialize(new{utc=DateTime.UtcNow.ToString("o"),action=kind,source=origin,result=result,contentHash=fingerprint})+Environment.NewLine,new UTF8Encoding(false));}}
  }
  public static class SandboxGuard {
   static string readyFor="";static readonly SemaphoreSlim gate=new SemaphoreSlim(1,1);

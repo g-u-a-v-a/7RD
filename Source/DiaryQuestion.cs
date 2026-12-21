@@ -13,8 +13,8 @@ namespace WhaleDesk {
   readonly object[] history;
   internal QuestionContext(Conversation source,Settings settings,string question){
    Question=question.Trim();
-   notes=MemoryStore.Context(Question);
-   int background=notes.Length+ExperienceMemory.Current.Context(Question,settings).Length+AppAliasStore.Context(Question).Length;
+   bool suppressed;notes=MemoryStore.Context(Question,out suppressed);
+   int background=suppressed?0:notes.Length+ExperienceMemory.Current.Context(Question,settings).Length+AppAliasStore.Context(Question).Length;
    var copy=new Conversation();
    copy.Messages.AddRange(source.Messages);
    var last=new Message{Role="user",Text=Question};
@@ -72,7 +72,7 @@ namespace WhaleDesk {
   readonly CancellationTokenSource stop;
   readonly DateTime today;
   readonly Dictionary<DateTime,string> versions;
-  readonly string input;
+  string input;
   readonly TimeSpan timeout;
   int started,disposed;
   internal event Action Revoked;
@@ -117,7 +117,17 @@ namespace WhaleDesk {
    stop.CancelAfter(timeout);
    bool admitted=false;
    Verify();
-   var answer=await model(input,()=>{Verify();admitted=true;},token);
+   string answer;
+   using(ChannelScope.PrivateQuestion()){
+    try{answer=await model(input,()=>{Verify();admitted=true;},token);}
+    catch(OperationCanceledException){throw new OperationCanceledException();}
+    catch(DiaryError e){
+     if(e.Kind==DiaryFailure.Unloaded)throw new DiaryError(DiaryFailure.Unloaded,"本機模型尚未載入。");
+     throw new InvalidOperationException("本次提問未完成。");
+    }
+    catch(Exception){throw new InvalidOperationException("本次提問未完成。");}
+    finally{input=null;}
+   }
    token.ThrowIfCancellationRequested();
    if(!admitted||String.IsNullOrWhiteSpace(answer)||answer.Length>4000||answer.Contains("<think>")||MemoryPolicy.Sensitive(answer))
     throw new InvalidOperationException();
@@ -125,7 +135,11 @@ namespace WhaleDesk {
    lock(SecureFiles.Gate){
     Check();
     stop.CancelAfter(Timeout.Infinite);
-    display(answer.Trim());
+    using(ChannelScope.PrivateQuestion()){
+     try{display(answer.Trim());}
+     catch(OperationCanceledException){throw new OperationCanceledException();}
+     catch(Exception){throw new InvalidOperationException("無法顯示本次回答。");}
+    }
    }
   }
   internal void Cancel(){
@@ -138,7 +152,7 @@ namespace WhaleDesk {
    if(Interlocked.Exchange(ref disposed,1)!=0)return;
    lock(SecureFiles.Gate){
     DiaryStore.ReferenceChanged-=Changed;
-    Revoked=null;
+    Revoked=null;input=null;
     stop.Cancel();stop.Dispose();
    }
   }

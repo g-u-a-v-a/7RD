@@ -20,17 +20,17 @@ namespace WhaleDesk {
   public DiscordPanel(Settings settings,bool preview=false){
    Margin=new Thickness(12);
    Label("Discord 私訊",22);
-   Label("只回覆指定帳號。使用本機 Qwen，回覆會送到 Discord。下方同步權限預設關閉。");
+   Label("只回覆指定帳號。使用本機 Qwen，回覆會送到 Discord。私訊與桌面對話、日記及記憶隔離。");
    var state=Label("");
    state.Foreground=Brushes.Wheat;
    var store=DiscordStore.Desktop();
    string savedOwner="",savedBot="";
    bool auto=true,history=true,failed=false,tasks=false,games=false;
-   string bound=null;
+
    if(!preview){
     try{
      var saved=store.Load();
-     if(saved!=null){savedOwner=saved.Owner;savedBot=saved.Bot;auto=saved.Automatic;history=saved.Remember;tasks=saved.Tasks;games=saved.Games;bound=saved.ChatId;}
+     if(saved!=null){savedOwner=saved.Owner;savedBot=saved.Bot;auto=saved.Automatic;history=saved.Remember;tasks=saved.Tasks;games=saved.Games;}
     }catch(Exception){failed=true;}
    }
    Label("你的使用者 ID（純數字，留空只上線）");
@@ -42,13 +42,11 @@ namespace WhaleDesk {
    var save=Option("驗證成功後，用目前 Windows 帳戶加密儲存權杖與設定",!preview);
    var automatic=Option("啟動 Sunday 時自動連線",auto&&!preview);
    var remember=Option("加密保留這組私訊最近 6 輪對話與指定記憶",history&&!preview);
-   var share=Option("同步目前對話及偏好（私訊存入桌面聊天紀錄，回覆可引用本機記憶）",bound!=null&&bound==DiscordBot.SelectedChat);
+   Label("桌面同步已停用，舊綁定不再生效。");
    var jobs=Option("允許查背景任務進度、停止指定執行中的任務",tasks);
    var launch=Option("允許啟動本機已授權的三款遊戲及停止後續流程",games);
-   if(!preview)share.Checked+=(s,e)=>DiscordBot.BeginSharing();
-   if(bound!=null&&bound!=DiscordBot.SelectedChat)Label("已綁定其他對話。重新連線時依上方選擇更新。");
-   owner.TextChanged+=(s,e)=>{share.IsChecked=jobs.IsChecked=launch.IsChecked=false;};
-   secret.PasswordChanged+=(s,e)=>{if(secret.SecurePassword.Length>0)share.IsChecked=jobs.IsChecked=launch.IsChecked=false;};
+   owner.TextChanged+=(s,e)=>{jobs.IsChecked=launch.IsChecked=false;};
+   secret.PasswordChanged+=(s,e)=>{if(secret.SecurePassword.Length>0)jobs.IsChecked=launch.IsChecked=false;};
    var buttons=new WrapPanel{Margin=new Thickness(0,12,0,0)};
    Children.Add(buttons);
    var start=new Button{Padding=new Thickness(10,6,10,6)};
@@ -67,7 +65,7 @@ namespace WhaleDesk {
     start.IsEnabled=owner.IsEnabled=secret.IsEnabled=idle;
     stop.IsEnabled=!idle;
     save.IsEnabled=remember.IsEnabled=idle&&hasOwner&&!preview;
-    jobs.IsEnabled=launch.IsEnabled=share.IsEnabled=save.IsEnabled&&DiscordBot.SelectedChat!=null;
+    jobs.IsEnabled=launch.IsEnabled=save.IsEnabled&&DiscordBot.HasHost;
     automatic.IsEnabled=save.IsEnabled&&save.IsChecked==true;
     forget.IsEnabled=idle&&!preview&&store.Exists;
     clear.IsEnabled=idle&&!preview&&savedBot!="";
@@ -97,8 +95,7 @@ namespace WhaleDesk {
       error.Text="這是單次連線，原有登入與自動連線設定仍保留。";
      }
      DiscordBot.Start(settings,key,id,keep,keep&&automatic.IsChecked==true,!preview&&remember.IsChecked==true,
-      !preview&&jobs.IsChecked==true,!preview&&launch.IsChecked==true,
-      !preview&&share.IsChecked==true?DiscordBot.BindChat():null);
+      !preview&&jobs.IsChecked==true,!preview&&launch.IsChecked==true);
      secret.Clear();
     }
     catch(ArgumentException){error.Text="請確認 Bot Token 及本機 Qwen 設定。";}
