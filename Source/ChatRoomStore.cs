@@ -144,6 +144,15 @@ namespace WhaleDesk {
    else if (Json().Serialize(Load(key,block.First))!=Json().Serialize(block)) throw Damage(key);
   }
   internal RoomMessage Append(Guid id,RoomSource source,string text,bool privateModeA) {
+   return AppendCore(id,source,text,privateModeA,Guid.Empty,0);
+  }
+#if S4_PREVIEW
+  internal void Import(Guid room,RoomSource source,string text,Guid legacyId,long utcTicks) {
+   if (legacyId==Guid.Empty || utcTicks<=0 || utcTicks>DateTime.MaxValue.Ticks) throw new InvalidDataException();
+   AppendCore(room,source,text,false,legacyId,utcTicks);
+  }
+#endif
+  RoomMessage AppendCore(Guid id,RoomSource source,string text,bool privateModeA,Guid messageId,long ticks) {
    if (privateModeA || !Desktop(source)) throw new InvalidOperationException("Persistence denied");
    if (String.IsNullOrEmpty(text) || text.Length>32768) throw new ArgumentException("Invalid message length");
    using (Lock()) {
@@ -154,7 +163,7 @@ namespace WhaleDesk {
      Freeze(id,b);
      b=new Block { Version=1, First=next, Items=new List<RoomMessage>() };
     }
-    var message=new RoomMessage { Id=Guid.NewGuid(),Sequence=next,Source=source,Text=text,UtcTicks=DateTime.UtcNow.Ticks };
+    var message=new RoomMessage { Id=messageId==Guid.Empty ? Guid.NewGuid() : messageId,Sequence=next,Source=source,Text=text,UtcTicks=ticks==0 ? DateTime.UtcNow.Ticks : ticks };
     b.Items.Add(message);
     Save(Tail(id),b,true);
     return message;
