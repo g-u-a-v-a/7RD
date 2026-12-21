@@ -4,7 +4,7 @@
 
 更新日期 2026-12-22（Asia/Taipei）。
 
-- [主副聊天室 S2 儲存層](CHAT_ROOMS_S2.md) 在 feature/chat-rooms-s2（基底 b808382）完成隔離實作，待真人驗收，未合併、未推送、未部署。正式聊天與舊資料維持原狀。合成測試 24/24、既有隔離 51/51，既有 32 支腳本重試後 27 支通過。Away、DesktopBehavior、Sandbox、SecureFeature、Startup 五支失敗在基底亦重現。
+- [主副聊天室 S2 儲存層](CHAT_ROOMS_S2.md) 在 feature/chat-rooms-s2（基底 b808382）完成隔離實作，2026-12-22 Master 隔離預覽真人驗收全過（主室置頂、兩室序號隔離、主室封存被拒、封存／恢復保留、改名、66 則滾 2 段），批准合併進 main，先不部署。正式聊天與舊資料維持原狀。合成測試 24/24、既有隔離 51/51，既有 32 支腳本重試後 27 支通過。Away、DesktopBehavior、Sandbox、SecureFeature、Startup 五支失敗在基底亦重現。
 
 - main bf97bf0 已整合日記 1A 至 1B-3B、生物鐘 2A/2B、發言批准 3A/3B、桌面主動搭話 4A 與 Discord 主動搭話 4B。3B 由使用者於 12 月 19 日 16:39 確認收件一則、核銷一次。
 - 4B 已由使用者確認收到一則私訊，核銷 1/3。本次整合 89b92dc 的 Codex 搜尋與 LM Studio 連線狀態補強，保留批准後的新輸入取消分類。本次未部署，原始碼進度不代表執行中的版本。
