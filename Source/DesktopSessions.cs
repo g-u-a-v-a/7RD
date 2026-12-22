@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.ComponentModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -12,10 +13,19 @@ namespace WhaleDesk {
    public string Name {get;set;}
    public bool Archived {get;set;}
   }
-  internal sealed class Row {
+  internal sealed class Row : INotifyPropertyChanged {
    public Conversation Chat {get;set;}
    public bool IsMain {get{return Chat.IsMain;}}
    public string Label {get;set;}
+   public string Detail {get;private set;}
+   public event PropertyChangedEventHandler PropertyChanged;
+   internal void RefreshDetail(string detail) {
+    if(Detail==detail)return;
+    Detail=detail;
+    var changed=PropertyChanged;
+    if(changed!=null)changed(this,new PropertyChangedEventArgs("Detail"));
+   }
+   public string ShortId {get;set;}
   }
   readonly string path=Path.Combine(Storage.Root,"DesktopSessions.json");
   Dictionary<string,Preference> preferences=new Dictionary<string,Preference>();
@@ -55,9 +65,40 @@ namespace WhaleDesk {
   }
   internal string Name(Conversation c){return c.IsMain?"主聊天室":Get(c).Name??c.Title;}
   internal bool Archived(Conversation c){return Get(c).Archived;}
+  // Legacy chats have no creation field. Cache file metadata across UI refreshes.
+  readonly Dictionary<string,DateTime> created=new Dictionary<string,DateTime>();
+  string Timestamp(Conversation c) {
+   DateTime time;
+   if(!created.TryGetValue(c.Id,out time)) {
+    string path=Path.Combine(Storage.Root,"Chats",c.Id+".json");
+    try {
+     if(File.Exists(path)) {
+      time=File.GetCreationTime(path);
+      if(time.Year>1601)created[c.Id]=time;
+     }
+    } catch(IOException) {} catch(UnauthorizedAccessException) {}
+   }
+   if(c.IsMain && c.Messages.Count==0 && time.Year<=1601)return "尚未開始";
+   return time.Year>1601?"建檔 "+time.ToString("yyyy/MM/dd HH:mm:ss",System.Globalization.CultureInfo.InvariantCulture)
+    :"更新 "+c.Updated.ToLocalTime().ToString("yyyy/MM/dd HH:mm:ss",System.Globalization.CultureInfo.InvariantCulture);
+  }
+  string Detail(Conversation c,bool archived) {
+   return (archived?"已封存  ·  ":"")+(c.Messages.Count==0?"空白":c.Messages.Count+" 則")+"  ·  "+Timestamp(c);
+  }
+  // Background tasks can append messages without changing the current selection.
+  void Opened(object sender,EventArgs args) {
+   foreach(Row row in ((ComboBox)sender).Items)row.RefreshDetail(Detail(row.Chat,false));
+  }
   internal IEnumerable<Row> Rows(bool archived) {
-   return Chats.Where(c=>Archived(c)==archived).OrderByDescending(c=>c.IsMain)
-    .Select(c=>new Row{Chat=c,Label=c.IsMain?"主聊天室  ·  固定":"副室  ·  "+Name(c)+(Name(c)=="新的對話"?" · "+c.Id.Substring(0,8):"")});
+   foreach(var c in Chats.Where(c=>Archived(c)==archived).OrderByDescending(c=>c.IsMain)) {
+    string name=(Name(c)??"").Replace('\r',' ').Replace('\n',' ').Trim();
+    var row=new Row {
+     Chat=c,Label=c.IsMain?"主聊天室  ·  固定":"副室  ·  "+(name.Length==0?"新的對話":name),
+     ShortId=c.IsMain?"":c.Id.Substring(0,8)
+    };
+    row.RefreshDetail(Detail(c,archived));
+    yield return row;
+   }
   }
   void Change(Conversation c,Preference next) {
    if(c.IsMain || ReadOnly || !Chats.Contains(c))throw new InvalidOperationException();
@@ -77,6 +118,8 @@ namespace WhaleDesk {
   }
   internal void Bind(Window window,Conversation current) {
    var picker=(ComboBox)window.FindName("Sessions");
+   picker.DropDownOpened-=Opened;
+   picker.DropDownOpened+=Opened;
    picker.ItemsSource=Rows(false).ToArray();
    picker.SelectedValue=current;
    Controls(window,current);
@@ -123,7 +166,7 @@ namespace WhaleDesk {
    Find<Button>("RestoreRoom").Click+=(s,e)=>{
     var menu=new ContextMenu{PlacementTarget=(Button)s};
     foreach(var row in rooms.Rows(true)) {
-     var item=new MenuItem{Header=new TextBlock{Text=row.Label+" · "+row.Chat.Id.Substring(0,8)}};
+     var item=new MenuItem{Header=row,HeaderTemplate=(DataTemplate)Window.FindResource("RoomRow")};
      item.Click+=(sender,args)=>UpdateRoom(()=>rooms.Archive(row.Chat,false));
      menu.Items.Add(item);
     }
