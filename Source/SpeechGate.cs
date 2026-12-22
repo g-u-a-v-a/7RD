@@ -97,12 +97,16 @@ namespace WhaleDesk {
   }
   void CheckTime(){
    if(enabled&&stop.IsCancellationRequested){
-    enabled=false;Disconnect();Clear("緊急停止，請解除後重新啟用","stopped");
+    enabled=false;Disconnect(TraceReason.stopped);Clear("緊急停止，請解除後重新啟用","stopped");
    }
-   if(destination!=null&&!DiscordCurrent()){
-    Disconnect();
+   var issue=ConnectionIssue();
+   if(destination!=null&&issue!=TraceReason.none){
+    LastIssue=issue;InvalidatedAt=now();invalidatedConnection=destination.Number;
+    Disconnect(issue);
     if(pending!=null&&pending.Address!=null)Clear("Bot 工作階段或帳號已變更，草稿已撤銷","session");
-    else if(pending==null)Status="Bot 工作階段已變更，須重新啟用 Discord 發言";
+    else if(pending==null)Status="Bot 工作階段已變更，請重新啟用 Discord 發言";
+    var lostHandler=AuthorizationLost;
+    if(lostHandler!=null)lostHandler();
    }
    if(pending==null)return;
    if(Live&&(!Ledger.Last.Enabled||!Current())){Clear("來源或授權已變更","revoked");return;}
@@ -134,7 +138,7 @@ namespace WhaleDesk {
     CheckTime();
     if(enabled==value)return;
     if(!value){
-     enabled=false;Disconnect();Clear("審核已關閉，待審已清除","disabled");
+     enabled=false;Disconnect(TraceReason.disabled);Clear("審核已關閉，待審已清除","disabled");
     }else{
      try{
       SafetyPolicy.Demand("speech",ActionOrigin.UserInterface);
@@ -280,7 +284,7 @@ namespace WhaleDesk {
   public void Dispose(){
    lock(sync){
     if(disposed)return;
-    disposed=true;enabled=false;Disconnect();
+    disposed=true;enabled=false;Disconnect(TraceReason.disposed);
     registration.Dispose();
     Clear("已關閉","closed");
    }

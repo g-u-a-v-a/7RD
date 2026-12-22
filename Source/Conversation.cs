@@ -76,6 +76,7 @@ namespace WhaleDesk {
  }
  internal sealed class ConversationItem {
   internal DiscordSpeechSession Route;
+  internal long Authorization;
   internal Guid Id=Guid.NewGuid();
   internal string Kind,Key,Text;
   internal Func<bool> Valid;
@@ -140,7 +141,7 @@ namespace WhaleDesk {
   internal void Configure(bool enabled,bool desktop,bool diary,bool tasks,bool dm=false){
    if(Remote!=null&&item!=null&&item.Route!=null)Remote.Revoke();
    DiscordTasks=dm&&Remote!=null&&enabled&&tasks;
-   Cancel();Gate.Displayed=null;Gate.Revoke();Drop();
+   Cancel();Gate.Displayed=null;Gate.Revoke();Drop(TraceReason.reconfigured);
    Enabled=enabled;Desktop=desktop;Diary=diary;Tasks=tasks;
    scanned=DateTime.MinValue;
    if(enabled)timer.Start();else timer.Stop();
@@ -171,38 +172,53 @@ namespace WhaleDesk {
    if(a.IdleMinutes.HasValue)a.IdleMinutes=5;
    return Current()&&a.Busy()==null;
   }
-  bool Ready(bool remote=false){
-   if(!remote&&(!Active()||!Gate.Enabled))return false;
+  TraceReason Readiness(bool remote){
+   if(!remote&&!Active())return TraceReason.disabled;
+   if(!remote&&!Gate.Enabled)return TraceReason.review_disabled;
    lock(sync){
     if(history==null)history=ConversationHistory.Load();
-    return !history.Paused&&history.Until<=Now().UtcTicks&&(remote?Clock.Last.CanDiscord(Now()):Clock.Last.Now.Date!=Now().Date||Clock.Last.DesktopReviews<4);
+    if(history.Paused)return TraceReason.paused;
+    var t=Now();var p=Clock.Last;
+    if(history.Until>t.UtcTicks)return TraceReason.cooldown;
+    if(remote&&(t.Hour<8||t.Hour>=23))return TraceReason.quiet;
+    if(remote&&!p.CanDiscord(t)){
+     if(t<p.Now||t.Offset!=p.Now.Offset||p.Stopped)return TraceReason.clock_rejected;
+     return t.Date==p.Now.Date&&p.DiscordClaims>=3?TraceReason.quota:TraceReason.interval;
+    }
+    return !remote&&p.Now.Date==t.Date&&p.DesktopReviews>=4?TraceReason.quota:TraceReason.none;
    }
   }
   internal bool Offer(ConversationItem candidate){
    try{
-    if(candidate==null)return false;
-    if(candidate.Route!=null){
-     if(!RouteValid(candidate)||!Ready(true))return false;
-    }else if(!Ready()||!isolated()||ConversationText.Input(candidate.Text)==null||
-       (candidate.Kind=="任務"?!Tasks:!Diary)||!candidate.Valid())return false;
+    if(candidate==null)return Clock.Reject(TraceReason.invalid_source);
+    long connection=candidate.Route==null?0:candidate.Route.Number;
+    if(!Clock.Last.Enabled)return Clock.Reject(TraceReason.clock_disabled,connection);
+    if(candidate.Route!=null&&!RouteValid(candidate))return Clock.Reject(TraceReason.route_invalid,connection);
+    var issue=Readiness(candidate.Route!=null);
+    if(issue!=TraceReason.none)return Clock.Reject(issue,connection);
+    if(candidate.Route==null){
+     if(!isolated())return Clock.Reject(TraceReason.binding_mismatch);
+     if(ConversationText.Input(candidate.Text)==null||(candidate.Kind=="任務"?!Tasks:!Diary)||!candidate.Valid())
+      return Clock.Reject(TraceReason.invalid_source);
+    }
     var old=Clock.Last;
-    if(Now().Hour<8||Now().Hour>=23)return false;
-    if(old.Stage!=ClockStage.Empty&&!(old.Stage==ClockStage.Waiting&&item!=null&&item.Kind=="日記"&&candidate.Kind=="任務"))return false;
+    if(Now().Hour<8||Now().Hour>=23)return Clock.Reject(TraceReason.quiet,connection);
+    if(old.Stage!=ClockStage.Empty&&!(old.Stage==ClockStage.Waiting&&item!=null&&item.Kind=="日記"&&candidate.Kind=="任務"))return Clock.Reject(TraceReason.occupied,connection);
     lock(sync){
      var t=Now().UtcTicks;
      foreach(var key in history.Seen.Where(p=>p.Value<t).Select(p=>p.Key).ToList())history.Seen.Remove(key);
-     if(history.Seen.ContainsKey(candidate.Key))return false;
+     if(history.Seen.ContainsKey(candidate.Key))return Clock.Reject(TraceReason.duplicate,connection);
      history.Seen.Add(candidate.Key,Now().AddDays(8).UtcTicks);history.Save();
     }
-    Clock.Offer(candidate.Id);
+    Clock.Offer(candidate.Id,connection);
     if(Clock.Last.Candidate!=candidate.Id)return false;
     item=candidate;Status="已排隊 · "+item.Kind;Update();return true;
-   }catch{Fault();return false;}
+   }catch{Fault();return Clock.Reject(TraceReason.storage_error);}
   }
-  void Drop(){
+  void Drop(TraceReason reason=TraceReason.cancelled){
    var i=item;item=null;
    var old=Clock.Last;
-   if(i!=null&&old.Candidate==i.Id)Clock.Settle(old,old.Discard(Now()));
+   if(i!=null&&old.Candidate==i.Id)Clock.Settle(old,old.Discard(Now(),reason));
   }
   internal void Tick(){
    if(closed)return;
@@ -214,7 +230,7 @@ namespace WhaleDesk {
     if(!Active()||!Gate.Enabled||item!=null&&!Current()){
      Cancel();Gate.Displayed=null;
      if(Gate.Pending!=null)Gate.Revoke();
-     if(generation==null)Drop();
+     if(generation==null)Drop(TraceReason.route_invalid);
      Status=broken?"紀錄無法安全讀寫，已阻擋":"等待生物鐘、主動搭話、桌面及審核授權";return;
     }
     var pending=Gate.Pending;
@@ -226,7 +242,7 @@ namespace WhaleDesk {
     if(generation!=null){if(Clock.Last.Stage==ClockStage.Empty)Cancel();return;}
     var state=Clock.Last;
     if(item!=null&&state.Candidate!=item.Id)item=null;
-    if(!Ready()){
+    if(Readiness(false)!=TraceReason.none){
      Status=history.Paused?"連續拒絕，已暫停":history.Until>Now().UtcTicks?"冷卻至 "+new DateTime(history.Until,DateTimeKind.Utc).ToLocalTime().ToString("MM/dd HH:mm"):"今日已呈交 4 次";return;
     }
     if(item!=null){
@@ -248,15 +264,20 @@ namespace WhaleDesk {
   }
   async void Start(ProactiveClockPolicy permit){
    var source=item;
+   var failure=TraceReason.generation_failed;
    using(var stop=CancellationTokenSource.CreateLinkedTokenSource(SafetyPolicy.StopToken)){
-    if(!BackgroundInference.TryConversation(stop)){Drop();Status="其他背景工作優先";return;}
+    if(!BackgroundInference.TryConversation(stop)){Drop(TraceReason.background_busy);Status="其他背景工作優先";return;}
     generation=stop;Status="本機 Qwen 生成中";stop.CancelAfter(30000);
     ProactiveClockPolicy run=null;
     int input=0,output=0;
     var ct=stop.Token;
     try{
      var route=source.Route;
-     if(route!=null)await route.VerifyIdentity(ct);
+     if(route!=null){
+      failure=TraceReason.identity_failed;
+      await route.VerifyIdentity(ct);
+      failure=TraceReason.generation_failed;
+     }
      var background=route==null?ConversationText.Input(source.Text):DiscordConversation.Input(Current(),true,false,true);
      if(background==null||!Current())return;
      string raw=await Task.Run(async ()=>{
@@ -290,7 +311,7 @@ namespace WhaleDesk {
     finally{
      BackgroundInference.EndConversation();generation=null;
      if(run!=null&&Clock.Last==run)Clock.Settle(run,run.Finish(Now(),source.Id,input,output,0));
-     if(Clock.Last.Stage!=ClockStage.Review&&Clock.Last.Stage!=ClockStage.Waiting)Drop();
+     if(Clock.Last.Stage!=ClockStage.Review&&Clock.Last.Stage!=ClockStage.Waiting)Drop(failure);
      Signal();
     }
    }
@@ -301,7 +322,7 @@ namespace WhaleDesk {
   }
  }
  internal sealed partial class ProactiveClockPolicy {
-  internal ProactiveClockPolicy Discard(DateTimeOffset now){var s=At(now);s.Drop("已取消，不補發");return s;}
+  internal ProactiveClockPolicy Discard(DateTimeOffset now,TraceReason reason){var s=At(now);s.Drop("已取消，不補發");s.DiscardReason=reason;return s;}
  }
 }
 namespace WhaleDesk {
@@ -330,6 +351,7 @@ namespace WhaleDesk {
     b.Click+=(s,e)=>c.Configure(master.IsChecked==true,desktop.IsChecked==true,diary.IsChecked==true,tasks.IsChecked==true,dm.IsChecked==true);
    }
    var info=SpeechReviewPanel.Line("",14);
+   if(c.Remote!=null)Children.Add(SpeechReviewPanel.ConnectionLine(c.Remote));
    Children.Add(info);
    Children.Add(SpeechReviewPanel.ButtonFor("手動解除連續拒絕暫停（保留間隔）",c.Resume));
    Children.Add(new SpeechReviewPanel(c.Gate,c.Session));

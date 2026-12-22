@@ -112,7 +112,18 @@ namespace WhaleDesk {
    if(disposed||fault||grant.Token.IsCancellationRequested)return;
    try{
     store.Save(next);
+    var old=state;
     state=next;
+    if(old.Candidate!=Guid.Empty&&old.Candidate!=next.Candidate&&next.Actions<=old.Actions){
+     var reason=next.DiscardReason;
+     if(reason==TraceReason.none)reason=!next.Enabled?TraceReason.disabled:
+      next.Candidate!=Guid.Empty?TraceReason.superseded:TraceReason.cancelled;
+     ProactiveDiagnostics.Write(TraceEvent.candidate_discarded,reason,old.Connection);
+    }
+    if(next.Deferred!=TraceReason.none&&next.Stage==ClockStage.Waiting)
+     ProactiveDiagnostics.Write(TraceEvent.clock_deferred,next.Deferred,next.Connection,
+      next.Deferred==TraceReason.wake_delay||next.Deferred==TraceReason.backoff||next.Deferred==TraceReason.interval?
+       null:next.IdleSeconds);
    }catch(OperationCanceledException){}
    catch{Fail();}
   }
@@ -132,11 +143,21 @@ namespace WhaleDesk {
    }
    Notify();
   }
-  internal void Offer(Guid id){
+  internal volatile TraceReason LastRejection;
+  internal bool Reject(TraceReason reason,long connection=0){
+   LastRejection=reason;
+   ProactiveDiagnostics.Write(TraceEvent.candidate_rejected,reason,connection);
+   return false;
+  }
+  internal void Offer(Guid id,long connection=0){
    lock(gate){
-    if(!Last.Enabled)return;
+    if(!Last.Enabled){Reject(TraceReason.clock_disabled,connection);return;}
     var now=time();
-    Commit(Stable(now)?state.Offer(now,id,now):state.Block("時間變動，請重新核對後啟用"));
+    Commit(Stable(now)?state.Offer(now,id,now,connection:connection):state.Block("時間變動，請重新核對後啟用"));
+    if(Last.Candidate==id&&id!=Guid.Empty)ProactiveDiagnostics.Write(TraceEvent.candidate_accepted,connection:connection);
+    else Reject(fault?TraceReason.storage_error:now.Hour<8||now.Hour>=23?TraceReason.quiet:
+     state.Attempts>=ProactiveClockPolicy.Limit||state.Seconds>=ProactiveClockPolicy.DailySeconds?TraceReason.quota:
+     state.Earliest>now?TraceReason.interval:TraceReason.clock_rejected,connection);
    }
    Notify();
   }

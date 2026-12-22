@@ -28,14 +28,20 @@ namespace WhaleDesk {
   string verifiedChannel;
   readonly string binding;
   readonly Func<string> readBinding;
-  internal bool BindingCurrent(){
-   try{return (readBinding==null||readBinding()==binding)&&(saved==null||saved.BindingProfile().ChatId==binding);}
-   catch{return false;}
+  internal readonly long Number;
+  internal TraceReason BindingIssue(){
+   try{
+    if(readBinding!=null&&readBinding()!=binding||saved!=null&&saved.BindingProfile().ChatId!=binding)
+     return TraceReason.binding_mismatch;
+    return TraceReason.none;
+   }catch{return TraceReason.verification_failed;}
   }
+  internal bool BindingCurrent(){return BindingIssue()==TraceReason.none;}
   readonly HttpMessageHandler fixture;
   const string api="https://discord.com/api/v10/";
   internal DiscordSpeechSession(string bot,string owner,string secret,CancellationToken lifetime,Func<bool> connected,
-                               DiscordStore profile=null,HttpMessageHandler testHandler=null,Func<string> chat=null){
+                               DiscordStore profile=null,HttpMessageHandler testHandler=null,Func<string> chat=null,long number=0){
+   Number=number;
    readBinding=chat;binding=chat!=null?chat():profile==null?null:profile.BindingProfile().ChatId;
    Address=new SpeechAddress(bot,owner);
    if(String.IsNullOrWhiteSpace(secret)||connected==null)throw new ArgumentException();

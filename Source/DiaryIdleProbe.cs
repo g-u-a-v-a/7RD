@@ -94,16 +94,27 @@ namespace WhaleDesk {
   internal static bool Covers(int l,int t,int r,int b,int left,int top,int right,int bottom){
    return l<=left+2&&t<=top+2&&r>=right-2&&b>=bottom-2;
   }
-  public DiaryActivity Activity(){
-   var value=app();
-   try{value.Locked=Locked();}catch{value.Failure="鎖定狀態偵測失敗";}
-   if(value.Locked)return value;
+  internal static int? Seconds(double? minutes){
+   return minutes>=0&&minutes<=Int32.MaxValue/60?(int?)Math.Floor(minutes.Value*60+1e-9):null;
+  }
+  internal static int? WindowsIdle(){
+   var value=new DiaryActivity();
+   ReadInput(value);
+   return Seconds(value.IdleMinutes);
+  }
+  static void ReadInput(DiaryActivity value){
    var input=new Input{Size=(uint)Marshal.SizeOf(typeof(Input))};
    if(GetLastInputInfo(ref input)){
     value.NoteInput(input.Tick);
     uint ms=unchecked((uint)Environment.TickCount-input.Tick);
     if(ms<=Int32.MaxValue)value.IdleMinutes=ms/60000.0;
    }
+  }
+  public DiaryActivity Activity(){
+   var value=app();
+   try{value.Locked=Locked();}catch{value.Failure="鎖定狀態偵測失敗";}
+   if(value.Locked)return value;
+   ReadInput(value);
    if(!value.IdleMinutes.HasValue)value.Failure="輸入閒置偵測失敗";
    try{value.FullScreen=Full(value);}catch{value.Failure="前景視窗偵測失敗";}
    return value;

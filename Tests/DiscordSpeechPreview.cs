@@ -86,6 +86,17 @@ internal static class DiscordSpeechPreview {
       if(added){clock.Poll(new RoundProbe(sensor),CancellationToken.None);service.Tick();}
      }));
      if(!live){
+      var tray=new System.Windows.Forms.NotifyIcon{Icon=System.Drawing.SystemIcons.Information,Text="Sunday 4B 離線預覽",Visible=true};
+      window.Closed+=(s,e)=>tray.Dispose();
+      gate.AuthorizationLost+=()=>window.Dispatcher.BeginInvoke(new Action(()=>{if(window.IsVisible)Host.NotifySpeechLoss(tray);}));
+      root.Children.Add(SpeechReviewPanel.ButtonFor("排入合成任務（不生成）",()=>{
+       result.Text=service.DiscordTasks&&service.TaskCompleted(Guid.NewGuid().ToString("N"))?"已加入，等待判定":"未加入 · "+ProactiveDiagnostics.Label(clock.LastRejection);
+      }));
+      root.Children.Add(SpeechReviewPanel.ButtonFor("模擬重新連線",()=>{
+       session.Cancel();session.Dispose();session=new CancellationTokenSource();bot=fake();gate.Recheck();service.Tick();
+       result.Text=clock.Last.Reason;
+      }));
+      root.Children.Add(new ProactiveClockPanel(clock));
       root.Children.Add(SpeechReviewPanel.ButtonFor("前進三小時",()=>{if(clock.Last.Stage==ClockStage.Empty){offset+=TimeSpan.FromHours(3);service.Tick();}}));
       root.Children.Add(SpeechReviewPanel.ButtonFor("模擬身分失效",()=>{http.IdentityCode=401;result.Text="假端點將回應 401";}));
      }

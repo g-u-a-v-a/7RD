@@ -41,16 +41,22 @@ namespace WhaleDesk {
   [DllImport("user32.dll")]static extern bool RegisterHotKey(IntPtr h,int id,uint mods,uint key);
   [DllImport("user32.dll")]static extern bool UnregisterHotKey(IntPtr h,int id);
   public Host(){Settings=Storage.LoadSettings();Memory=new AutoMemoryService(Settings);Tools=new LocalTools(Settings);Tasks=new ChatTaskService(Settings,(r,t)=>{ShowChat();return SecureUi.Review(Chat.Window,r,t);});Pet=new PetWindow(this);Chat=new ChatWindow(this);Tools.Reviewer=(r,t)=>SecureUi.Review(Chat.Window,r,t);SecureUi.Quit=Quit;}
+  internal static void NotifySpeechLoss(Forms.NotifyIcon icon){
+   icon.ShowBalloonTip(5000,"7RD","本次 Discord 發言授權已失效，請到記憶 → 發言審核重新啟用。舊候選不會補發。",Forms.ToolTipIcon.Warning);
+  }
   public void Start(bool quiet=false){
    Schedule=new DiarySchedule(new DiaryIdleProbe(Chat.ScheduleActivity),()=>new LocalDiarySummarizer(Settings),null,new ProactiveClock());
    var conversation=Schedule.Conversation=new DesktopConversation(Schedule.Proactive,new DiaryIdleProbe(Chat.ScheduleActivity),
     DesktopConversation.Local(Settings),()=>String.IsNullOrEmpty(DiscordBot.ActiveChatId)&&String.IsNullOrEmpty((DiscordStore.Desktop().BindingProfile()??new DiscordProfile()).ChatId));
    conversation.ConnectRemote(Schedule.Speech);
+   Schedule.Speech.AuthorizationLost+=()=>Pet.Dispatcher.BeginInvoke(new Action(()=>{
+    if(tray!=null&&!Quitting)NotifySpeechLoss(tray);
+   }));
    conversation.DiscordReminder=()=>{if(tray!=null&&!Quitting)tray.ShowBalloonTip(5000,"7RD","有一則待審私訊，請開啟記憶 → 發言審核",Forms.ToolTipIcon.Info);};
    conversation.Reminder=()=>{if(tray!=null&&!Quitting)tray.ShowBalloonTip(5000,"7RD","有一則待審搭話，請開啟記憶 → 主動搭話",Forms.ToolTipIcon.Info);};
    Tasks.DesktopCompleted+=(id,chat)=>Pet.Dispatcher.BeginInvoke(new Action(()=>{
-    if(!Quitting&&conversation.Tasks&&DiaryQuestion.Binding(chat,DiscordBot.ActiveChatId,()=>DiscordStore.Desktop().BindingProfile())==false)
-     conversation.TaskCompleted(id);
+    if(!Quitting&&conversation.Tasks)
+     conversation.SourceCompleted(id,DiaryQuestion.Binding(chat,DiscordBot.ActiveChatId,()=>DiscordStore.Desktop().BindingProfile()));
    }));
    DiscordBot.Attach(this);DiscordBot.Restore(Settings);
    Pet.Show();source=HwndSource.FromHwnd(new WindowInteropHelper(Pet).Handle);source.AddHook(Hook);registered=RegisterHotKey(source.Handle,1,0x4003,0x57);stopRegistered=RegisterHotKey(source.Handle,2,0x4003,0x1B);

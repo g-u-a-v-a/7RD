@@ -53,7 +53,7 @@ namespace WhaleDesk {
    if(s.Stage==ClockStage.Waiting&&wake){
     var due=now.AddMinutes(5);
     if(due>=s.Expiry)s.Drop("喚醒緩衝超過期限，已丟棄");
-    else{if(s.Next<due)s.Next=due;s.retry=s.Next;s.Reason="喚醒後等待重新取樣";}
+    else{if(s.Next<due)s.Next=due;s.Deferred=TraceReason.wake_delay;s.retry=s.Next;s.Reason="喚醒後等待重新取樣";}
    }else if(s.Stage!=ClockStage.Empty&&s.Stage!=ClockStage.Waiting)s.Drop("中斷後不重播舊許可");
    return s;
   }

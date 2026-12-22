@@ -35,7 +35,43 @@ namespace WhaleDesk {
   internal bool Checking {get{lock(sync)return checking!=null;}}
   internal Guid RefundedDraft {get;private set;}
   internal Action<string> GeneratedOutcome;
-  internal DiscordSpeechSession Bound {get{lock(sync)return enabled&&DiscordCurrent()?destination:null;}}
+  internal event Action AuthorizationLost;
+  internal DateTimeOffset? InvalidatedAt {get;private set;}
+  internal TraceReason LastIssue {get;private set;}
+  long authorization,invalidatedConnection;
+  internal DiscordSpeechSession GetBound(out TraceReason issue,out long grant,out long number){
+   DiscordSpeechSession result;
+   bool revoked;
+   lock(sync){
+    var previous=destination;
+    CheckTime();
+    revoked=previous!=null&&destination==null;
+    grant=authorization;
+    issue=!Enabled?TraceReason.review_disabled:destination!=null?TraceReason.none:
+     InvalidatedAt.HasValue?LastIssue:TraceReason.unauthorized;
+    result=issue==TraceReason.none?destination:null;
+    number=result!=null?result.Number:InvalidatedAt.HasValue?invalidatedConnection:0;
+   }
+   if(revoked)Notify();
+   return result;
+  }
+  internal DiscordSpeechSession Bound {get{TraceReason issue;long grant,number;return GetBound(out issue,out grant,out number);}}
+  internal bool Matches(DiscordSpeechSession session,long grant){
+   lock(sync)return enabled&&authorization==grant&&destination==session&&DiscordCurrent();
+  }
+  internal string DiscordStatus {
+   get{lock(sync){
+    if(!HasDiscord)return "";
+    bool connected=false;
+    try{
+     var current=connection();
+     connected=current!=null?current.Active:connection==DiscordBot.SpeechSession&&DiscordBot.GatewayConnected;
+    }catch{}
+    var state=InvalidatedAt.HasValue?"已失效（"+ProactiveDiagnostics.Label(LastIssue)+"，"+
+     InvalidatedAt.Value.ToString("MM/dd HH:mm:ss")+"），請重新啟用":destination!=null?"已啟用":"未啟用";
+    return "Discord Bot "+(connected?"已連線":"未連線")+"　·　本次發言授權"+state;
+   }}
+  }
   internal bool QueueGenerated(DiscordSpeechSession session,ProactiveClockPolicy run,string text,int tokens,int input){
    if(session==null||run==null||input<1||input>1024)return false;
    if(!DiscordConversation.Safe(text))return false;
@@ -59,21 +95,30 @@ namespace WhaleDesk {
    if(clock==null||probe==null||current==null||Live||HasDiscord)throw new InvalidOperationException();
    ledger=clock;sensors=probe;connection=current;
   }
-  bool DiscordCurrent(){
-   try{return destination!=null&&destination==connection()&&destination.Active&&destination.BindingCurrent();}
-   catch{return false;}
+  TraceReason ConnectionIssue(){
+   try{
+    if(destination==null)return TraceReason.unauthorized;
+    var current=connection();
+    if(current==null)return TraceReason.connection_lost;
+    if(destination!=current)return TraceReason.connection_replaced;
+    if(!destination.Active)return TraceReason.connection_lost;
+    return destination.BindingIssue();
+   }catch{return TraceReason.verification_failed;}
   }
-  void Disconnect(){
+  bool DiscordCurrent(){return ConnectionIssue()==TraceReason.none;}
+  void Disconnect(TraceReason reason){
+   var previous=destination;
    lost.Dispose();destination=null;
    if(checking!=null)checking.Cancel();
    if(flight!=null)flight.Cancel();
+   if(previous!=null)ProactiveDiagnostics.Write(TraceEvent.speech_revoked,reason,previous.Number);
   }
   internal bool SetDiscord(bool value){
    lock(sync){
     CheckTime();
     if(disposed||!HasDiscord)return false;
     if(!value){
-     Disconnect();
+     Disconnect(TraceReason.channel_off);
      if(pending!=null&&pending.Address!=null)Clear("已關閉 Discord 發言，撤銷待辦","channel-off");
      else if(pending==null)Status="Discord 發言已關閉";
     }else if(!enabled)Status="請先明確啟用桌面審核";
@@ -82,7 +127,8 @@ namespace WhaleDesk {
       var next=connection();
       if(next==null)throw new SpeechBlocked("請先連接指定帳號的 Bot");
       next.Validate(stop);
-      destination=next;
+      destination=next;authorization++;
+      InvalidatedAt=null;LastIssue=TraceReason.none;
       lost=next.Lifetime.Register(()=>ThreadPool.QueueUserWorkItem(_=>Recheck()));
       Status="已啟用本次 Discord 私訊審核，每則都須本人批准";
      }catch(SpeechBlocked e){Status=e.Message;}

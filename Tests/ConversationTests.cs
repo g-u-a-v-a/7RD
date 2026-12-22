@@ -124,6 +124,22 @@ class ConversationTests {
    }
    return;
   }
+  using(var l=Lab()){
+   l.Enable();
+   var source=Guid.NewGuid().ToString("N");
+   var profile=new DiscordProfile{ChatId=source};
+   var c=l.Service;
+   Check("P0 bound source",!c.SourceCompleted("a",DiaryQuestion.Binding(source,null,()=>profile))&&l.Clock.LastRejection==TraceReason.source_bound);
+   Check("P0 unknown source",!c.SourceCompleted("b",DiaryQuestion.Binding(source,null,()=>{throw new IOException();}))&&l.Clock.LastRejection==TraceReason.source_unknown);
+   profile.ChatId=Guid.NewGuid().ToString("N");
+   Check("P0 different source",c.SourceCompleted("c",DiaryQuestion.Binding(source,null,()=>profile)));
+   Check("P0 occupied",!c.TaskCompleted("d")&&l.Clock.LastRejection==TraceReason.occupied);
+   c.Configure(true,true,false,true);
+   Check("P0 duplicate",!c.TaskCompleted("c")&&l.Clock.LastRejection==TraceReason.duplicate);
+   var log=String.Join("",Directory.GetFiles(SecureFiles.Area("Data/Diagnostics")).Select(File.ReadAllText));
+   Check("P0 binding trace",log.Contains("source_bound")&&log.Contains("source_unknown")&&log.Contains("source_unbound")&&
+    !log.Contains(profile.ChatId)&&!log.Contains(source));
+  }
   Stored();Replay();
   System.Threading.Tasks.Task.Run(()=>Http()).GetAwaiter().GetResult();
   using(var l=Lab()){

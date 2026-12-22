@@ -31,6 +31,11 @@ namespace WhaleDesk {
  internal sealed partial class ProactiveClockPolicy {
   internal const int Limit=8,DailySeconds=180,RunSeconds=30,MaxOutput=128,MaxCharacters=80;
   internal const int IntervalMinutes=60,LifetimeMinutes=30,ReviewMinutes=15,PermitSeconds=30;
+  internal DateTimeOffset? JudgedAt {get;private set;}
+  internal int? IdleSeconds {get;private set;}
+  internal TraceReason Deferred {get;private set;}
+  internal TraceReason DiscardReason {get;private set;}
+  internal long Connection {get;private set;}
   internal DateTimeOffset Now {get;private set;}
   internal bool Enabled {get;private set;}
   internal bool Stopped {get;private set;}
@@ -84,6 +89,7 @@ namespace WhaleDesk {
   ProactiveClockPolicy At(DateTimeOffset time){
    var s=(ProactiveClockPolicy)MemberwiseClone();
    s.idle=idle.Copy();
+   s.Deferred=s.DiscardReason=TraceReason.none;
    s.ActivityRead=s.ResourcesRead=s.GpuRead=false;s.GpuValue=null;
    if(time<Now||time.Date<Now.Date||time.Offset!=Now.Offset){
     s.Halt("時間倒退或時區變更，暫停至重新核對");return s;
@@ -95,7 +101,9 @@ namespace WhaleDesk {
     s.Drop(Stopped?"緊急停止，請手動恢復":Enabled?"已換日，不補跑":"已關閉");
    }else if(Stage!=ClockStage.Empty&&(s.Quiet||time>=Expiry)){
     s.Drop(s.Quiet?"安靜時段，已丟棄":"候選到期，已丟棄");
+    s.DiscardReason=s.Quiet?TraceReason.quiet:TraceReason.expired;
    }else if(Stage!=ClockStage.Empty&&Stage!=ClockStage.Waiting&&time>=Next){
+    s.DiscardReason=TraceReason.expired;
     s.Drop(Stage==ClockStage.Permitted?"一次性許可過期":Stage==ClockStage.Running?"模擬執行逾時":"待批准已到期");
    }
    return s;
@@ -121,12 +129,12 @@ namespace WhaleDesk {
    if(Attempts>=Limit||Seconds>=DailySeconds){Drop("每日配額已用盡，已丟棄");return false;}
    if(Now<Earliest){
     if(Earliest>=Expiry)Drop("間隔未滿，候選無法在到期前執行");
-    else{Next=Earliest;Reason="延後 · 最小間隔 60 分鐘";}
+    else{Deferred=TraceReason.interval;Next=Earliest;Reason="延後 · 最小間隔 60 分鐘";}
     return false;
    }
    return true;
   }
-  internal ProactiveClockPolicy Offer(DateTimeOffset now,Guid id,DateTimeOffset created,int rank=0){
+  internal ProactiveClockPolicy Offer(DateTimeOffset now,Guid id,DateTimeOffset created,int rank=0,long connection=0){
    var s=At(now);
    if(!s.Enabled||id==Guid.Empty||s.seen.Contains(id))return s;
    s.seen=new HashSet<Guid>(s.seen){id};
@@ -136,9 +144,11 @@ namespace WhaleDesk {
     if(s.Stage==ClockStage.Empty)s.Drop(s.Quiet?"安靜時段，已丟棄":"候選已過期或時間無效");
     return s;
    }
+   s.Connection=connection;
    s.Stage=ClockStage.Waiting;s.Candidate=id;s.priority=rank;s.Expiry=expires;s.createdAt=created;
    s.Next=now;s.Reason="已排隊，等待判定";
    if(s.Eligible()&&s.retry>now){
+    s.Deferred=TraceReason.backoff;
     s.Next=Min(expires,s.retry.Value);s.Reason="延後 · 保留原忙線退避";
    }
    return s;
@@ -158,7 +168,10 @@ namespace WhaleDesk {
   }
   ProactiveClockPolicy Decision(IdleDecision d,int delay,bool consume){
    var s=this;
+   s.JudgedAt=s.Now;
+   s.IdleSeconds=DiaryIdleProbe.Seconds(d.Activity==null?null:d.Activity.IdleMinutes);
    if(!d.Ready){
+    s.Deferred=ProactiveDiagnostics.Delay(d.Reason);
     s.Stage=ClockStage.Waiting;
     s.Reason="延後 · "+d.Reason;
     s.retry=s.Now.AddMinutes(delay);
@@ -194,6 +207,7 @@ namespace WhaleDesk {
    s.InputTokens+=input;s.OutputTokens+=output;
    s.Seconds+=Math.Max(1,(int)Math.Ceiling((now-s.Last.Value).TotalSeconds))-s.reserved;
    if(output==0||output>=MaxOutput||characters==0||characters>MaxCharacters){
+    s.DiscardReason=TraceReason.generation_failed;
     s.Drop("輸出超限、可能截斷或空白，已丟棄");return s;
    }
    s.Stage=ClockStage.Review;s.Reviews++;if(discord)s.DiscordReviews++;s.Last=now;
