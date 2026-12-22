@@ -1,4 +1,4 @@
-param([string]$WorkDirectory=(Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'SundayTestRuns\P1'))
+param([string]$WorkDirectory=(Join-Path $PSScriptRoot ('..\artifacts\P-'+[guid]::NewGuid().ToString('N').Substring(0,12))))
 $ErrorActionPreference='Stop'
 $appDir=Split-Path $PSScriptRoot -Parent
 New-Item -ItemType Directory -Path $WorkDirectory -Force | Out-Null

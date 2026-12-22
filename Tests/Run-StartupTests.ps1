@@ -1,11 +1,23 @@
-﻿param([string]$WorkDirectory = (Join-Path $env:TEMP 'SundayStartupTests'))
+param([string]$WorkDirectory = (Join-Path $(if($env:TEMP){$env:TEMP}else{[IO.Path]::GetTempPath()}) 'SundayStartupTests'),[switch]$ReportInWorkDirectory,[switch]$RequireComplete)
 $ErrorActionPreference='Stop'
 $appDir=Split-Path $PSScriptRoot -Parent
-$fw='C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
-$secureSources=@('SecureFiles.cs','SandboxRunner.cs','SafetyPolicy.cs','BackupService.cs','KnowledgeStore.cs','WorkService.cs','SecureTools.cs')|ForEach-Object{Join-Path $appDir ('Source\'+$_)}
+if($ReportInWorkDirectory){$WorkDirectory=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WorkDirectory)}
+$reportRoot=if($ReportInWorkDirectory){$WorkDirectory}else{$appDir}
 New-Item -ItemType Directory -Path $WorkDirectory -Force | Out-Null
+. (Join-Path $PSScriptRoot 'ConnectionTestPrerequisites.ps1')
+$reason=Get-ConnectionTestSkipReason StartupTests
+if($reason){
+ Set-Content -LiteralPath (Join-Path $reportRoot 'StartupTests.txt') -Value $reason -Encoding UTF8
+ Write-Output $reason
+ if($RequireComplete){throw 'Incomplete test suite: StartupTests'}
+ return
+}
 $exe=Join-Path $WorkDirectory 'StartupTests.exe'
-& "$fw\csc.exe" /nologo /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /target:exe /codepage:65001 "/out:$exe" /r:System.Net.Http.dll /r:System.Web.Extensions.dll (Join-Path $appDir 'Source\Core.cs') (Join-Path $appDir 'Source\ExperienceMemory.cs') (Join-Path $appDir 'Source\AutoMemory.cs') (Join-Path $appDir 'Source\LocalTools.cs') (Join-Path $appDir 'Source\OperationHelp.cs') (Join-Path $appDir 'Source\FileIndex.cs') (Join-Path $appDir 'Source\ModelStartup.cs') (Join-Path $PSScriptRoot 'StartupTests.cs') @secureSources
+# Reuse the application source list (including DiscordCompletion and ChatTaskOptions).
+# Only the StartupTests entry point runs, using FakeStartup for LM Studio.
+. (Join-Path $appDir 'Build.ps1') -OutputPath (Join-Path $WorkDirectory 'WhaleDesk.exe')
+$testArgs=@($arguments | Where-Object {$_ -notmatch '^/(out|target):'})
+& "$framework\csc.exe" /target:exe /main:StartupTests "/out:$exe" @testArgs (Join-Path $PSScriptRoot 'StartupTests.cs')
 if($LASTEXITCODE -ne 0){throw 'Startup tests build failed'}
-& $exe (Join-Path $appDir 'StartupTests.txt')
+& $exe (Join-Path $reportRoot 'StartupTests.txt')
 if($LASTEXITCODE -ne 0){throw 'Startup tests failed'}

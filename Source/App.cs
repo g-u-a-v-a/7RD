@@ -1,3 +1,4 @@
+#define TRACE
 using System;
 using System.IO;
 using System.Text;
@@ -22,6 +23,62 @@ using Forms=System.Windows.Forms;
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace WhaleDesk {
+ internal sealed class ConnectionDiagnostics {
+  string last="尚未檢查";
+  volatile bool appsFailed,startupFailed,logFailed;
+  internal async Task RefreshApps(Func<Task> refresh){
+   try{await refresh();appsFailed=false;}
+   catch(Exception){appsFailed=true;}
+  }
+  internal bool ReadStartup(Func<bool> read){
+   try{bool enabled=read();startupFailed=false;return enabled;}
+   catch(Exception){startupFailed=true;return false;}
+  }
+  internal void WriteLog(string root,string message){
+   lock(SecureFiles.Gate){
+    try{
+     Directory.CreateDirectory(root);
+     File.AppendAllText(Path.Combine(root,"startup.log"),DateTime.Now.ToString("s")+" "+message+Environment.NewLine,Encoding.UTF8);
+     logFailed=false;
+    }catch(Exception){logFailed=true;}
+   }
+  }
+  internal string Warnings(){
+   return (appsFailed?"\n程式清單更新失敗":"")+(startupFailed?"\n無法讀取登入啟動設定":"")+(logFailed?"\n無法寫入啟動記錄":"");
+  }
+  internal void Record(string status,DateTime time){
+   last=status+"\n最後檢查（本機時間）  "+time.ToString("yyyy-MM-dd HH:mm:ss",System.Globalization.CultureInfo.InvariantCulture);
+  }
+  static string Architecture(string path){
+   using(var reader=new BinaryReader(File.OpenRead(path))){
+    if(reader.ReadUInt16()!=0x5a4d)return "未知";
+    reader.BaseStream.Position=0x3c;
+    reader.BaseStream.Position=reader.ReadUInt32();
+    if(reader.ReadUInt32()!=0x4550)return "未知";
+    switch(reader.ReadUInt16()){
+     case 0x8664:return "x64";
+     case 0xaa64:return "ARM64";
+     case 0x14c:return "x86";
+     default:return "未知";
+    }
+   }
+  }
+  // Read file metadata only. Never run an executable from PATH to query its version.
+  internal string Open(Func<string> findCli){
+   string cli=null;
+   try{
+    string candidate=findCli();
+    if(candidate==null)return "Codex CLI\n略過非本機固定磁碟路徑\n\nLM Studio\n"+last+Warnings();
+    string path=Path.GetFullPath(candidate);
+    cli=path;
+    string version=FileVersionInfo.GetVersionInfo(path).FileVersion;
+    cli+="\n檔案版本  "+(String.IsNullOrWhiteSpace(version)?"未知":version);
+    cli+="\n架構  "+Architecture(path);
+   }catch(FileNotFoundException){cli="找不到 Codex CLI";}
+   catch(Exception){cli=(cli==null?"":cli+"\n")+"無法讀取檔案資訊";}
+   return "Codex CLI\n"+cli+"\n\nLM Studio\n"+last+Warnings();
+  }
+ }
  public class Entry {
   static Mutex mutex;
   [STAThread] public static void Main(string[] args){
@@ -70,16 +127,31 @@ namespace WhaleDesk {
   public void Quit(){Quitting=true;Tasks.Dispose();Chat.Cancel();Pet.Stop();Application.Current.Shutdown();}
   public void Dispose(){if(Schedule!=null)Schedule.Dispose();DiscordBot.Stop();Tasks.Dispose();Memory.Dispose();Tools.Dispose();if(source!=null&&registered)UnregisterHotKey(source.Handle,1);if(source!=null&&stopRegistered)UnregisterHotKey(source.Handle,2);if(tray!=null)tray.Dispose();}
  }
+ internal static class PetPreferences {
+  internal static double Height(Func<object> read){
+   int size;
+   try{size=Convert.ToInt32(read());}
+   catch(Exception){Warn("icon size unavailable");size=48;}
+   return 1.5*Math.Max(16,Math.Min(256,size));
+  }
+  internal static void SavePosition(Action save){
+   try{save();}catch(Exception){Warn("position save failed");}
+  }
+  static void Warn(string label){
+   // Trace listeners must not interrupt startup or a drag gesture.
+   try{Trace.TraceWarning("{0}: {1}","Sunday pet",label);}catch(Exception){}
+  }
+ }
  public class PetWindow:Window {
   Host host;AnimatedSpirit spirit;DispatcherTimer timer;Point down;double startX,startY;bool dragging;double petHeight;DateTime activity=DateTime.UtcNow;public bool Busy{get;private set;}
   public PetWindow(Host h){host=h;Title="7RD // SUNDAY · 桌面精靈";WindowStyle=WindowStyle.None;AllowsTransparency=true;Background=Brushes.Transparent;Topmost=true;ShowInTaskbar=false;ResizeMode=ResizeMode.NoResize;ShowActivated=false;
-   int iconSize=48;try{object value=Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\Shell\Bags\1\Desktop","IconSize",48);iconSize=Convert.ToInt32(value);}catch{}petHeight=1.5*Math.Max(16,Math.Min(256,iconSize));
+   petHeight=PetPreferences.Height(()=>Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\Shell\Bags\1\Desktop","IconSize",48));
    spirit=new AnimatedSpirit();Content=spirit;SizePet();spirit.AssetsReady+=()=>{SizePet();Clamp();};Cursor=Cursors.Hand;ToolTip="Sunday · 點我展開／收起聊天 · 拖曳移動 · 右鍵選單";
    var area=SystemParameters.WorkArea;Left=h.Settings.PetX<0?area.Right-Width-28:h.Settings.PetX;Top=h.Settings.PetY<0?area.Bottom-Height-25:h.Settings.PetY;Clamp();
    var menu=new ContextMenu();var chat=new MenuItem{Header="和 Sunday 聊天"};chat.Click+=(s,e)=>h.ShowChat();menu.Items.Add(chat);var pet=new MenuItem{Header="輕觸精靈"};pet.Click+=(s,e)=>Touch();menu.Items.Add(pet);var hide=new MenuItem{Header="暫時隱藏（快捷鍵可叫回）"};hide.Click+=(s,e)=>Hide();menu.Items.Add(hide);var quit=new MenuItem{Header="離開 Sunday"};quit.Click+=(s,e)=>h.Quit();menu.Items.Add(quit);ContextMenu=menu;
    MouseLeftButtonDown+=(s,e)=>{down=PointToScreen(e.GetPosition(this));startX=Left;startY=Top;dragging=false;CaptureMouse();};
    MouseMove+=(s,e)=>{if(!IsMouseCaptured||e.LeftButton!=MouseButtonState.Pressed)return;Point now=PointToScreen(e.GetPosition(this));var mat=PresentationSource.FromVisual(this).CompositionTarget.TransformFromDevice;Vector d=mat.Transform(now-down);if(d.Length>5)dragging=true;if(dragging){Left=startX+d.X;Top=startY+d.Y;}};
-   MouseLeftButtonUp+=(s,e)=>{if(!IsMouseCaptured)return;ReleaseMouseCapture();Wake();if(dragging){Clamp();host.Settings.PetX=Left;host.Settings.PetY=Top;try{Storage.SaveSettings(host.Settings);}catch{}}else{Touch();host.ToggleChat();}};
+   MouseLeftButtonUp+=(s,e)=>{if(!IsMouseCaptured)return;ReleaseMouseCapture();Wake();if(dragging){Clamp();host.Settings.PetX=Left;host.Settings.PetY=Top;PetPreferences.SavePosition(()=>Storage.SaveSettings(host.Settings));}else{Touch();host.ToggleChat();}};
    timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};timer.Tick+=(s,e)=>{if(IsVisible&&!Busy&&(DateTime.UtcNow-activity).TotalSeconds>=60&&spirit.State!="rest")spirit.Loop("rest");};timer.Start();
   }
   void SizePet(){Width=petHeight*spirit.Aspect+8;Height=petHeight+8;}
@@ -124,7 +196,7 @@ namespace WhaleDesk {
    elapsed=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};elapsed.Tick+=(s,e)=>progress.Text=phase+" · "+(int)watch.Elapsed.TotalSeconds+" 秒 · 可按停止";
   }
   T Find<T>(string n) where T:class{return Window.FindName(n) as T;}
-  public async Task Initialize(){if(initialized)return;initialized=true;if(host.Settings.AutoStartModel)await PrepareConnection();else await Check();try{await host.Tools.RefreshApps();}catch{}if(Storage.Warning.Length>0)Notice(Storage.Warning);if(File.Exists(SecureFiles.Area("SundayRecovery.exe")))try{await Task.Run(()=>new BackupService(SecureFiles.Home).AutoSnapshot(CancellationToken.None));}catch(Exception e){Notice("自動備份未完成："+e.Message);}}
+  public async Task Initialize(){if(initialized)return;initialized=true;if(host.Settings.AutoStartModel)await PrepareConnection();else await Check();await diagnostics.RefreshApps(host.Tools.RefreshApps);if(Storage.Warning.Length>0)Notice(Storage.Warning);if(File.Exists(SecureFiles.Area("SundayRecovery.exe")))try{await Task.Run(()=>new BackupService(SecureFiles.Home).AutoSnapshot(CancellationToken.None));}catch(Exception e){Notice("自動備份未完成："+e.Message);}}
   public void FocusInput(){input.Focus();}
   public void Notice(string s){progress.Text=s;}
   void RefreshSessions(){selecting=true;sessions.ItemsSource=null;sessions.ItemsSource=chats;sessions.SelectedItem=current;selecting=false;}
@@ -155,13 +227,14 @@ namespace WhaleDesk {
    messages.Children.Add(ResultButton(h.Kind=="app"?"選擇程式":"選擇檔案",()=>{var picker=new Microsoft.Win32.OpenFileDialog{Title="選擇「"+h.Query+"」的位置",Filter=h.Kind=="app"?"程式或捷徑|*.exe;*.lnk":"檔案|*.*",CheckFileExists=true};if(picker.ShowDialog(Window)==true)SendSelection(picker.FileName);}));messages.Children.Add(ResultButton("取消這次尋找",()=>SendSelection("取消")));
   }
   void BusyControls(bool value){Find<Button>("ImageButton").IsEnabled=!value&&!preparingImage;Find<Button>("PasteImageButton").IsEnabled=!value&&!preparingImage;Find<Button>("RemoveImageButton").IsEnabled=!value&&!preparingImage;send.IsEnabled=!value&&!preparingImage&&ready;stop.IsEnabled=value;newButton.IsEnabled=!value;settingsButton.IsEnabled=!value;toolsButton.IsEnabled=!value;sessions.IsEnabled=!value;reconnect.IsEnabled=!value;}
-  void StartupLog(string message){try{lock(SecureFiles.Gate){Directory.CreateDirectory(Storage.Root);File.AppendAllText(Path.Combine(Storage.Root,"startup.log"),DateTime.Now.ToString("s")+" "+message+Environment.NewLine,Encoding.UTF8);}}catch{}}
-  async Task Check(){try{var state=await startup.CheckStatus(host.Settings,CancellationToken.None);ready=state==LocalStatus.Ready;connection.Text=StartupRuntime.Label(state,host.Settings.Model);}catch{ready=false;connection.Text="○ 尚未連線 · 可按重新連線啟動模型";}send.IsEnabled=ready&&!busy;}
+  void StartupLog(string message){diagnostics.WriteLog(Storage.Root,message);}
+  readonly ConnectionDiagnostics diagnostics=new ConnectionDiagnostics();
+  async Task Check(){try{var state=await startup.CheckStatus(host.Settings,CancellationToken.None);ready=state==LocalStatus.Ready;connection.Text=StartupRuntime.Label(state,host.Settings.Model);}catch{ready=false;connection.Text="○ 尚未連線 · 可按重新連線啟動模型";}diagnostics.Record(connection.Text,DateTime.Now);send.IsEnabled=ready&&!busy;}
   async Task PrepareConnection(){if(busy)return;CloseQuestion();busy=true;ready=false;BusyControls(true);host.Pet.BeginWorking();cancellation=new CancellationTokenSource(TimeSpan.FromMinutes(5));watch=Stopwatch.StartNew();phase="正在準備本機模型";elapsed.Start();connection.Text="◌ "+phase;string result="";bool cancelled=false;StartupLog("BEGIN");
-   try{await host.Memory.Foreground();await startup.Prepare(host.Settings,message=>{phase=message;connection.Text="◌ "+message;progress.Text=message+" · 可按停止";StartupLog(message);},cancellation.Token);ready=true;connection.Text="● 本機已連線  ·  "+host.Settings.Model;result="模型已就緒 · "+watch.Elapsed.TotalSeconds.ToString("0.0")+" 秒 · 可以開始聊天";StartupLog("READY "+host.Settings.Model+" "+watch.Elapsed.TotalSeconds.ToString("0.0")+"s");ExperienceMemory.Current.TryObserve("model_startup",host.Settings.Model,host.Settings,"observed","已載入清單與本機 API 均確認指定模型可用。",result);}
+   try{await host.Memory.Foreground();await startup.Prepare(host.Settings,message=>{phase=message;connection.Text="◌ "+message;progress.Text=message+" · 可按停止";StartupLog(message);},cancellation.Token);ready=true;connection.Text="● 本機已連線  ·  "+host.Settings.Model;result="模型已就緒 · "+watch.Elapsed.TotalSeconds.ToString("0.0")+" 秒 · 可以開始聊天";StartupLog("READY "+(ManualDiagnostics.KnownModel(host.Settings.Model)??"custom")+" "+watch.Elapsed.TotalSeconds.ToString("0.0")+"s");ExperienceMemory.Current.TryObserve("model_startup",host.Settings.Model,host.Settings,"observed","已載入清單與本機 API 均確認指定模型可用。",result);}
    catch(OperationCanceledException){cancelled=true;connection.Text="○ 準備已停止 · 可按重新連線";result="已停止等待；LM Studio 可能仍在完成載入，重新連線時會先檢查狀態。";StartupLog("CANCELLED");}
-   catch(Exception ex){connection.Text="○ 模型尚未就緒 · 可按重新連線";result=ex.Message;StartupLog("FAILED "+ex.Message);ExperienceMemory.Current.TryObserve("model_startup",host.Settings.Model,host.Settings,"failed","未通過啟動與 API 檢查。",ex.Message);}
-   finally{elapsed.Stop();watch.Stop();host.Memory.Idle();busy=false;if(!host.Quitting){host.Pet.Finish(ready,cancelled);BusyControls(false);progress.Text=result;input.Focus();}cancellation.Dispose();cancellation=null;}
+   catch(Exception ex){connection.Text="○ 模型尚未就緒 · 可按重新連線";result=ex.Message;StartupLog(ManualDiagnostics.StartupFailure(ex));ExperienceMemory.Current.TryObserve("model_startup",host.Settings.Model,host.Settings,"failed","未通過啟動與 API 檢查。",ex.Message);}
+   finally{if(!cancelled)diagnostics.Record(connection.Text,DateTime.Now);elapsed.Stop();watch.Stop();host.Memory.Idle();busy=false;if(!host.Quitting){host.Pet.Finish(ready,cancelled);BusyControls(false);progress.Text=result;input.Focus();}cancellation.Dispose();cancellation=null;}
   }
   public void Cancel(){CloseQuestion();if(cancellation!=null)cancellation.Cancel();}
   async Task Send(){
@@ -199,10 +272,40 @@ namespace WhaleDesk {
    p.Children.Add(new TextBlock{Text="服務位址"});var address=new TextBox{Text=host.Settings.Endpoint,Margin=new Thickness(0,6,0,12),Padding=new Thickness(8)};p.Children.Add(address);
    p.Children.Add(new TextBlock{Text="模型識別名稱"});var model=new ComboBox{IsEditable=true,ItemsSource=new[]{ModelStartup.ExecutorIdentifier,ModelStartup.Identifier},Text=host.Settings.Model,Margin=new Thickness(0,6,0,12),Padding=new Thickness(6)};p.Children.Add(model);
    var auto=new CheckBox{Content="開啟 Sunday 時自動載入模型並連線",IsChecked=host.Settings.AutoStartModel,Foreground=Brushes.White,Margin=new Thickness(0,2,0,16)};p.Children.Add(auto);
-   bool startupEnabled=false;try{startupEnabled=WindowsStartup.IsEnabled();}catch{}var login=new CheckBox{Content="登入 Windows 時啟動 Sunday（先只顯示精靈）",IsChecked=startupEnabled,Foreground=Brushes.White,Margin=new Thickness(0,0,0,16)};p.Children.Add(login);
+   bool startupEnabled=diagnostics.ReadStartup(WindowsStartup.IsEnabled);var login=new CheckBox{Content="登入 Windows 時啟動 Sunday（先只顯示精靈）",IsChecked=startupEnabled,Foreground=Brushes.White,Margin=new Thickness(0,0,0,16)};p.Children.Add(login);
    var info=new TextBlock{Text="支援 Qwen 9B Q4 與原本的 35B Q3 自動載入。模型已載入時沿用；不會自動卸載其他模型。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)};
-   var row=new StackPanel{Orientation=Orientation.Horizontal};var check=new Button{Content="檢查連線",Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,0,8,10)};var start=new Button{Content="載入模型並連線",Padding=new Thickness(10,6,10,6),VerticalAlignment=VerticalAlignment.Top};row.Children.Add(check);row.Children.Add(start);p.Children.Add(row);p.Children.Add(info);
-   check.Click+=async(s,e)=>{try{var list=await client.Models(address.Text);string selected=model.Text;model.ItemsSource=list;model.Text=list.Contains(selected)?selected:list.FirstOrDefault();info.Text=list.Count+" 個模型可選。";}catch(Exception ex){info.Text="無法連線："+ex.Message;}};
+   var row=new StackPanel{Orientation=Orientation.Horizontal};var check=new Button{Content="檢查連線",Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,0,8,10)};var start=new Button{Content="載入模型並連線",Padding=new Thickness(10,6,10,6),VerticalAlignment=VerticalAlignment.Top};row.Children.Add(check);row.Children.Add(start);
+   var details=new Button{Content="連線診斷",Padding=new Thickness(10,6,10,6),Margin=new Thickness(8,0,0,10)};
+   var history=new DiagnosticHistory();
+   var checks=new CatalogChecks();
+   address.TextChanged+=(s,e)=>checks.Invalidate();
+   w.Closed+=(s,e)=>{checks.Invalidate();history.Enable(false);};
+   details.Click+=async(s,e)=>{
+    details.IsEnabled=false;
+    try{
+     string selected=model.Text,endpoint=address.Text;
+     var probe=ManualDiagnostics.Read(endpoint,selected);
+     string report=await Task.Run(()=>diagnostics.Open(()=>CodexConnection.FindCli(true)));
+     var state=await probe;
+     string summary=ManualDiagnostics.Summary(selected,state);
+     if(w.IsVisible){
+      history.Record(DateTime.Now,state);
+      ManualDiagnostics.Show(w,summary,"本次查詢模型  "+selected+"\n"+report,history);
+     }
+    }catch(Exception){info.Text="無法顯示診斷，請稍後再試。";
+    }finally{details.IsEnabled=true;}
+   };
+   row.Children.Add(details);p.Children.Add(row);p.Children.Add(info);
+   check.Click+=async(s,e)=>{
+    string endpoint=address.Text;
+    await checks.Run(()=>client.Models(endpoint),list=>{
+     string selected=model.Text;model.ItemsSource=list;model.Text=list.Contains(selected)?selected:list.FirstOrDefault();
+     info.Text=list.Count+" 個模型可選。";diagnostics.Record("設定測試已連線 · "+info.Text,DateTime.Now);
+    },ex=>{
+     diagnostics.Record("設定測試無法取得模型清單",DateTime.Now);
+     info.Text=ManualDiagnostics.CatalogFailure(endpoint,ex);
+    });
+   };
    Action saveValues=()=>{string endpoint=LocalClient.Base(address.Text);if(String.IsNullOrWhiteSpace(model.Text))throw new Exception("請填入模型名稱。");host.Settings.Endpoint=endpoint;host.Settings.Model=model.Text.Trim();host.Settings.AutoStartModel=auto.IsChecked==true;Storage.SaveSettings(host.Settings);WindowsStartup.SetEnabled(login.IsChecked==true);};
    start.Click+=async(s,e)=>{try{saveValues();w.Close();await PrepareConnection();}catch(Exception ex){info.Text=ex.Message;}};
    var save=new Button{Content="儲存設定",Padding=new Thickness(12,8,12,8),HorizontalAlignment=HorizontalAlignment.Right};p.Children.Add(save);save.Click+=async(s,e)=>{try{saveValues();w.Close();if(host.Settings.AutoStartModel)await PrepareConnection();else await Check();}catch(Exception ex){info.Text=ex.Message;}};

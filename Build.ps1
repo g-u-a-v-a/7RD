@@ -1,12 +1,13 @@
 param([string]$OutputPath = (Join-Path $PSScriptRoot 'WhaleDesk.exe'))
 $ErrorActionPreference='Stop'
-$framework='C:\Windows\Microsoft.NET\Framework64\v4.0.30319'
+$framework=Join-Path ([Environment]::GetFolderPath('Windows')) 'Microsoft.NET\Framework64\v4.0.30319'
 $refs=@('System.dll','System.Core.dll','System.Security.dll','System.Xaml.dll','System.Net.Http.dll','System.Web.Extensions.dll','System.Drawing.dll','System.Windows.Forms.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll')|ForEach-Object {Join-Path $framework $_}
 $refs+=@('PresentationCore.dll','PresentationFramework.dll','WindowsBase.dll')|ForEach-Object {Join-Path "$framework\WPF" $_}
 $arguments=@('/nologo','/target:winexe','/platform:x64','/codepage:65001','/optimize+',('/out:'+$OutputPath))
 $arguments+=('/resource:'+(Join-Path $PSScriptRoot 'Source\ChatRooms.xaml')+',ChatRooms.xaml')
 $arguments+=('/win32icon:'+(Join-Path $PSScriptRoot 'WhaleDesk.ico'))
 foreach($r in $refs){$arguments+=('/reference:'+$r)}
+$arguments+=(Join-Path $PSScriptRoot 'Source\ManualDiagnostics.cs')
 $arguments+=@((Join-Path $PSScriptRoot 'Source\Core.cs'),(Join-Path $PSScriptRoot 'Source\App.cs'),(Join-Path $PSScriptRoot 'Source\LocalTools.cs'),(Join-Path $PSScriptRoot 'Source\OperationHelp.cs'),(Join-Path $PSScriptRoot 'Source\Toolbox.cs'))
 $arguments+=@((Join-Path $PSScriptRoot 'Source\FileIndex.cs'),(Join-Path $PSScriptRoot 'Source\FilePreview.cs'),(Join-Path $PSScriptRoot 'Source\SystemMonitor.cs'))
 $arguments+=@((Join-Path $PSScriptRoot 'Source\AutoMemory.cs'),(Join-Path $PSScriptRoot 'Source\MemoryPanel.cs'))

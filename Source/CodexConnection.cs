@@ -1,5 +1,16 @@
+#define TRACE
 using System;using System.IO;using System.Linq;using System.Text;using System.Threading;using System.Threading.Tasks;using System.Diagnostics;using System.Collections.Generic;using System.Runtime.InteropServices;
 namespace WhaleDesk {
+ // Readers must run concurrently with calls that depend on their replies.
+ internal static class ConnectionWorker {
+  internal static void Observe(Task task,string name){
+   task.ContinueWith(failed=>{
+    var error=failed.Exception.GetBaseException();
+    // Do not log message contents, URLs or process output.
+    try{Trace.TraceWarning("{0}: {1}",name,error.GetType().Name);}catch(Exception){}
+   },CancellationToken.None,TaskContinuationOptions.OnlyOnFaulted,TaskScheduler.Default);
+  }
+ }
  public static class CodexJson {
   public static Dictionary<string,object> Map(object v){return v as Dictionary<string,object>??new Dictionary<string,object>();}
   public static object Get(object v,string key){object x;return Map(v).TryGetValue(key,out x)?x:null;}
@@ -48,15 +59,29 @@ namespace WhaleDesk {
    }catch(EntryPointNotFoundException){}
    return Environment.GetEnvironmentVariable("PROCESSOR_ARCHITEW6432")??Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE");
   }
+  static bool CollectPackages(List<string> names,Func<IEnumerable<string>> read){
+   try{names.AddRange(read());return true;}
+   catch(UnauthorizedAccessException){return false;}
+   catch(System.Security.SecurityException){return false;}
+   catch(IOException){return false;}
+  }
+  internal static List<string> DiscoverPackages(Func<IEnumerable<string>> registry,Func<IEnumerable<string>> directory){
+   var names=new List<string>();
+   bool registryRead=CollectPackages(names,registry);
+   bool directoryRead=CollectPackages(names,directory);
+   if(!registryRead&&!directoryRead){
+    try{Trace.TraceWarning("{0}: {1}","Codex CLI search","package sources unavailable");}catch(Exception){}
+   }
+   return names;
+  }
   internal static string InstalledCli(){
    var apps=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"WindowsApps");
-   var names=new List<string>();
    const string packages=@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
-   try{using(var key=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(packages)){
-    if(key!=null)names.AddRange(key.GetSubKeyNames());
-   }}catch(UnauthorizedAccessException){}catch(System.Security.SecurityException){}catch(IOException){}
-   try{names.AddRange(Directory.GetDirectories(apps,"OpenAI.Codex_*").Select(d=>Path.GetFileName(d)));}
-   catch(UnauthorizedAccessException){}catch(System.Security.SecurityException){}catch(IOException){}
+   var names=DiscoverPackages(()=>{
+    using(var key=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(packages)){
+     return key==null?new string[0]:key.GetSubKeyNames();
+    }
+   },()=>Directory.GetDirectories(apps,"OpenAI.Codex_*").Select(d=>Path.GetFileName(d)));
    foreach(string name in PackageNames(names,NativeArchitecture())){
     string f=Path.Combine(apps,name,"app","resources","codex.exe");
     if(File.Exists(f)&&SignedCli(f))return f;
@@ -89,27 +114,65 @@ namespace WhaleDesk {
    }catch(System.Security.Cryptography.CryptographicException){return false;}
    finally{Marshal.DestroyStructure(trust.File,typeof(TrustFile));Marshal.FreeHGlobal(trust.File);}
   }
-  public static string FindCli(){
-   foreach(string dir in (Environment.GetEnvironmentVariable("PATH")??"").Split(';')){try{string f=Path.Combine(dir.Trim('"'),"codex.exe");if(File.Exists(f))return f;}catch{}}
+  internal static bool LocalCandidate(string path){
+   string root=Path.GetPathRoot(Path.GetFullPath(path));
+   return !root.StartsWith(@"\\")&&new DriveInfo(root).DriveType==DriveType.Fixed;
+  }
+  public static string FindCli(){return FindCli(false);}
+  internal static string FindCli(bool localOnly){
+   foreach(string dir in (Environment.GetEnvironmentVariable("PATH")??"").Split(';')){
+    try{
+     string f=Path.Combine(dir.Trim('"'),"codex.exe");
+     if(localOnly&&!LocalCandidate(f))return null;
+     if(File.Exists(f))return f;
+    }catch(Exception){
+     try{Trace.TraceWarning("{0}: {1}","Codex CLI search","invalid PATH entry");}catch(Exception){}
+    }
+   }
    string cli=InstalledCli();if(cli!=null)return cli;
    throw new FileNotFoundException("找不到 Codex CLI；請安裝或更新官方 Codex 桌面程式後重開 Sunday。");
   }
   // Dedicated configuration and OS credential store; never read or copy tokens.
   public static string Configuration(){return "approval_policy = \"never\"\napprovals_reviewer = \"user\"\ndefault_permissions = \"sunday-read\"\ncli_auth_credentials_store = \"keyring\"\nweb_search = \"disabled\"\nproject_doc_max_bytes = 0\n[history]\npersistence = \"none\"\n[shell_environment_policy]\ninherit = \"all\"\nexperimental_use_profile = false\n[features]\napps = false\nplugins = false\nhooks = false\nmemories = false\nshell_snapshot = false\nmulti_agent = false\nmulti_agent_v2 = false\nskip_host_skill_discovery = true\n[windows]\nsandbox = \"mxc\"\n[permissions.sunday-read.filesystem]\n\":minimal\" = \"read\"\n[permissions.sunday-read.filesystem.\":workspace_roots\"]\n\".\" = \"read\"\n[permissions.sunday-read.network]\nenabled = false\n[permissions.sunday-work.filesystem]\n\":minimal\" = \"read\"\n[permissions.sunday-work.filesystem.\":workspace_roots\"]\n\".\" = \"write\"\n\".codex\" = \"deny\"\n\".agents\" = \"deny\"\n\".git\" = \"deny\"\n[permissions.sunday-work.network]\nenabled = false\n";}
   public async Task Start(CancellationToken token){
-   if(process!=null)return;SecureFiles.NoLinks(Home);Directory.CreateDirectory(Home);string dir=Path.Combine(Home,"Empty");Directory.CreateDirectory(dir);SecureFiles.NoLinks(dir);
+   token.ThrowIfCancellationRequested();
+   lock(gate){
+    if(disposed)throw new ObjectDisposedException("CodexConnection");
+    if(process!=null)return;
+   }
+   SecureFiles.NoLinks(Home);Directory.CreateDirectory(Home);string dir=Path.Combine(Home,"Empty");Directory.CreateDirectory(dir);SecureFiles.NoLinks(dir);
    string cfg=Path.Combine(Home,"config.toml");File.WriteAllText(cfg,Configuration(),new UTF8Encoding(false));
    var psi=new ProcessStartInfo(FindCli(),"app-server --stdio"){WorkingDirectory=dir,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
    psi.EnvironmentVariables.Clear();foreach(string key in new[]{"SystemRoot","SystemDrive","WINDIR","ComSpec","PATH","PATHEXT","TEMP","TMP","USERPROFILE","LOCALAPPDATA","APPDATA","ProgramFiles","ProgramFiles(x86)","ProgramData","USERNAME","USERDOMAIN","HOMEDRIVE","HOMEPATH"}){string value=Environment.GetEnvironmentVariable(key);if(value!=null)psi.EnvironmentVariables[key]=value;}psi.EnvironmentVariables["CODEX_HOME"]=Home;
    process=Process.Start(psi);job=CreateJobObject(IntPtr.Zero,null);var info=new JobInfo();info.Basic.LimitFlags=0x2000;int size=Marshal.SizeOf(info);IntPtr data=Marshal.AllocHGlobal(size);
    try{Marshal.StructureToPtr(info,data,false);if(job==IntPtr.Zero||!SetInformationJobObject(job,9,data,(uint)size)||!AssignProcessToJobObject(job,process.Handle))throw new IOException("無法建立 Codex 工作程序生命週期隔離。");}catch{Dispose();throw;}finally{Marshal.FreeHGlobal(data);}
-   Task.Run(()=>ReadLoop());Task.Run(()=>{try{while(process.StandardError.ReadLine()!=null){} }catch{}});
+   ConnectionWorker.Observe(Task.Run(()=>ReadLoop()),"Codex stdout");
+   ConnectionWorker.Observe(Task.Run(()=>{while(process.StandardError.ReadLine()!=null){} }),"Codex stderr");
    try{var init=await Call("initialize",new{clientInfo=new{name="sunday",title="Sunday",version="0.3.0"},capabilities=new{experimentalApi=true}},token);Version=CodexJson.Text(init,"userAgent");Send(new{method="initialized",@params=new{}});}catch{Dispose();throw;}
   }
   public async Task<object> Call(string method,object parameters,CancellationToken token,int seconds=40){
-   token.ThrowIfCancellationRequested();var waiter=new TaskCompletionSource<object>();string id;
+   token.ThrowIfCancellationRequested();
+   // A deadline rejected after Send would leave a request running without a waiter.
+   if(seconds<0||seconds>Int32.MaxValue/1000)throw new ArgumentOutOfRangeException("seconds");
+   if(seconds==0)throw new TimeoutException("Codex 回應逾時；未自動重試。");
+   var waiter=new TaskCompletionSource<object>();string id;
    lock(gate){if(disposed||process==null)throw new IOException("Codex 連線已關閉，請重新連線。");id=(++next).ToString();pending.Add(id,waiter);}
-   try{Send(new{id=id,method=method,@params=parameters});using(var limit=CancellationTokenSource.CreateLinkedTokenSource(token)){limit.CancelAfter(TimeSpan.FromSeconds(seconds));using(limit.Token.Register(()=>waiter.TrySetCanceled())){try{return await waiter.Task;}catch(TaskCanceledException){token.ThrowIfCancellationRequested();throw new TimeoutException("Codex 回應逾時；未自動重試。");}}}}finally{lock(gate)pending.Remove(id);}
+   try{
+    Send(new{id=id,method=method,@params=parameters});
+    return await WaitForResponse(waiter,token,seconds);
+   }finally{lock(gate)pending.Remove(id);}
+  }
+  internal static async Task<object> WaitForResponse(TaskCompletionSource<object> waiter,CancellationToken token,int seconds){
+   using(var limit=CancellationTokenSource.CreateLinkedTokenSource(token)){
+    limit.CancelAfter(TimeSpan.FromSeconds(seconds));
+    using(limit.Token.Register(()=>waiter.TrySetCanceled())){
+     try{return await waiter.Task;}
+     catch(TaskCanceledException){
+      token.ThrowIfCancellationRequested();
+      throw new TimeoutException("Codex 回應逾時；未自動重試。");
+     }
+    }
+   }
   }
   void Send(object value){string line=SecureFiles.Json().Serialize(value);lock(gate){if(disposed)throw new IOException("Codex 連線已關閉。");byte[] bytes=Encoding.UTF8.GetBytes(line+"\n");process.StandardInput.BaseStream.Write(bytes,0,bytes.Length);process.StandardInput.BaseStream.Flush();}}
   void ReadLoop(){try{string line;while((line=process.StandardOutput.ReadLine())!=null){if(line.Length>8*1024*1024)throw new IOException("Codex 訊息超過上限。");Dispatch(SecureFiles.Json().DeserializeObject(line));}}catch(Exception e){Fail(new IOException("Codex 連線中斷："+SecureFiles.Clip(e.Message,180)));}finally{Fail(new IOException("Codex 工作程序已結束。"));}}
@@ -120,7 +183,31 @@ namespace WhaleDesk {
   }
   public static object DenyRequest(object id,string method){if(method=="item/commandExecution/requestApproval"||method=="item/fileChange/requestApproval")return new{id=id,result=new{decision="decline"}};if(method=="item/permissions/requestApproval")return new{id=id,result=new{permissions=new{},scope="turn"}};return new{id=id,error=new{code=-32601,message="Sunday does not grant extra permissions or expose external tools."}};}
   void Fail(Exception error){TaskCompletionSource<object>[] all;lock(gate)all=pending.Values.ToArray();foreach(var x in all)x.TrySetException(error);var handler=Notification;if(handler!=null)handler("sunday/disconnected",null);}
-  public void Dispose(){lock(gate){if(disposed)return;disposed=true;try{if(job!=IntPtr.Zero){CloseHandle(job);job=IntPtr.Zero;}}catch{}try{if(process!=null&&!process.HasExited)process.Kill();}catch{}}Fail(new IOException("Codex 連線已關閉。"));}
+  [Flags] internal enum CleanupFailure { None=0,Job=1,ProcessStop=2 }
+  internal static CleanupFailure Cleanup(Func<bool> closeJob,Action stopProcess){
+   var failures=CleanupFailure.None;
+   try{if(!closeJob())failures|=CleanupFailure.Job;}catch(Exception){failures|=CleanupFailure.Job;}
+   try{stopProcess();}catch(Exception){failures|=CleanupFailure.ProcessStop;}
+   return failures;
+  }
+  internal static void ReportCleanup(CleanupFailure failures){
+   if((failures&CleanupFailure.Job)!=0)CleanupWarning("job close failed");
+   if((failures&CleanupFailure.ProcessStop)!=0)CleanupWarning("process stop failed");
+  }
+  static void CleanupWarning(string reason){
+   try{Trace.TraceWarning("{0}: {1}","Codex cleanup",reason);}catch(Exception){}
+  }
+  public void Dispose(){
+   CleanupFailure failures;
+   lock(gate){
+    if(disposed)return;
+    disposed=true;
+    failures=Cleanup(()=>job==IntPtr.Zero||CloseHandle(job),()=>{if(process!=null&&!process.HasExited)process.Kill();});
+    job=IntPtr.Zero;
+   }
+   Fail(new IOException("Codex 連線已關閉。"));
+   ReportCleanup(failures);
+  }
   [StructLayout(LayoutKind.Sequential)]struct BasicLimits{public long User,Job;public uint LimitFlags;public UIntPtr Min,Max;public uint Active;public UIntPtr Affinity;public uint Priority,Scheduling;}
   [StructLayout(LayoutKind.Sequential)]struct IoCounters{public ulong A,B,C,D,E,F;}
   [StructLayout(LayoutKind.Sequential)]struct JobInfo{public BasicLimits Basic;public IoCounters Io;public UIntPtr ProcessMemory,JobMemory,PeakProcess,PeakJob;}

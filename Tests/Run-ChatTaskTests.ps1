@@ -1,4 +1,4 @@
-param([string]$WorkDirectory=(Join-Path $env:TEMP ('SundayChatTasks-'+[guid]::NewGuid().ToString('N'))),[switch]$SkipBuild)
+param([string]$WorkDirectory=(Join-Path $PSScriptRoot ('..\artifacts\C-'+[guid]::NewGuid().ToString('N').Substring(0,12))),[switch]$SkipBuild)
 $ErrorActionPreference='Stop'
 $appDir=Split-Path $PSScriptRoot -Parent
 $WorkDirectory=[IO.Path]::GetFullPath($WorkDirectory)

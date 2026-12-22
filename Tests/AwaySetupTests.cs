@@ -6,9 +6,12 @@ class AwaySetupTests {
  static int Main(string[] args){try{
   Check(AwayEntry.MissingTask(new FileNotFoundException())&&AwayEntry.MissingTask(new System.Runtime.InteropServices.COMException("missing",unchecked((int)0x80070002))),"missing task handles both managed FileNotFoundException and COMException mappings");
   Check(!AwayEntry.MissingTask(new UnauthorizedAccessException())&&!AwayEntry.MissingTask(new System.Runtime.InteropServices.COMException("denied",unchecked((int)0x80070005)))&&!AwayEntry.MissingTask(new IOException("other failure")),"only missing-task HRESULT is ignored; access denial and other failures remain errors");
-  dynamic scheduler=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));scheduler.Connect();bool nativeMissing=false;
-  try{scheduler.GetFolder("\\").GetTask("Sunday-MissingProbe-"+Guid.NewGuid().ToString("N"));}catch(Exception e){nativeMissing=AwayEntry.MissingTask(e);}
-  Check(nativeMissing,"actual Windows Task Scheduler missing-object exception is recognized without creating or changing tasks");
+  if(args.Length>2 && args[2]=="--restricted")log.Add("SKIP: native Task Scheduler probe (restricted environment)");
+  else{
+   dynamic scheduler=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));scheduler.Connect();bool nativeMissing=false;
+   try{scheduler.GetFolder("\\").GetTask("Sunday-MissingProbe-"+Guid.NewGuid().ToString("N"));}catch(Exception e){nativeMissing=AwayEntry.MissingTask(e);}
+   Check(nativeMissing,"actual Windows Task Scheduler missing-object exception is recognized without creating or changing tasks");
+  }
   var order=new List<string>();
   Func<string,Action> step=name=>()=>order.Add(name);
   var normal=new AwaySetupRollback(step("disable"),step("exe"),step("config"),step("acl"),step("task"));
