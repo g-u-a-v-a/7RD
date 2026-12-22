@@ -195,6 +195,17 @@ class ConversationTests {
    l.Enable();l.busy=true;l.Diary();l.Poll();Check("T34",l.Clock.Last.Stage==ClockStage.Waiting&&l.Clock.Last.Attempts==0);
    l.Advance(30);l.Poll();Check("T34 expiry",l.Clock.Last.Stage==ClockStage.Empty);
   }
+  var lightUseReply=new System.Threading.Tasks.TaskCompletionSource<string>();
+  using(var l=Lab((a,start,ct,usage)=>{start();usage(100,20);ct.Register(()=>lightUseReply.TrySetCanceled());return lightUseReply.Task;})){
+   l.continuousInput=true;l.Enable();l.Diary();l.Poll();
+   Wait(()=>l.Clock.Last.Stage==ClockStage.Running||lightUseReply.Task.IsCanceled);
+   int samples=Volatile.Read(ref l.inputSamples);
+   Wait(()=>Volatile.Read(ref l.inputSamples)>=samples+2||lightUseReply.Task.IsCanceled);
+   Check("light use through two monitor ticks",lightUseReply.TrySetResult(Speak("書單")));
+   Wait(()=>l.Service.Gate.Pending!=null||l.Clock.Last.Stage==ClockStage.Empty);
+   Check("light use at submission still requires approval",l.Service.Gate.Pending!=null&&
+    l.Service.Gate.Displayed==null&&l.Clock.Last.Actions==0&&l.Clock.Last.Attempts==1);
+  }
   foreach(var mode in new[]{"chat","timeout","source","stop","gpu","full","draft","job","bound"}){
    var done=new System.Threading.Tasks.TaskCompletionSource<string>();
    using(var l=Lab((a,start,ct,usage)=>{start();usage(100,20);ct.Register(()=>done.TrySetCanceled());return done.Task;})){

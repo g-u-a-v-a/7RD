@@ -169,8 +169,7 @@ namespace WhaleDesk {
   }
   bool CanShow(){
    var a=probe.Activity();
-   if(a.IdleMinutes.HasValue)a.IdleMinutes=5;
-   return Current()&&a.Busy()==null;
+   return Current()&&a.Busy(InputPolicy.Proactive)==null;
   }
   TraceReason Readiness(bool remote){
    if(!remote&&!Active())return TraceReason.disabled;
@@ -282,7 +281,7 @@ namespace WhaleDesk {
      if(background==null||!Current())return;
      string raw=await Task.Run(async ()=>{
       using(var watch=new Timer(_=>{
-       try{if(probe.Activity().Busy()!=null||!Current())stop.Cancel();}catch{Cancel();}
+       try{if(probe.Activity().Busy(InputPolicy.Proactive)!=null||!Current())stop.Cancel();}catch{Cancel();}
       },null,300,500)){
        return await model(background,()=>{
         if(!Current()||!Clock.Reserve(probe,ct,source.Id,permit.Permit))throw new OperationCanceledException();
@@ -296,13 +295,13 @@ namespace WhaleDesk {
      ct.ThrowIfCancellationRequested();
      var text=ConversationText.Parse(raw,output);
      if(route!=null){
-      if(text!=null&&run!=null&&Clock.Last==run&&Current()&&probe.Activity().Busy()==null&&
+      if(text!=null&&run!=null&&Clock.Last==run&&Current()&&probe.Activity().Busy(InputPolicy.Proactive)==null&&
          Remote.QueueGenerated(route,run,text,output,input))Status="Discord · 等待本人審核";
       else Status="Discord · 略過，沒有呈交";
       return;
      }
      Gate.InputCount=input;
-     if(text!=null&&run!=null&&Clock.Last==run&&Current()&&probe.Activity().Busy()==null&&
+     if(text!=null&&run!=null&&Clock.Last==run&&Current()&&probe.Activity().Busy(InputPolicy.Proactive)==null&&
         Gate.Submit(run,source.Id,Session,text,source.Kind+" · "+source.Text,output))Status="等待本人審核";
      else Status="已略過，沒有呈交";
     }catch(SpeechBlocked e){Status=e.Message;}

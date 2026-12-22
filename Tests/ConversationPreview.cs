@@ -12,13 +12,22 @@ sealed class ConversationPreview:IDiaryProbe,IDisposable {
  readonly System.Diagnostics.Stopwatch watch=System.Diagnostics.Stopwatch.StartNew();
  internal TimeSpan offset;
  internal bool busy,bound,valid=true,active,full,draft,job;
+ internal volatile bool continuousInput;
+ internal int inputSamples;
  internal double gpu;
  internal string captured;
  internal readonly DesktopConversation Service;
  internal readonly ProactiveClock Clock;
  internal DateTimeOffset Now(){return Time+watch.Elapsed+offset;}
  internal void Advance(int minutes){offset+=TimeSpan.FromMinutes(minutes);Service.Gate.Recheck();Service.Tick();}
- public DiaryActivity Activity(){return new DiaryActivity{Chat=busy,IdleMinutes=10,FullScreen=full,Draft=draft,Jobs=job?1:0};}
+ public DiaryActivity Activity(){
+  var a=new DiaryActivity{Chat=busy,IdleMinutes=10,FullScreen=full,Draft=draft,Jobs=job?1:0};
+  if(continuousInput){
+   a.IdleMinutes=0;
+   a.NoteInput((uint)Interlocked.Increment(ref inputSamples));
+  }
+  return a;
+ }
  public double Gpu(CancellationToken token){return gpu;}
  public DiaryResources Resources(CancellationToken token){return new DiaryResources{AvailableGiB=12,AvailablePercent=65};}
  internal ConversationPreview(ConversationModel model,DateTimeOffset? initial=null){
@@ -47,6 +56,9 @@ sealed class ConversationPreview:IDiaryProbe,IDisposable {
    var panel=new StackPanel{Margin=new Thickness(18)};
    panel.Children.Add(SpeechReviewPanel.Line("4A 隔離驗收 · 合成資料與時鐘 / 真實本機 Qwen",21));
    panel.Children.Add(SpeechReviewPanel.Line("只在本機暫時顯示。無 Discord、無聊天寫入。先開生物鐘、主動搭話、桌面、來源與桌面審核，再建立候選。",14));
+   var input=new CheckBox{Content="模擬持續鍵鼠輸入（每次取樣閒置 0 秒）",Foreground=Brushes.White,Margin=new Thickness(0,8,0,8)};
+   input.Click+=(s,e)=>l.continuousInput=input.IsChecked==true;
+   panel.Children.Add(input);
    var tools=new WrapPanel();panel.Children.Add(tools);
    var message=SpeechReviewPanel.Line("",15);panel.Children.Add(message);
    Action<bool> report=ok=>{message.Text=ok?"已加入候選":"未加入，請確認權限、冷卻或是否重複";l.Poll();};

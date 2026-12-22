@@ -158,7 +158,7 @@ namespace WhaleDesk {
    if(signals==null)signals=new ClockSignals();
    var probe=new ClockSignals.Sample(signals);
    var d=new IdleDecision();
-   int delay=IdlePolicy.Evaluate(d,idle,Now,probe,CancellationToken.None);
+   int delay=IdlePolicy.Evaluate(d,idle,Now,probe,CancellationToken.None,InputPolicy.Proactive);
    var s=At(Now.Add(signals.Elapsed));
    s.ActivityRead=probe.ActivityRead;s.ResourcesRead=probe.ResourcesRead;s.GpuRead=probe.GpuRead;s.GpuValue=d.Gpu;
    if(signals.Emergency){s.Halt("取樣中緊急停止");return s;}

@@ -18,7 +18,7 @@ namespace WhaleDesk {
    if(copy.IdleMinutes>=0&&copy.IdleMinutes<5)copy.IdleMinutes=5;
    return copy;
   }
-  public string Busy(){
+  public string Busy(InputPolicy input=InputPolicy.RequireIdle){
    if(Failure!=null)return Failure;
    if(Locked)return "螢幕鎖定或工作階段非使用中";
    if(Chat)return "正在聊天";
@@ -30,7 +30,7 @@ namespace WhaleDesk {
    if(ShellBusy)return "Windows 忙線、簡報或勿擾狀態";
    if(!FullScreen.HasValue||!IdleMinutes.HasValue||Double.IsNaN(IdleMinutes.Value)||Double.IsInfinity(IdleMinutes.Value)||IdleMinutes.Value<0||Jobs<0)return "活動偵測失敗";
    if(ApprovalInputChanged)return "批准後有新輸入（含滑鼠移動），已取消";
-   return IdleMinutes<5?"最近 5 分鐘有輸入":null;
+   return input!=InputPolicy.Proactive&&IdleMinutes<5?"最近 5 分鐘有輸入":null;
   }
  }
  internal sealed class DiaryResources {
