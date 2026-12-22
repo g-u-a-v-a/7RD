@@ -114,9 +114,60 @@ partial class ChatIsolation {
   d.Append(DM,DM);d.Command("!忘記",true);
   Check(d.Turns.Count==0&&d.Notes.Count==0,"T10 forget both");
  }
+ static void DesktopPicker(){
+  Init();
+  var rooms=new DesktopSessions();
+  Check(rooms.Main.IsMain && new DesktopSessions().Chats.Count==1 && !Storage.LoadChats().Any(),"picker startup creates no files");
+  var side=new Conversation{Title="主聊天室"};
+  Storage.Save(side);
+  string before=Tree();
+  rooms=new DesktopSessions();
+  Check(Tree()==before && rooms.Chats.Count==2 && rooms.Main.Id==Guid.Empty.ToString("N"),"picker leaves legacy IDs and files intact");
+  rooms.Main.Messages.Add(new Message{Text=A});
+  Storage.Save(rooms.Main);
+  Storage.Save(new Conversation());
+  rooms=new DesktopSessions();
+  side=rooms.Chats.Single(c=>c.Id==side.Id);
+  Check(rooms.Main.Messages.Count==1 && rooms.Chats.Count==3 && rooms.Rows(false).First().IsMain,"picker persisted main pinned ahead of newer chats");
+  System.Windows.Window win;
+  using(var file=File.OpenRead(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Chat.xaml")))
+   win=(System.Windows.Window)System.Windows.Markup.XamlReader.Load(file);
+  var combo=(System.Windows.Controls.ComboBox)win.FindName("Sessions");
+  var rename=(System.Windows.Controls.Button)win.FindName("RenameRoom");
+  var archive=(System.Windows.Controls.Button)win.FindName("ArchiveRoom");
+  rooms.Bind(win,rooms.Main);
+  var row=(DesktopSessions.Row)combo.SelectedItem;
+  Check(combo.SelectedIndex==0 && row.Label.StartsWith("主聊天室") && row.IsMain,"picker selected main label");
+  var presenter=new System.Windows.Controls.ContentPresenter{ContentTemplate=combo.ItemTemplate,Content=row};
+  presenter.Measure(new System.Windows.Size(250,48));
+  var badge=(System.Windows.Controls.Border)System.Windows.Media.VisualTreeHelper.GetChild(presenter,0);
+  Check(((System.Windows.Controls.TextBlock)badge.Child).Text==row.Label && badge.Background!=null,"picker XAML binds badge text");
+  Check(!rename.IsEnabled && !archive.IsEnabled && ((System.Windows.Controls.TextBlock)win.FindName("RoomStatus")).Text.Contains("不可改名或封存"),"picker restricted controls");
+  int denied=0;
+  try{rooms.Rename(rooms.Main,A);}catch(InvalidOperationException){denied++;}
+  try{rooms.Archive(rooms.Main,true);}catch(InvalidOperationException){denied++;}
+  Check(denied==2,"picker main immutable");
+  rooms.Bind(win,side);
+  Check(combo.SelectedValue==side && rename.IsEnabled && archive.IsEnabled && ((DesktopSessions.Row)combo.SelectedItem).Label.StartsWith("副室"),"picker duplicate title remains editable side");
+  string path=Path.Combine(Storage.Root,"Chats",side.Id+".json"),hash=SecureFiles.HashFile(path);
+  rooms.Rename(side,B);
+  rooms.Archive(side,true);
+  rooms=new DesktopSessions();
+  rooms.Bind(win,rooms.Main);
+  side=rooms.Rows(true).Single().Chat;
+  Check(rooms.Name(side)==B && combo.Items.Count==2 && ((System.Windows.Controls.Button)win.FindName("RestoreRoom")).IsEnabled,"picker persisted rename and archive");
+  rooms.Archive(side,false);
+  Check(rooms.Rows(false).Count()==3 && !rooms.Rows(true).Any() && SecureFiles.HashFile(path)==hash,"picker restore preserves original chat");
+  string mainPath=Path.Combine(Storage.Root,"Chats",rooms.Main.Id+".json");
+  File.WriteAllText(mainPath,"{");
+  rooms=new DesktopSessions();
+  Check(rooms.Main==null && rooms.Chats.Count==2 && File.ReadAllText(mainPath)=="{","picker damaged main preserved without promotion");
+  Storage.Warning="";
+  win.Close();
+ }
   [STAThread] static void Main(string[] args){
   if(args.Contains("--preview")){Preview();return;}
-  Init();Seed();PrivateTest();Backup();Legacy();DiscordBaseline();S1();
+  DesktopPicker();Init();Seed();PrivateTest();Backup();Legacy();DiscordBaseline();S1();
   Console.WriteLine("PASS_COUNT="+passed);
  }
 }

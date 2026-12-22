@@ -1,0 +1,145 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace WhaleDesk {
+ // Presentation metadata only. Keep old conversation IDs, titles and timestamps intact.
+ internal sealed class DesktopSessions {
+  internal sealed class Preference {
+   public string Name {get;set;}
+   public bool Archived {get;set;}
+  }
+  internal sealed class Row {
+   public Conversation Chat {get;set;}
+   public bool IsMain {get{return Chat.IsMain;}}
+   public string Label {get;set;}
+  }
+  readonly string path=Path.Combine(Storage.Root,"DesktopSessions.json");
+  Dictionary<string,Preference> preferences=new Dictionary<string,Preference>();
+  internal readonly Conversation Main;
+  internal readonly List<Conversation> Chats;
+  internal bool ReadOnly {get;private set;}
+
+  internal DesktopSessions() {
+   Chats=Storage.LoadChats();
+   var mains=Chats.Where(c=>c.IsMain).ToArray();
+   Main=mains.FirstOrDefault();
+   string id=Guid.Empty.ToString("N");
+   // Never overwrite a damaged main or guess which duplicate is authoritative.
+   if(mains.Length>1 || (Main==null && File.Exists(Path.Combine(Storage.Root,"Chats",id+".json")))) {
+    Chats.RemoveAll(c=>c.IsMain);
+    Main=null;
+    Storage.Warning="主聊天室資料異常，已保留原檔，暫停使用主聊天室。";
+   } else if(Main==null) {
+    Main=new Conversation{Id=id,Title="主聊天室"};
+    Chats.Insert(0,Main);
+   }
+   try {
+    if(File.Exists(path)) {
+     var saved=SecureFiles.Load<Dictionary<string,Preference>>(path);
+     if(saved==null || saved.Values.Any(v=>v==null))throw new InvalidDataException();
+     preferences=saved;
+    }
+   } catch(IOException) { Disable(); }
+     catch(UnauthorizedAccessException) { Disable(); }
+     catch(ArgumentException) { Disable(); }
+     catch(InvalidOperationException) { Disable(); }
+  }
+  void Disable(){ReadOnly=true;Storage.Warning="聊天室管理設定無法讀取，暫停改名與封存。";}
+  Preference Get(Conversation c) {
+   Preference p;
+   return !c.IsMain && preferences.TryGetValue(c.Id,out p)?p:new Preference();
+  }
+  internal string Name(Conversation c){return c.IsMain?"主聊天室":Get(c).Name??c.Title;}
+  internal bool Archived(Conversation c){return Get(c).Archived;}
+  internal IEnumerable<Row> Rows(bool archived) {
+   return Chats.Where(c=>Archived(c)==archived).OrderByDescending(c=>c.IsMain)
+    .Select(c=>new Row{Chat=c,Label=c.IsMain?"主聊天室  ·  固定":"副室  ·  "+Name(c)+(Name(c)=="新的對話"?" · "+c.Id.Substring(0,8):"")});
+  }
+  void Change(Conversation c,Preference next) {
+   if(c.IsMain || ReadOnly || !Chats.Contains(c))throw new InvalidOperationException();
+   var updated=new Dictionary<string,Preference>(preferences);
+   updated[c.Id]=next;
+   SecureFiles.NoLinks(path);
+   Storage.Write(path,updated);
+   preferences=updated;
+  }
+  internal void Rename(Conversation c,string name) {
+   if(String.IsNullOrWhiteSpace(name)||name.Length>128)throw new ArgumentException();
+   Change(c,new Preference{Name=name.Trim(),Archived=Archived(c)});
+  }
+  internal void Archive(Conversation c,bool value) {
+   if(value && Main==null)throw new InvalidOperationException();
+   Change(c,new Preference{Name=Get(c).Name,Archived=value});
+  }
+  internal void Bind(Window window,Conversation current) {
+   var picker=(ComboBox)window.FindName("Sessions");
+   picker.ItemsSource=Rows(false).ToArray();
+   picker.SelectedValue=current;
+   Controls(window,current);
+  }
+  internal void Controls(Window window,Conversation current) {
+   bool editable=!current.IsMain && !ReadOnly;
+   ((Button)window.FindName("RenameRoom")).IsEnabled=editable;
+   ((Button)window.FindName("ArchiveRoom")).IsEnabled=editable && Main!=null;
+   ((Button)window.FindName("RestoreRoom")).IsEnabled=!ReadOnly && Chats.Any(Archived);
+   ((TextBlock)window.FindName("RoomStatus")).Text=Main==null?"主室異常 · 已停用":current.IsMain?"置頂 · 不可改名或封存":"副室 · "+current.Id.Substring(0,8);
+  }
+ }
+
+ public partial class ChatWindow {
+  DesktopSessions rooms;
+  void RefreshSessions() {
+   selecting=true;
+   try {rooms.Bind(Window,current);}
+   finally {selecting=false;}
+  }
+  void SetupRooms() {
+   rooms=new DesktopSessions();
+   chats=rooms.Chats;
+   current=rooms.Main ?? chats.FirstOrDefault(c=>!rooms.Archived(c));
+   if(current==null){current=new Conversation();chats.Add(current);}
+   RefreshSessions();
+   Find<Button>("RenameRoom").Click+=(s,e)=>{
+    var edit=Find<TextBox>("RoomName");
+    edit.Text=rooms.Name(current);
+    edit.Visibility=Visibility.Visible;
+    edit.Focus();edit.SelectAll();
+   };
+   var name=Find<TextBox>("RoomName");
+   name.LostKeyboardFocus+=(s,e)=>name.Visibility=Visibility.Collapsed;
+   name.PreviewKeyDown+=(s,e)=>{
+    if(e.Key==System.Windows.Input.Key.Escape){e.Handled=true;name.Visibility=Visibility.Collapsed;}
+    if(e.Key!=System.Windows.Input.Key.Enter)return;
+    e.Handled=true;
+    if(String.IsNullOrWhiteSpace(name.Text)){Notice("請輸入副室名稱。");return;}
+    UpdateRoom(()=>rooms.Rename(current,name.Text));
+    name.Visibility=Visibility.Collapsed;
+   };
+   Find<Button>("ArchiveRoom").Click+=(s,e)=>UpdateRoom(()=>rooms.Archive(current,true));
+   Find<Button>("RestoreRoom").Click+=(s,e)=>{
+    var menu=new ContextMenu{PlacementTarget=(Button)s};
+    foreach(var row in rooms.Rows(true)) {
+     var item=new MenuItem{Header=new TextBlock{Text=row.Label+" · "+row.Chat.Id.Substring(0,8)}};
+     item.Click+=(sender,args)=>UpdateRoom(()=>rooms.Archive(row.Chat,false));
+     menu.Items.Add(item);
+    }
+    menu.IsOpen=true;
+   };
+  }
+  void UpdateRoom(Action update) {
+   if(busy||preparingImage)return;
+   try {update();}
+   catch(Exception){Notice("無法儲存聊天室設定，原設定已保留。");return;}
+   if(rooms.Archived(current)){
+    draftImage=null;RefreshImageDraft();SwitchConversation(rooms.Main);Render();
+   }
+   RefreshSessions();
+   Notice("已更新聊天室設定。");
+  }
+ }
+
+}

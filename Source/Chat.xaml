@@ -21,7 +21,26 @@
     <DockPanel><Button x:Name="DiaryQuestionButton" Content="這次參考日記" DockPanel.Dock="Right" Margin="8,0,0,0" Padding="8,5" FontSize="11" VerticalAlignment="Center"/><Button x:Name="ReconnectButton" Content="重新連線" DockPanel.Dock="Right" Margin="8,0,0,0" Padding="8,5" FontSize="11" VerticalAlignment="Center"/><TextBlock x:Name="ConnectionText" Text="正在準備本機模型…" Foreground="#E5CD9F" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"/></DockPanel>
    </Border>
    <Grid Grid.Row="2" Margin="0,0,0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <ComboBox x:Name="Sessions" Height="32" VerticalContentAlignment="Center" DisplayMemberPath="Title"/>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <ComboBox x:Name="Sessions" Height="32" VerticalContentAlignment="Center" SelectedValuePath="Chat" TextSearch.TextPath="Label">
+     <ComboBox.ItemTemplate><DataTemplate>
+      <Border x:Name="Badge" CornerRadius="5" Padding="6,2"><TextBlock x:Name="Label" Text="{Binding Label}" Foreground="#24283F" TextTrimming="CharacterEllipsis"/></Border>
+      <DataTemplate.Triggers><DataTrigger Binding="{Binding IsMain}" Value="True">
+       <Setter TargetName="Badge" Property="Background" Value="#24283F"/>
+       <Setter TargetName="Label" Property="Foreground" Value="#F7DFAF"/>
+       <Setter TargetName="Label" Property="FontWeight" Value="Bold"/>
+      </DataTrigger></DataTemplate.Triggers>
+     </DataTemplate></ComboBox.ItemTemplate>
+    </ComboBox>
+    <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="0,6,0,0" x:Name="RoomControls">
+     <TextBlock x:Name="RoomStatus" VerticalAlignment="Center" FontSize="12" Foreground="#E5CD9F"/>
+     <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
+      <Button x:Name="RenameRoom" Content="改名" Padding="8,4" ToolTip="輸入副室名稱，按 Enter 儲存"/>
+      <Button x:Name="ArchiveRoom" Content="封存" Padding="8,4" Margin="5,0"/>
+      <Button x:Name="RestoreRoom" Content="取消封存" Padding="8,4"/>
+     </StackPanel>
+     <TextBox x:Name="RoomName" Padding="5,3" MaxLength="128" Visibility="Collapsed" ToolTip="Enter 儲存，Esc 取消"/>
+    </Grid>
     <StackPanel Grid.Column="1" Orientation="Horizontal"><Button x:Name="TasksButton" Content="任務" Margin="6,0,0,0" Padding="9,6"/><Button x:Name="NewButton" Content="＋ 新對話" Margin="6,0,0,0" Padding="9,6"/></StackPanel>
    </Grid>
    <ScrollViewer x:Name="MessagesScroll" Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0"><StackPanel x:Name="Messages"/></ScrollViewer>
