@@ -14,7 +14,7 @@ namespace WhaleDesk {
   public bool Archived;
   public bool IsMain { get { return Id == Guid.Empty; } }
  }
- internal sealed class RoomMessage {
+ internal class RoomMessage {
   public Guid Id;
   public long Sequence;
   public RoomSource Source;
@@ -23,7 +23,7 @@ namespace WhaleDesk {
  }
 
  // The mutable tail doubles as the index. All earlier blocks are immutable.
- internal sealed class ChatRoomStore {
+ internal sealed partial class ChatRoomStore {
   internal const int Capacity = 64;
   const string Catalog = "rooms.bin";
   readonly string root;
@@ -34,10 +34,10 @@ namespace WhaleDesk {
    public int Version;
    public List<RoomInfo> Rooms;
   }
-  sealed class Block {
+  sealed class Block<T> where T:RoomMessage {
    public int Version;
    public long First;
-   public List<RoomMessage> Items;
+   public List<T> Items;
   }
   internal ChatRoomStore(string directory) {
    root = Path.GetFullPath(directory);
@@ -103,7 +103,7 @@ namespace WhaleDesk {
    return name.Trim();
   }
   void Initialize(RoomInfo room) {
-   Save(Tail(room.Id),new Block { Version=1,First=1,Items=new List<RoomMessage>() },false);
+   Save(Tail(room.Id),new Block<RoomMessage> { Version=1,First=1,Items=new List<RoomMessage>() },false);
   }
   internal Guid Create(string name) {
    using (Lock()) {
@@ -129,15 +129,16 @@ namespace WhaleDesk {
   static bool Desktop(RoomSource source) {
    return source==RoomSource.DesktopUser || source==RoomSource.DesktopAssistant;
   }
-  Block Load(string key,long expected) {
+  Block<RoomMessage> Load(string key,long expected) { return Load<RoomMessage>(key,expected,m=>Desktop(m.Source)); }
+  Block<T> Load<T>(string key,long expected,Func<T,bool> allowed) where T:RoomMessage {
    SegmentReads++;
-   return Read<Block>(key,b=>b.Version==1 && b.First>=1 && (b.First-1)%Capacity==0 &&
+   return Read<Block<T>>(key,b=>b.Version==1 && b.First>=1 && (b.First-1)%Capacity==0 &&
     (expected==0 || (b.First==expected && b.Items.Count==Capacity)) &&
     b.Items.Count<=Capacity && (b.First==1 || b.Items.Count>0) &&
-    b.Items.Select((m,i)=>m.Sequence==b.First+i && m.Id!=Guid.Empty && Desktop(m.Source) &&
+    b.Items.Select((m,i)=>m.Sequence==b.First+i && m.Id!=Guid.Empty && allowed(m) &&
      m.UtcTicks>0 && m.Text!=null).All(ok=>ok));
   }
-  void Freeze(Guid id,Block block) {
+  void Freeze(Guid id,Block<RoomMessage> block) {
    string key=Frozen(id,block.First);
    if (!File.Exists(PathOf(key))) Save(key,block,false);
    // A crash after freeze but before tail replacement leaves an exact duplicate.
@@ -161,7 +162,7 @@ namespace WhaleDesk {
     long next=checked(b.First+b.Items.Count);
     if (b.Items.Count==Capacity) {
      Freeze(id,b);
-     b=new Block { Version=1, First=next, Items=new List<RoomMessage>() };
+     b=new Block<RoomMessage> { Version=1, First=next, Items=new List<RoomMessage>() };
     }
     var message=new RoomMessage { Id=messageId==Guid.Empty ? Guid.NewGuid() : messageId,Sequence=next,Source=source,Text=text,UtcTicks=ticks==0 ? DateTime.UtcNow.Ticks : ticks };
     b.Items.Add(message);
@@ -178,14 +179,17 @@ namespace WhaleDesk {
    return Query(id,first,last,0);
   }
   RoomMessage[] Query(Guid id,long first,long last,int recent) {
+   return Query<RoomMessage>(id,first,last,recent,m=>Desktop(m.Source));
+  }
+  T[] Query<T>(Guid id,long first,long last,int recent,Func<T,bool> allowed) where T:RoomMessage {
    using (Lock()) {
     Find(Rooms(),id);
-    Block tail=Load(Tail(id),0);
+    var tail=Load(Tail(id),0,allowed);
     last=Math.Min(last,tail.First-1+tail.Items.Count);
     if (recent>0) first=Math.Max(1,last-recent+1);
-    var result=new List<RoomMessage>();
+    var result=new List<T>();
     for (long start=first-(first-1)%Capacity;start<=last && first<=last;start+=Capacity) {
-     var block=start==tail.First ? tail : Load(Frozen(id,start),start);
+     var block=start==tail.First ? tail : Load(Frozen(id,start),start,allowed);
      result.AddRange(block.Items.Where(m=>m.Sequence>=first && m.Sequence<=last));
      if (start==tail.First) break;
     }
