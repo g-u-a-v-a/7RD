@@ -21,8 +21,9 @@ namespace WhaleDesk {
   public readonly RoomSource Source;
   public readonly bool PrivateModeA;
   public readonly string Text;
-  public ContextItem(ContextScope scope,Guid? room,RoomSource source,bool privateModeA,string text) {
-   Scope=scope; Room=room; Source=source; PrivateModeA=privateModeA; Text=text;
+  public readonly bool AllowTruncation;
+  public ContextItem(ContextScope scope,Guid? room,RoomSource source,bool privateModeA,string text,bool allowTruncation=false) {
+   Scope=scope; Room=room; Source=source; PrivateModeA=privateModeA; Text=text; AllowTruncation=allowTruncation;
   }
  }
  internal interface IRoomContextReader {
@@ -40,6 +41,7 @@ namespace WhaleDesk {
   public string SystemPrompt;
   public int Limit,SystemTokens,RecentBudget,RecentTokens,SummaryBudget,SummaryTokens,MemoryBudget,MemoryTokens,ReplyTokens;
   public ContextItem Summary;
+  public bool SummaryTruncated;
   public readonly List<ContextItem> Memories=new List<ContextItem>();
   public readonly List<RoomMessage> Recent=new List<RoomMessage>();
   public long? Truncated;
@@ -48,7 +50,7 @@ namespace WhaleDesk {
  }
 
  internal sealed class RoomContextBuilder {
-  const int Frame=16, Reply=1024, RecentTarget=1700, SummaryTarget=1100, MemoryTarget=450;
+  internal const int Frame=16, Reply=1024, RecentTarget=1700, SummaryTarget=1100, MemoryTarget=450;
   internal const string Marker="[截斷]";
   readonly ChatRoomStore store;
   readonly ITokenCounter counter;
@@ -86,6 +88,14 @@ namespace WhaleDesk {
    var summary=reader.Summary(id);
    if (Allowed(summary,id,false)) {
     int cost=Cost(summary.Text);
+    if (cost>result.SummaryBudget && summary.AllowTruncation) {
+     result.SummaryTruncated=true;
+     string prefix=Fit(summary.Text,result.SummaryBudget);
+     if (prefix!=null) {
+      summary=new ContextItem(summary.Scope,summary.Room,summary.Source,false,prefix);
+      cost=Cost(prefix);
+     }
+    }
     if (cost<=result.SummaryBudget) { result.Summary=summary; result.SummaryTokens=cost; }
    }
    foreach (var item in reader.Memories(id)) {
