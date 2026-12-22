@@ -239,6 +239,30 @@ internal static class ClockIntegrationTests {
    Assert(!File.ReadAllText(p).Contains("private-note-test-938"),"no sensitive log");
   Console.WriteLine("PASS B09");
  }
+ static void Diagnostics(){
+  using(var c=Queue()){
+   var f=new Fake{Chat=true};
+   Poll(c,f);
+   Assert(c.Last.JudgedAt==now&&c.Last.IdleSeconds==660&&f.Hardware==0&&f.Samples==0,"no extra sensors");
+   Advance(1);Poll(c,f);
+   Assert(c.Last.JudgedAt==noon&&f.Reads==1,"backoff preserves observation");
+   Advance(29);Poll(c,f);
+   Assert(c.Last.Stage==ClockStage.Empty&&c.Last.Attempts==0&&c.Last.Seconds==0&&f.Reads==1,"expiry");
+   var trace=String.Join("",Directory.GetFiles(SecureFiles.Area("Data/Diagnostics")).Select(File.ReadAllText));
+   Assert(trace.Contains("clock_deferred")&&trace.Contains("chat")&&trace.Contains("660")&&
+    trace.Contains("candidate_discarded")&&trace.Contains("expired"),"defer and expire trace");
+  }
+  Fresh();
+  using(ChannelScope.PrivateQuestion())ProactiveDiagnostics.Write(TraceEvent.task_binding);
+  using(ChannelScope.DirectMessage())ProactiveDiagnostics.Write(TraceEvent.task_binding);
+  Assert(!Directory.Exists(SecureFiles.Area("Data/Diagnostics")),"isolated channels cannot log desktop events");
+  File.WriteAllText(SecureFiles.Area("Data/Diagnostics"),"unavailable");
+  using(var c=Open()){
+   c.SetEnabled(true);c.Offer(Guid.NewGuid());Poll(c,new Fake{Chat=true});
+   Assert(c.Last.Enabled&&c.Last.Stage==ClockStage.Waiting&&c.Last.Attempts==0,"diagnostic failure leaves policy intact");
+  }
+  Console.WriteLine("PASS P0 clock diagnostics and channel isolation");
+ }
  static void Preview(bool show){
   Fresh();
   var watch=Stopwatch.StartNew();
@@ -271,7 +295,7 @@ internal static class ClockIntegrationTests {
    if(args.Length==3)return Child(args[0],args[1],Guid.Parse(args[2]));
    if(args.Length==1&&args[0]=="--live"){ClockObservation.Live();return 0;}
    if(args.Length==1&&args[0]=="--preview"){Preview(true);return 0;}
-   Shared();Race();TimeChecks();Recovery();Preview(false);
+   Shared();Race();TimeChecks();Recovery();Diagnostics();Preview(false);
    Console.WriteLine("PASS preview construction");
    return 0;
   }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}

@@ -26,20 +26,27 @@ namespace WhaleDesk {
    };
    gate.Changed+=Signal;
   }
+  internal bool SourceCompleted(string id,bool? bound){
+   var result=!bound.HasValue?TraceReason.source_unknown:bound.Value?TraceReason.source_bound:TraceReason.source_unbound;
+   ProactiveDiagnostics.Write(TraceEvent.task_binding,result);
+   return bound==false?TaskCompleted(id):Clock.Reject(result);
+  }
   internal bool TaskCompleted(string id){
    if(!DiscordTasks)return Offer(ConversationItem.TaskDone(id,"完成",false));
-   var session=Remote.Bound;
-   if(session==null||String.IsNullOrWhiteSpace(id))return false;
-   return Offer(new ConversationItem{Key="T"+id,Kind="任務",Route=session});
+   TraceReason issue;long grant,number;
+   var session=Remote.GetBound(out issue,out grant,out number);
+   if(session==null)return Clock.Reject(issue,number);
+   if(String.IsNullOrWhiteSpace(id))return Clock.Reject(TraceReason.invalid_source);
+   return Offer(new ConversationItem{Key="T"+id,Kind="任務",Route=session,Authorization=grant});
   }
   bool RouteValid(ConversationItem source){
    return !closed&&!broken&&Enabled&&Tasks&&DiscordTasks&&Clock.Last.Enabled&&
-    !SafetyPolicy.StopToken.IsCancellationRequested&&Remote.Bound==source.Route&&source.Route.Active;
+    !SafetyPolicy.StopToken.IsCancellationRequested&&Remote.Matches(source.Route,source.Authorization);
   }
   void TickRemote(ConversationItem source){
    if(!RouteValid(source)){
     Cancel();Remote.Revoke();
-    if(generation==null){Drop();Remote.Recheck();}
+    if(generation==null){Drop(TraceReason.route_invalid);Remote.Recheck();}
     Status="Discord 工作階段或授權已撤銷";return;
    }
    if(Remote.Sending)return;
@@ -54,7 +61,8 @@ namespace WhaleDesk {
    }
    if(generation!=null){if(p.Candidate!=source.Id)Cancel();return;}
    if(p.Candidate!=source.Id){item=null;Status=Remote.Status;return;}
-   if(!Ready(true)){Drop();Status="Discord 冷卻或配額限制";return;}
+   var issue=Readiness(true);
+   if(issue!=TraceReason.none){Drop(issue);Status="Discord 冷卻或配額限制";return;}
    if(p.Permit>0)Start(p);else Status=p.Reason;
   }
  }

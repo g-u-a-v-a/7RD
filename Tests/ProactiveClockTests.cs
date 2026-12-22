@@ -42,6 +42,19 @@ class ProactiveClockTests {
   Console.WriteLine("PASS "+test);
  }
  static void Timing(){
+  var busy=ClockLab.Idle(input:299);
+  var waiting=Waiting().Check(t,busy);
+  Assert(Wait(waiting)&&waiting.IdleSeconds==299&&waiting.JudgedAt==t&&waiting.Next==t.AddMinutes(5)&&
+   ProactiveClockPanel.Timing(waiting).Contains("04 分 59 秒"),"P0 4:59 defer");
+  var permitted=Waiting().Check(t,ClockLab.Idle(input:300));
+  Assert(permitted.Permit>0&&permitted.IdleSeconds==300&&ProactiveClockPanel.Timing(permitted).Contains("05 分 00 秒"),"P0 5:00 permit");
+  waiting=waiting.Check(t.AddMinutes(5),busy).Check(t.AddMinutes(10),busy).Check(t.AddMinutes(12),Idle());
+  var timing=ProactiveClockPanel.Timing(waiting);
+  Assert(waiting.JudgedAt==t.AddMinutes(10)&&timing.Contains("12:10:00")&&timing.Contains("12:25:00")&&
+   timing.Contains("12:30:00")&&timing.Contains("04 分 59 秒"),"P0 backoff preserves sample and expiry");
+  waiting=waiting.Check(t.AddMinutes(30),Idle());
+  Assert(Empty(waiting)&&waiting.DiscardReason==TraceReason.expired&&waiting.Attempts==0&&waiting.Seconds==0&&
+   !waiting.ActivityRead&&Empty(waiting.Check(t.AddMinutes(31),Idle())),"P0 expiry no charge or replay");
   var s=new Clock(t);
   Assert(!s.Enabled&&Empty(ClockLab.Offer(s))&&!s.ActivityRead,"A01 default closed");
   var start=ClockLab.Morning;

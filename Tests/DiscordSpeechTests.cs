@@ -169,6 +169,92 @@ class DiscordSpeechTests {
    }
   }finally{SynchronizationContext.SetSynchronizationContext(previous);}
  }
+ static Dictionary<string,object>[] Diagnostics(){
+  return Directory.GetFiles(SecureFiles.Area("Data/Diagnostics"),"*.jsonl").SelectMany(f=>File.ReadAllLines(f)).Select(line=>{
+   var fields=SecureFiles.Json().Deserialize<Dictionary<string,object>>(line);
+   Check(fields.Count==5&&new[]{"utc","event","reason","connection","idle_seconds"}.All(fields.ContainsKey));
+   Check(Enum.IsDefined(typeof(TraceEvent),fields["event"])&&Enum.IsDefined(typeof(TraceReason),fields["reason"]));
+   Check(!new[]{FakeDiscord.Bot,FakeDiscord.Owner,"fixture-only","private-marker",SpeechFixture.Text}.Any(line.Contains));
+   return fields;
+  }).ToArray();
+ }
+ static void DiagnosticsChecks(){
+  foreach(bool heartbeat in new[]{true,false})Test(heartbeat?"P0 heartbeat timeout":"P0 op7 reconnect",l=>{
+   l.Gate.SetDiscord(false);
+   int notices=0;
+   l.Gate.AuthorizationLost+=()=>Interlocked.Increment(ref notices);
+   using(var c=new DesktopConversation(l.Clock,l.Probe,null,()=>false,()=>l.Time,()=>l.Duration)){
+    c.ConnectRemote(l.Gate);c.Configure(true,false,false,true,true);
+    var first=new DiscordBot.GatewayAttempt(CancellationToken.None);
+    try{
+     using(first){
+      first.Ready(false);
+      l.Session=new DiscordSpeechSession(FakeDiscord.Bot,FakeDiscord.Owner,"fixture-only",first.Token,()=>true,null,l.Api,null,first.Number);
+      Check(l.Gate.SetDiscord(true)&&c.TaskCompleted("private-marker"));
+      l.Probe.Signal.IdleMinutes=299.0/60;
+      l.Clock.Poll(new RoundProbe(l.Probe),CancellationToken.None);
+      Check(l.Clock.Last.Stage==ClockStage.Waiting&&l.Probe.Samples==0);
+      if(heartbeat)first.Heartbeat(true);else first.CheckOpcode(7,true);
+      Check(false);
+     }
+    }catch(IOException){}
+    first.Retry();
+    WaitUntil(()=>notices==1&&l.Gate.InvalidatedAt.HasValue);
+    l.Gate.Recheck();c.Tick();
+    Check(l.Gate.LastIssue==TraceReason.connection_lost&&l.Gate.InvalidatedAt==l.Time&&notices==1);
+    Check(l.Clock.Last.Stage==ClockStage.Empty&&l.Clock.Last.Attempts==0&&l.Clock.Last.Seconds==0);
+    using(var second=new DiscordBot.GatewayAttempt(CancellationToken.None)){
+     second.Ready(true);
+     second.End=TraceReason.stopped;
+     var previous=l.Session;
+     l.Session=new DiscordSpeechSession(FakeDiscord.Bot,FakeDiscord.Owner,"fixture-only",second.Token,()=>true,null,l.Api,null,second.Number);
+     l.Gate.Recheck();
+     Check(l.Session.Address.Session!=previous.Address.Session&&second.Number>first.Number&&!l.Gate.DiscordEnabled);
+     Check(l.Gate.DiscordStatus.Contains("Bot 已連線")&&l.Gate.DiscordStatus.Contains("請重新啟用")&&l.Gate.DiscordStatus.Contains("10:00:00"));
+     Check(!c.TaskCompleted("blocked")&&l.Clock.LastRejection==TraceReason.connection_lost);
+     Check(l.Gate.SetDiscord(true)&&!l.Gate.InvalidatedAt.HasValue&&notices==1);
+     Check(!c.TaskCompleted("private-marker")&&c.TaskCompleted("fresh")&&l.Api.Messages==0);
+     var rows=Diagnostics();
+     Check(rows.Count(r=>(string)r["event"]=="gateway_ready")==2&&rows.Any(r=>(string)r["event"]=="gateway_reconnected"));
+     Check(rows.Any(r=>(string)r["event"]=="gateway_retry"&&Convert.ToInt64(r["connection"])==first.Number));
+     Check(rows.Any(r=>(string)r["event"]=="candidate_rejected"&&(string)r["reason"]=="connection_lost"&&Convert.ToInt64(r["connection"])==first.Number));
+     Check(rows.Any(r=>(string)r["event"]=="candidate_rejected"&&(string)r["reason"]=="duplicate"&&Convert.ToInt64(r["connection"])==second.Number));
+     Check(rows.Any(r=>(string)r["event"]=="gateway_end"&&(string)r["reason"]==(heartbeat?"heartbeat_timeout":"reconnect_requested")));
+     Check(rows.Any(r=>(string)r["event"]=="clock_deferred"&&(string)r["reason"]=="recent_input"&&Convert.ToInt32(r["idle_seconds"])==299));
+     Check(rows.Any(r=>(string)r["event"]=="candidate_discarded"&&Convert.ToInt64(r["connection"])==first.Number));
+     Check(rows.Count(r=>(string)r["event"]=="speech_revoked"&&Convert.ToInt64(r["connection"])==first.Number)==1);
+     l.Gate.SetDiscord(false);
+    }
+   }
+  });
+  foreach(var expected in new[]{TraceReason.binding_mismatch,TraceReason.verification_failed,TraceReason.connection_replaced}){
+   Test("P0 "+expected,l=>{
+    bool change=false;
+    l.Gate.SetDiscord(false);
+    l.Session=new DiscordSpeechSession(FakeDiscord.Bot,FakeDiscord.Owner,"fixture-only",l.Life.Token,()=>true,null,l.Api,()=>{
+     if(change&&expected==TraceReason.verification_failed)throw new IOException("private-marker");
+     return change?"private-marker":"original";
+    });
+    Check(l.Gate.SetDiscord(true));
+    change=true;
+    if(expected==TraceReason.connection_replaced)l.Session=l.Connect();
+    l.Gate.Recheck();
+    Check(l.Gate.Bound==null&&l.Gate.LastIssue==expected&&l.Gate.DiscordStatus.Contains(ProactiveDiagnostics.Label(expected)));
+    Check(Diagnostics().Any(r=>(string)r["reason"]==expected.ToString()));
+   });
+  }
+  Test("P0 missing Bound and same connection reauthorization",l=>{
+   using(var c=new DesktopConversation(l.Clock,l.Probe,null,()=>false,()=>l.Time,()=>l.Duration)){
+    c.ConnectRemote(l.Gate);c.Configure(true,false,false,true,true);
+    Check(!c.TaskCompleted("a")&&l.Clock.LastRejection==TraceReason.review_disabled);
+    l.Gate.SetEnabled(true);
+    Check(!c.TaskCompleted("b")&&l.Clock.LastRejection==TraceReason.unauthorized);
+    Check(l.Gate.SetDiscord(true)&&c.TaskCompleted("old"));
+    l.Gate.SetDiscord(false);Check(l.Gate.SetDiscord(true));c.Tick();
+    Check(l.Clock.Last.Stage==ClockStage.Empty&&!c.TaskCompleted("old")&&c.TaskCompleted("new"));
+   }
+  },false);
+ }
  static void TestIsolation(){
   Test("P01 independent switches",l=>{
    Check(!l.Gate.DiscordEnabled&&!l.Gate.SetDiscord(true));
@@ -394,6 +480,7 @@ class DiscordSpeechTests {
    foreach(var f in files){
     if(f.EndsWith("clock.lock")||f.EndsWith("clock.dpapi"))continue;
     Check(f.EndsWith(".jsonl"));
+    if(Path.GetDirectoryName(f)==Path.GetFullPath(SecureFiles.Area("Data/Diagnostics"))){Diagnostics();continue;}
     foreach(var line in File.ReadAllLines(f)){
      var fields=SecureFiles.Json().Deserialize<Dictionary<string,object>>(line);
      Check(fields.Count==4&&new[]{"utc","source","result","correlation"}.All(k=>fields.ContainsKey(k)));
@@ -421,7 +508,7 @@ class DiscordSpeechTests {
    }
    if(args.Contains("--local")){LocalOnly();return 0;}
    if(args.Contains("--quality")){DiscordConversationQuality.Run();return 0;}
-   TestIsolation();TestChecks();PanelTest();ConversationChecks();return 0;
+   DiagnosticsChecks();TestIsolation();TestChecks();PanelTest();ConversationChecks();return 0;
   }catch(Exception e){Console.Error.WriteLine(e);return 1;}
  }
 }

@@ -17,6 +17,16 @@ namespace WhaleDesk {
     IsDefault=false,BorderThickness=new Thickness(0)};
    b.Click+=(s,e)=>click();return b;
   }
+  internal static TextBlock ConnectionLine(SpeechGate gate){
+   var line=Line(gate.DiscordStatus,14,"#F6CC83");
+   var timer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
+   Action refresh=()=>line.Text=gate.DiscordStatus;
+   Action changed=()=>line.Dispatcher.BeginInvoke(refresh);
+   timer.Tick+=(s,e)=>{if(line.IsVisible)refresh();};
+   line.Loaded+=(s,e)=>{gate.Changed+=changed;refresh();timer.Start();};
+   line.Unloaded+=(s,e)=>{timer.Stop();gate.Changed-=changed;};
+   return line;
+  }
   readonly SpeechGate gate;
   readonly Guid session;
   readonly CheckBox toggle=new CheckBox{Content="啟用本次桌面審核",Foreground=Brushes.White,FontSize=16,Margin=new Thickness(0,12,0,12)};
@@ -35,6 +45,7 @@ namespace WhaleDesk {
    Children.Add(toggle);
    if(gate.HasDiscord){
     Children.Add(discord);
+    Children.Add(ConnectionLine(gate));
     discord.Click+=(s,e)=>{gate.SetDiscord(discord.IsChecked==true);Render();};
     Children.Add(delivery);
    }
