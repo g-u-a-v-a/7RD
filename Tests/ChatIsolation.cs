@@ -42,6 +42,28 @@ partial class ChatIsolation {
   if(Private(data)||data.Contains(DM)||(!name.StartsWith("Data/Diary/Summaries/")&&data.Contains(Ref)))
    throw new Exception("forbidden sink");
  }
+ static void ClockBackup(){
+  var token=CancellationToken.None;
+  var backups=new BackupService(SecureFiles.Home);
+  var keep=new[]{"Data/Proactive/clock.lock.json","Data/clock.lock","Data/Proactive/project.lock"};
+  using(var store=new ProactiveClockStore()){
+   store.Save(store.Open(DateTimeOffset.Now));
+   foreach(var name in keep)File.WriteAllText(SecureFiles.Area(name),"fixture");
+   using(var held=File.Open(store.PathName,FileMode.Open,FileAccess.ReadWrite,FileShare.None)){
+    string error="";
+    try{backups.AutoSnapshot(token);}catch(IOException e){error=e.Message;}
+    Check(error.Contains("clock.dpapi")&&!error.Contains("clock.lock")&&
+     Directory.GetFiles(backups.Snapshots).Length==0,"locked data reports its filename and publishes nothing");
+   }
+   try{backups.AutoSnapshot(token);}catch(IOException e){Console.WriteLine(e.Message);throw;}
+   var entry=backups.List().Single();
+   var files=backups.Verify(entry.Id,token).Files.Select(f=>f.Path).ToList();
+   Check(!files.Contains("Data/Proactive/clock.lock")&&files.Contains("Data/Proactive/clock.dpapi")&&
+    keep.All(files.Contains),"daily backup with live clock preserves data and unrelated locks");
+   backups.AutoSnapshot(token);
+   Check(backups.List().Count==1,"daily backup respects 24 hour interval");
+  }
+ }
  static void Backup(){
   foreach(var path in Directory.GetFiles(SecureFiles.Home,"*",SearchOption.AllDirectories))
    Inspect(path.Substring(SecureFiles.Home.Length+1).Replace('\\','/'),File.ReadAllText(path));
@@ -116,7 +138,7 @@ partial class ChatIsolation {
  }
   [STAThread] static void Main(string[] args){
   if(args.Contains("--preview")){Preview();return;}
-  Init();Seed();PrivateTest();Backup();Legacy();DiscordBaseline();S1();
+  Init();ClockBackup();Init();Seed();PrivateTest();Backup();Legacy();DiscordBaseline();S1();
   Console.WriteLine("PASS_COUNT="+passed);
  }
 }
