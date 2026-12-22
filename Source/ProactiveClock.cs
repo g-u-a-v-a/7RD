@@ -36,7 +36,7 @@ namespace WhaleDesk {
    if(priority||failure)
     return s.Decision(new IdleDecision{Reason=failure?"摘要排程核對失敗":"每日摘要優先"},failure?15:5,false);
    var d=new IdleDecision();
-   int delay=IdlePolicy.Evaluate(d,s.idle,s.Now,probe,token);
+   int delay=IdlePolicy.Evaluate(d,s.idle,s.Now,probe,token,InputPolicy.Proactive);
    token.ThrowIfCancellationRequested();
    s=s.At(time());
    s.ActivityRead=probe.ActivityRead;s.ResourcesRead=probe.ResourcesRead;s.GpuRead=probe.GpuRead;s.GpuValue=d.Gpu;

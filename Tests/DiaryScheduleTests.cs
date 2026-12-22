@@ -193,6 +193,10 @@ class DiaryScheduleTests {
   f=new Signals();f.R.AvailableGiB=1.99;held=!Decide(f).Ready;
   f.R.AvailableGiB=6;f.R.AvailablePercent=14;
   Check(held&&!Decide(f).Ready&&f.Samples==0,"B06 RAM");
+  f=new Signals();f.A.IdleMinutes=299.0/60;
+  held=!Decide(f).Ready&&f.Hardware==0;
+  f.A.IdleMinutes=5;
+  Check(held&&Decide(f).Ready,"B07 diary 299 blocked, 300 ready");
   f=new Signals();f.A.IdleMinutes=4.99;
   Check(!Decide(f).Ready&&f.Hardware==0,"B07 input");
   f.A.IdleMinutes=5;f.A.Draft=true;

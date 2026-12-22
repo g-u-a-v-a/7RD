@@ -89,7 +89,7 @@ class DiscordSpeechTests {
      l.Gate.SetDiscord(false);
      l.Session=new DiscordSpeechSession(FakeDiscord.Bot,FakeDiscord.Owner,"fixture-only",l.Life.Token,()=>true,null,l.Api,()=>binding);
      Check(l.Gate.SetDiscord(true));
-     l.Probe.Signal.IdleMinutes=10;
+     l.Probe.Signal.IdleMinutes=mode.StartsWith("input-")?0:10;
      ConversationModel model=(input,start,token,usage)=>{
       captured=input;start();usage(170,40);
       return Task.FromResult(SecureFiles.Json().Serialize(new{decision="speak",text="桌面任務已完成，還需要協助嗎？",sourceIds=new[]{"S1"}}));
@@ -191,9 +191,10 @@ class DiscordSpeechTests {
       first.Ready(false);
       l.Session=new DiscordSpeechSession(FakeDiscord.Bot,FakeDiscord.Owner,"fixture-only",first.Token,()=>true,null,l.Api,null,first.Number);
       Check(l.Gate.SetDiscord(true)&&c.TaskCompleted("private-marker"));
-      l.Probe.Signal.IdleMinutes=299.0/60;
+      l.Probe.Signal.IdleMinutes=299.0/60;l.Probe.Signal.Chat=true;
       l.Clock.Poll(new RoundProbe(l.Probe),CancellationToken.None);
       Check(l.Clock.Last.Stage==ClockStage.Waiting&&l.Probe.Samples==0);
+      l.Probe.Signal.Chat=false;
       if(heartbeat)first.Heartbeat(true);else first.CheckOpcode(7,true);
       Check(false);
      }
@@ -220,7 +221,7 @@ class DiscordSpeechTests {
      Check(rows.Any(r=>(string)r["event"]=="candidate_rejected"&&(string)r["reason"]=="connection_lost"&&Convert.ToInt64(r["connection"])==first.Number));
      Check(rows.Any(r=>(string)r["event"]=="candidate_rejected"&&(string)r["reason"]=="duplicate"&&Convert.ToInt64(r["connection"])==second.Number));
      Check(rows.Any(r=>(string)r["event"]=="gateway_end"&&(string)r["reason"]==(heartbeat?"heartbeat_timeout":"reconnect_requested")));
-     Check(rows.Any(r=>(string)r["event"]=="clock_deferred"&&(string)r["reason"]=="recent_input"&&Convert.ToInt32(r["idle_seconds"])==299));
+     Check(rows.Any(r=>(string)r["event"]=="clock_deferred"&&(string)r["reason"]=="chat"&&Convert.ToInt32(r["idle_seconds"])==299));
      Check(rows.Any(r=>(string)r["event"]=="candidate_discarded"&&Convert.ToInt64(r["connection"])==first.Number));
      Check(rows.Count(r=>(string)r["event"]=="speech_revoked"&&Convert.ToInt64(r["connection"])==first.Number)==1);
      l.Gate.SetDiscord(false);

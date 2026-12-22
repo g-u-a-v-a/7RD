@@ -13,7 +13,7 @@ namespace WhaleDesk {
    return seconds.HasValue?(seconds.Value/60).ToString("00")+" 分 "+(seconds.Value%60).ToString("00")+" 秒":"—";
   }
   internal static string Timing(ProactiveClockPolicy s){
-   return "上次判定  "+Stamp(s.JudgedAt)+"    當時閒置  "+Idle(s.IdleSeconds)+
+   return "上次判定  "+Stamp(s.JudgedAt)+"    當時閒置（僅供參考）  "+Idle(s.IdleSeconds)+
     "\n下次檢查  "+Stamp(s.Stage==ClockStage.Waiting?s.Next:null)+"    候選到期  "+Stamp(s.Expiry)+
     (s.Stage==ClockStage.Waiting||!s.Next.HasValue?"":"\n目前階段截止  "+Stamp(s.Next));
   }
@@ -28,7 +28,7 @@ namespace WhaleDesk {
    var live=Line("",15);
    var rejected=Line("",14);
    Children.Add(toggle);Children.Add(offer);Children.Add(reason);Children.Add(live);Children.Add(detail);Children.Add(rejected);
-   Children.Add(Line("安靜時段 23:00–08:00。最近 5 分鐘有輸入會延後，候選最多等 30 分鐘。重啟不補跑。",13));
+   Children.Add(Line("安靜時段 23:00–08:00。一般鍵鼠輸入不影響搭話生成，候選最多等 30 分鐘。重啟不補跑。",13));
    Action render=()=>{
     var s=clock.Last;
     toggle.IsChecked=s.Enabled;
@@ -45,7 +45,7 @@ namespace WhaleDesk {
     if(!IsLoaded||!IsVisible)return;
     var window=Window.GetWindow(this);
     if(window!=null&&window.WindowState==WindowState.Minimized)return;
-    live.Text="Windows 目前閒置  "+Idle(DiaryIdleProbe.WindowsIdle())+"    門檻  05 分 00 秒";
+    live.Text="Windows 目前閒置  "+Idle(DiaryIdleProbe.WindowsIdle())+"    僅供參考";
     rejected.Text="最近一次候選未建立原因  "+ProactiveDiagnostics.Label(clock.LastRejection);
    };
    timer.Tick+=(a,b)=>update();

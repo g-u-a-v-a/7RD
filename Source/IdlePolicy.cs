@@ -15,16 +15,17 @@ namespace WhaleDesk {
   public DiaryActivity Activity;
   public double? Gpu;
  }
+ internal enum InputPolicy { RequireIdle, Proactive }
  internal static class IdlePolicy {
   internal static bool RecentChat(long elapsedTicks){return elapsedTicks<3*TimeSpan.TicksPerMinute;}
   internal static bool RecentDraft(long elapsedTicks){return elapsedTicks<5*TimeSpan.TicksPerMinute;}
   static bool Percent(double value){return value>=0&&value<=100;}
-  static string Probe(IdleDecision d,IdleState state,IDiaryProbe probe,CancellationToken ct){
+  static string Probe(IdleDecision d,IdleState state,IDiaryProbe probe,CancellationToken ct,InputPolicy input){
    string stage="前景活動";
    try{
     ct.ThrowIfCancellationRequested();
     d.Activity=probe.Activity();
-    string busy=d.Activity.Busy();
+    string busy=d.Activity.Busy(input);
     if(busy!=null){d.Failed=d.Activity.Failure!=null||busy.Contains("失敗");return busy;}
     stage="CPU／RAM";ct.ThrowIfCancellationRequested();
     var r=probe.Resources(ct);
@@ -43,14 +44,14 @@ namespace WhaleDesk {
     if(state.GpuBusy)return "GPU 忙線，等待降至 35%";
     stage="前景活動";ct.ThrowIfCancellationRequested();
     d.Activity=probe.Activity();
-    busy=d.Activity.Busy();
+    busy=d.Activity.Busy(input);
     d.Failed=d.Activity.Failure!=null||(busy!=null&&busy.Contains("失敗"));
     return busy;
    }catch(OperationCanceledException){throw;}
    catch{d.Failed=true;return stage+"偵測失敗";}
   }
-  internal static int Evaluate(IdleDecision d,IdleState state,DateTimeOffset now,IDiaryProbe probe,CancellationToken ct){
-   string busy=Probe(d,state,probe,ct);
+  internal static int Evaluate(IdleDecision d,IdleState state,DateTimeOffset now,IDiaryProbe probe,CancellationToken ct,InputPolicy input=InputPolicy.RequireIdle){
+   string busy=Probe(d,state,probe,ct,input);
    d.Ready=busy==null;d.Reason=busy??"可執行";
    int minutes=5;
    if(d.Ready){

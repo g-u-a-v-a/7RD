@@ -42,10 +42,10 @@ class ProactiveClockTests {
   Console.WriteLine("PASS "+test);
  }
  static void Timing(){
-  var busy=ClockLab.Idle(input:299);
+  var busy=ClockLab.Idle(cpu:75,input:299);
   var waiting=Waiting().Check(t,busy);
   Assert(Wait(waiting)&&waiting.IdleSeconds==299&&waiting.JudgedAt==t&&waiting.Next==t.AddMinutes(5)&&
-   ProactiveClockPanel.Timing(waiting).Contains("04 分 59 秒"),"P0 4:59 defer");
+   ProactiveClockPanel.Timing(waiting).Contains("04 分 59 秒"),"P0 CPU busy at 4:59");
   var permitted=Waiting().Check(t,ClockLab.Idle(input:300));
   Assert(permitted.Permit>0&&permitted.IdleSeconds==300&&ProactiveClockPanel.Timing(permitted).Contains("05 分 00 秒"),"P0 5:00 permit");
   waiting=waiting.Check(t.AddMinutes(5),busy).Check(t.AddMinutes(10),busy).Check(t.AddMinutes(12),Idle());
@@ -120,10 +120,14 @@ class ProactiveClockTests {
    Assert(Wait(r)&&r.ActivityRead&&!r.ResourcesRead&&!r.GpuRead&&r.Next==t.AddMinutes(5),
     (a.Chat||a.Model||a.Draft||a.Jobs>0?"A16 ":"A18 ")+mode);
   }
-  Assert(Wait(Check(Waiting(),ClockLab.Idle(input:299)))&&Check(Waiting(),ClockLab.Idle(input:300)).Permit>0,"A17 input 5 minutes");
+  foreach(int seconds in new[]{0,1,18,299}){
+   var allowed=Check(Waiting(),ClockLab.Idle(input:seconds));
+   Assert(allowed.Permit>0&&allowed.IdleSeconds==seconds&&ProactiveClockPanel.Timing(allowed).Contains("僅供參考")&&
+    allowed.Begin(t,allowed.Candidate,allowed.Permit,ClockLab.Idle(input:0)).Stage==ClockStage.Running,"A17 light use "+seconds);
+  }
   Assert(Wait(Check(Waiting(),ClockLab.Idle(chat:179)))&&Check(Waiting(),ClockLab.Idle(chat:180)).Permit>0,"A17 chat 3 minutes");
   Assert(IdlePolicy.RecentDraft(299*TimeSpan.TicksPerSecond)&&!IdlePolicy.RecentDraft(300*TimeSpan.TicksPerSecond),"A17 draft 5 minutes");
-  var s=Check(Waiting(),ClockLab.Idle(cpu:75));
+  var s=Check(Waiting(),ClockLab.Idle(cpu:75,input:0));
   var next=s.Check(s.Next.Value,ClockLab.Idle(cpu:60));
   Assert(Wait(s)&&!s.GpuRead&&Wait(next)&&!next.GpuRead&&next.Check(next.Next.Value,ClockLab.Idle(cpu:50)).Permit>0,"A19 CPU recovery");
   s=Check(Waiting(),ClockLab.Idle(ram:14));
@@ -134,15 +138,17 @@ class ProactiveClockTests {
   next=s.Check(s.Next.Value,ClockLab.Idle(35));
   Assert(Wait(s)&&s.GpuRead&&next.Permit>0,"A21 initial band then 35");
   Assert(ClockLab.Begin(next).Stage==ClockStage.Running&&next.Begin(next.Now,next.Candidate,next.Permit,ClockLab.Idle(59)).Attempts==1,"A21 59 after idle");
-  s=next.Begin(next.Now,next.Candidate,next.Permit,ClockLab.Idle(60));
+  s=next.Begin(next.Now,next.Candidate,next.Permit,ClockLab.Idle(60,input:0));
   Assert(Wait(s)&&Wait(s.Check(s.Next.Value,ClockLab.Idle(36))),"A21 GPU 60 to 36 revokes permit");
   var failure=Idle();failure.Before.Failure="偵測失敗";
+  var noInput=Idle();noInput.Before.IdleMinutes=null;
+  var invalidAfter=Idle();invalidAfter.After=Idle().After;invalidAfter.After.IdleMinutes=double.NaN;
   var missing=Idle();missing.Resources=null;
-  foreach(var bad in new[]{failure,missing,null,ClockLab.Idle(double.NaN),ClockLab.Idle(101),ClockLab.Idle(cpu:-1),ClockLab.Idle(gib:double.PositiveInfinity)}){
+  foreach(var bad in new[]{failure,noInput,invalidAfter,missing,null,ClockLab.Idle(double.NaN),ClockLab.Idle(101),ClockLab.Idle(cpu:-1),ClockLab.Idle(gib:double.PositiveInfinity)}){
    var d=Check(Waiting(),bad);
    Assert(Wait(d)&&d.Next==t.AddMinutes(15)&&d.Reason.Contains("失敗"),"A22 failed signal "+d.Reason);
   }
-  var busy=ClockLab.Idle(input:60);
+  var busy=ClockLab.Idle(cpu:75,input:60);
   s=Check(Waiting(),busy);
   var replace=ClockLab.Offer(s.Check(t.AddSeconds(1),Idle()));
   Assert(replace.Next==s.Next&&!replace.Check(t.AddMinutes(1),Idle()).ActivityRead,"A23 replacement preserves delay");
