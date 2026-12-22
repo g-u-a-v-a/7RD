@@ -73,7 +73,7 @@ namespace WhaleDesk {
     if(previous!=null&&previous.Source=="tool"&&previous.Help!=null)run.ContinuesRunId=previous.RuntimeTaskId;
     state("queued","正在準備任務",null);
     if(conversation.Messages.Any(m=>m.Id==user.Id))throw new IOException("這則訊息已處理，未重複執行。");
-    if(conversation.Messages.Count==0)conversation.Title=user.Text.Substring(0,Math.Min(user.Text.Length,18)).Replace('\n',' ');
+    if(!conversation.IsMain&&conversation.Messages.Count==0)conversation.Title=user.Text.Substring(0,Math.Min(user.Text.Length,18)).Replace('\n',' ');
     user.RuntimeTaskId=run.Id;conversation.Messages.Add(user);save();
     var pending=OperationHelp.Pending(conversation.Messages);if(pending==null&&!vision&&observe!=null)observe(user,conversation.Id);
     object[] offered=settings.LocalToolsEnabled&&!vision?tools.Offered(user.Text,pending!=null):null;

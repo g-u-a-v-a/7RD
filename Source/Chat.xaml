@@ -6,6 +6,32 @@
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border x:Name="B" Background="{TemplateBinding Background}" CornerRadius="9" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Opacity" Value="0.8"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter TargetName="B" Property="Opacity" Value="0.4"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style TargetType="TextBox"><Setter Property="Foreground" Value="#F5F0EA"/><Setter Property="Background" Value="#1B1E33"/><Setter Property="BorderBrush" Value="#57516B"/><Setter Property="Padding" Value="10"/><Setter Property="CaretBrush" Value="#F1D8A8"/><Setter Property="SelectionBrush" Value="#61567B"/></Style>
+  <DataTemplate x:Key="RoomRow">
+   <Border x:Name="Badge" Background="#20243A" Padding="12,7" CornerRadius="6" MaxWidth="420" ToolTip="{Binding Label}">
+    <StackPanel>
+     <DockPanel>
+      <TextBlock DockPanel.Dock="Right" Text="{Binding ShortId}" Foreground="#A9ABC2" FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0"/>
+      <TextBlock x:Name="Label" Text="{Binding Label}" Foreground="#F5F0EA" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+     </DockPanel>
+     <TextBlock x:Name="Detail" Text="{Binding Detail}" Foreground="#C1C4D6" FontSize="12" Margin="0,3,0,0"/>
+    </StackPanel>
+   </Border>
+   <DataTemplate.Triggers>
+    <DataTrigger Binding="{Binding IsMain}" Value="True">
+     <Setter TargetName="Label" Property="Foreground" Value="#F7DFAF"/>
+     <Setter TargetName="Label" Property="FontWeight" Value="Bold"/>
+    </DataTrigger>
+    <DataTrigger Binding="{Binding IsHighlighted, RelativeSource={RelativeSource AncestorType=ComboBoxItem}}" Value="True">
+     <Setter TargetName="Badge" Property="Background" Value="#373D59"/>
+    </DataTrigger>
+    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ComboBoxItem}}" Value="True">
+     <Setter TargetName="Badge" Property="Background" Value="#494054"/>
+     <Setter TargetName="Badge" Property="BorderBrush" Value="#F2CC87"/>
+     <Setter TargetName="Badge" Property="BorderThickness" Value="3,0,0,0"/>
+     <Setter TargetName="Badge" Property="Padding" Value="9,7,12,7"/>
+    </DataTrigger>
+   </DataTemplate.Triggers>
+  </DataTemplate>
  </Window.Resources>
  <Border Background="#14172A" CornerRadius="20" BorderBrush="#806B50" BorderThickness="1">
   <Grid Margin="20,16,20,18">
@@ -21,7 +47,56 @@
     <DockPanel><Button x:Name="DiaryQuestionButton" Content="這次參考日記" DockPanel.Dock="Right" Margin="8,0,0,0" Padding="8,5" FontSize="11" VerticalAlignment="Center"/><Button x:Name="ReconnectButton" Content="重新連線" DockPanel.Dock="Right" Margin="8,0,0,0" Padding="8,5" FontSize="11" VerticalAlignment="Center"/><TextBlock x:Name="ConnectionText" Text="正在準備本機模型…" Foreground="#E5CD9F" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"/></DockPanel>
    </Border>
    <Grid Grid.Row="2" Margin="0,0,0,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <ComboBox x:Name="Sessions" Height="32" VerticalContentAlignment="Center" DisplayMemberPath="Title"/>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <ComboBox x:Name="Sessions" MinHeight="36" SelectedValuePath="Chat" TextSearch.TextPath="Label"
+              ItemTemplate="{StaticResource RoomRow}" MaxDropDownHeight="360">
+     <ComboBox.ItemContainerStyle>
+      <Style TargetType="ComboBoxItem">
+       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem">
+        <ContentPresenter Margin="0,1" HorizontalAlignment="Stretch"/>
+       </ControlTemplate></Setter.Value></Setter>
+      </Style>
+     </ComboBox.ItemContainerStyle>
+     <ComboBox.Template><ControlTemplate TargetType="ComboBox">
+      <Grid x:Name="Picker">
+       <ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+        <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
+         <Border x:Name="Frame" Background="#24283F" BorderBrush="#57516B" BorderThickness="1" CornerRadius="7">
+          <Path Data="M0,0 L5,5 L10,0" Stroke="#F7DFAF" StrokeThickness="1.5" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0"/>
+         </Border>
+         <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="#E5CD9F"/></Trigger></ControlTemplate.Triggers>
+        </ControlTemplate></ToggleButton.Template>
+       </ToggleButton>
+       <TextBlock x:Name="Current" Text="{Binding SelectedItem.Label, RelativeSource={RelativeSource TemplatedParent}}" Foreground="#F5F0EA"
+                  IsHitTestVisible="False" VerticalAlignment="Center" Margin="12,0,32,0" TextTrimming="CharacterEllipsis"/>
+       <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False">
+        <Border Background="#171A2D" Padding="4" CornerRadius="9" BorderBrush="#806B50" BorderThickness="1"
+                MinWidth="{Binding ActualWidth, ElementName=Picker}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
+         <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" CanContentScroll="True">
+          <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+         </ScrollViewer>
+        </Border>
+       </Popup>
+      </Grid>
+      <ControlTemplate.Triggers>
+       <DataTrigger Binding="{Binding SelectedItem.IsMain, RelativeSource={RelativeSource Self}}" Value="True">
+        <Setter TargetName="Current" Property="Foreground" Value="#F7DFAF"/>
+        <Setter TargetName="Current" Property="FontWeight" Value="Bold"/>
+       </DataTrigger>
+       <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Current" Property="TextDecorations" Value="Underline"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Picker" Property="Opacity" Value="0.55"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate></ComboBox.Template>
+    </ComboBox>
+    <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="0,6,0,0" x:Name="RoomControls">
+     <TextBlock x:Name="RoomStatus" VerticalAlignment="Center" FontSize="12" Foreground="#E5CD9F"/>
+     <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
+      <Button x:Name="RenameRoom" Content="改名" Padding="8,4" ToolTip="輸入副室名稱，按 Enter 儲存"/>
+      <Button x:Name="ArchiveRoom" Content="封存" Padding="8,4" Margin="5,0"/>
+      <Button x:Name="RestoreRoom" Content="取消封存" Padding="8,4"/>
+     </StackPanel>
+     <TextBox x:Name="RoomName" Padding="5,3" MaxLength="128" Visibility="Collapsed" ToolTip="Enter 儲存，Esc 取消"/>
+    </Grid>
     <StackPanel Grid.Column="1" Orientation="Horizontal"><Button x:Name="TasksButton" Content="任務" Margin="6,0,0,0" Padding="9,6"/><Button x:Name="NewButton" Content="＋ 新對話" Margin="6,0,0,0" Padding="9,6"/></StackPanel>
    </Grid>
    <ScrollViewer x:Name="MessagesScroll" Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0"><StackPanel x:Name="Messages"/></ScrollViewer>

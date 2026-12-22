@@ -8,6 +8,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using WhaleDesk;
+using System.Windows.Controls;
+using System.Windows.Media.Imaging;
 
 partial class ChatIsolation {
  const string A="ROOM-ALPHA", B="ROOM-BETA", Manual="MANUAL-OAK", Raw="DIARY-RAW", Ref="REF-PLUM",
@@ -114,9 +116,122 @@ partial class ChatIsolation {
   d.Append(DM,DM);d.Command("!忘記",true);
   Check(d.Turns.Count==0&&d.Notes.Count==0,"T10 forget both");
  }
+ static Conversation EmptyRoom(int minute){
+  var chat=new Conversation();
+  Storage.Save(chat);
+  File.SetCreationTime(Path.Combine(Storage.Root,"Chats",chat.Id+".json"),new DateTime(2026,12,23,2,minute,0));
+  return chat;
+ }
+ static System.Windows.Window PickerWindow(){
+  using(var file=File.OpenRead(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Chat.xaml")))
+   return (System.Windows.Window)System.Windows.Markup.XamlReader.Load(file);
+ }
+ static void RoomPreview(bool capture){
+  Init();
+  var a=EmptyRoom(33);
+  EmptyRoom(41);
+  var topic=EmptyRoom(17);
+  topic.Title="週末行程";
+  topic.Messages.Add(new Message{Text=A});
+
+  Storage.Save(topic);
+  var rooms=new DesktopSessions();
+  var win=PickerWindow();
+  var combo=(ComboBox)win.FindName("Sessions");
+  rooms.Bind(win,rooms.Chats.Single(c=>c.Id==a.Id));
+  var background=rooms.Chats.Single(c=>c.Id==topic.Id);
+  background.Messages.Add(new Message{Text=B});
+  combo.SelectionChanged+=(s,e)=>rooms.Controls(win,(Conversation)combo.SelectedValue);
+  ((Button)win.FindName("HideButton")).Click+=(s,e)=>win.Close();
+  ((TextBlock)win.FindName("ConnectionText")).Text="合成資料 · 僅供切室預覽";
+  win.ContentRendered+=(s,e)=>{
+   combo.Focus();
+   combo.IsDropDownOpen=true;
+   if(!capture)return;
+   win.Dispatcher.BeginInvoke(new Action(()=>{
+    Check(combo.Items.Cast<DesktopSessions.Row>().Single(r=>r.Chat==background).Detail.StartsWith("2 則"),"picker refresh after background message");
+    var popup=(System.Windows.Controls.Primitives.Popup)combo.Template.FindName("PART_Popup",combo);
+    var panel=(System.Windows.FrameworkElement)popup.Child;
+    panel.UpdateLayout();
+    var bitmap=new RenderTargetBitmap((int)Math.Ceiling(panel.ActualWidth),(int)Math.Ceiling(panel.ActualHeight),96,96,System.Windows.Media.PixelFormats.Pbgra32);
+    bitmap.Render(panel);
+    var png=new PngBitmapEncoder();
+    png.Frames.Add(BitmapFrame.Create(bitmap));
+    using(var output=File.Create(Path.Combine(SecureFiles.Home,"rooms.png")))png.Save(output);
+    Console.WriteLine(SecureFiles.Home);
+    win.Close();
+   }),System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+  };
+  win.ShowDialog();
+ }
+ static void DesktopPicker(){
+  Init();
+  var rooms=new DesktopSessions();
+  Check(rooms.Main.IsMain && new DesktopSessions().Chats.Count==1 && !Storage.LoadChats().Any(),"picker startup creates no files");
+  var side=new Conversation{Title="主聊天室"};
+  Storage.Save(side);
+  string before=Tree();
+  rooms=new DesktopSessions();
+  Check(Tree()==before && rooms.Chats.Count==2 && rooms.Main.Id==Guid.Empty.ToString("N"),"picker leaves legacy IDs and files intact");
+  rooms.Main.Messages.Add(new Message{Text=A});
+  Storage.Save(rooms.Main);
+  Storage.Save(new Conversation());
+  rooms=new DesktopSessions();
+  side=rooms.Chats.Single(c=>c.Id==side.Id);
+  Check(rooms.Main.Messages.Count==1 && rooms.Chats.Count==3 && rooms.Rows(false).First().IsMain,"picker persisted main pinned ahead of newer chats");
+  var win=PickerWindow();
+  var combo=(System.Windows.Controls.ComboBox)win.FindName("Sessions");
+  var rename=(System.Windows.Controls.Button)win.FindName("RenameRoom");
+  var archive=(System.Windows.Controls.Button)win.FindName("ArchiveRoom");
+  rooms.Bind(win,rooms.Main);
+  var row=(DesktopSessions.Row)combo.SelectedItem;
+  Check(combo.SelectedIndex==0 && row.Label.StartsWith("主聊天室") && row.IsMain,"picker selected main label");
+  var presenter=new System.Windows.Controls.ContentPresenter{ContentTemplate=combo.ItemTemplate,Content=row};
+  presenter.Measure(new System.Windows.Size(250,48));
+  var badge=(System.Windows.Controls.Border)System.Windows.Media.VisualTreeHelper.GetChild(presenter,0);
+  Check(((TextBlock)combo.ItemTemplate.FindName("Label",presenter)).Text=="主聊天室  ·  固定" && badge.Background!=null,"picker XAML binds badge text");
+  Check(((TextBlock)combo.ItemTemplate.FindName("Detail",presenter)).Text.StartsWith("1 則") && !row.Detail.Contains(A),"picker count without message preview");
+  Check(!rename.IsEnabled && !archive.IsEnabled && ((System.Windows.Controls.TextBlock)win.FindName("RoomStatus")).Text.Contains("不可改名或封存"),"picker restricted controls");
+  int denied=0;
+  try{rooms.Rename(rooms.Main,A);}catch(InvalidOperationException){denied++;}
+  try{rooms.Archive(rooms.Main,true);}catch(InvalidOperationException){denied++;}
+  Check(denied==2,"picker main immutable");
+  rooms.Bind(win,side);
+  Check(combo.SelectedValue==side && rename.IsEnabled && archive.IsEnabled && ((DesktopSessions.Row)combo.SelectedItem).Label.StartsWith("副室"),"picker duplicate title remains editable side");
+  string path=Path.Combine(Storage.Root,"Chats",side.Id+".json"),hash=SecureFiles.HashFile(path);
+  rooms.Rename(side,B);
+  rooms.Archive(side,true);
+  rooms=new DesktopSessions();
+  rooms.Bind(win,rooms.Main);
+  side=rooms.Rows(true).Single().Chat;
+  Check(rooms.Name(side)==B && combo.Items.Count==2 && ((System.Windows.Controls.Button)win.FindName("RestoreRoom")).IsEnabled,"picker persisted rename and archive");
+  Check(rooms.Rows(true).Single().Detail.StartsWith("已封存  ·  空白"),"picker archive status and empty state");
+  rooms.Archive(side,false);
+  Check(rooms.Rows(false).Count()==3 && !rooms.Rows(true).Any() && SecureFiles.HashFile(path)==hash,"picker restore preserves original chat");
+  string mainPath=Path.Combine(Storage.Root,"Chats",rooms.Main.Id+".json");
+  File.WriteAllText(mainPath,"{");
+  rooms=new DesktopSessions();
+  Check(rooms.Main==null && rooms.Chats.Count==2 && File.ReadAllText(mainPath)=="{","picker damaged main preserved without promotion");
+  Storage.Warning="";
+  Init();
+  var first=EmptyRoom(33);
+  var second=EmptyRoom(41);
+  rooms=new DesktopSessions();
+  rooms.Bind(win,rooms.Main);
+  combo.SelectedValue=rooms.Chats.Single(c=>c.Id==first.Id);
+  var one=(DesktopSessions.Row)combo.SelectedItem;
+  combo.SelectedValue=rooms.Chats.Single(c=>c.Id==second.Id);
+  var two=(DesktopSessions.Row)combo.SelectedItem;
+  Check(one.Label==two.Label && one.Label.Contains("新的對話") && one.Detail.Contains("空白  ·  建檔 2026/12/23 02:33") && two.Detail.Contains("02:41"),"picker same title differentiated by creation time");
+  Check(one.Chat.Id==first.Id && two.Chat.Id==second.Id && combo.SelectedValue==two.Chat,"picker selection follows same-title chat identity");
+  combo.SelectedIndex=0;
+  Check(combo.SelectedValue==rooms.Main && rooms.Rows(false).First().Detail=="空白  ·  尚未開始","picker returns to unsaved fixed main");
+  win.Close();
+ }
   [STAThread] static void Main(string[] args){
+  if(args.Contains("--rooms")){RoomPreview(args.Contains("--capture"));return;}
   if(args.Contains("--preview")){Preview();return;}
-  Init();Seed();PrivateTest();Backup();Legacy();DiscordBaseline();S1();
+  DesktopPicker();Init();Seed();PrivateTest();Backup();Legacy();DiscordBaseline();S1();
   Console.WriteLine("PASS_COUNT="+passed);
  }
 }
