@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Xml.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -14,10 +15,25 @@ namespace WhaleDesk {
  public partial class ChatWindow {
   internal ChatWindow(Window synthetic){
    Window=synthetic;
-   Window.Title="02b 隔離預覽 · 7RD // SUNDAY";
+   Window.Title="02b 左側欄修訂版 · 隔離預覽 · 7RD // SUNDAY";
    BindShell();
+   // Block native TextBox paste (including Ctrl+V) in the synthetic window.
+   CommandManager.AddPreviewCanExecuteHandler(Window,(s,e)=>{
+    if(e.Command==ApplicationCommands.Paste){e.CanExecute=false;e.Handled=true;}
+   });
+   CommandManager.AddPreviewExecutedHandler(Window,(s,e)=>{
+    if(e.Command==ApplicationCommands.Paste)e.Handled=true;
+   });
    Find<Button>("HideButton").Click+=delegate{Window.Close();};
-   foreach(string id in new[]{"ToolsButton","SettingsButton","TasksButton","DiaryQuestionButton","RecallButton","ImageButton","PasteImageButton"}){
+   toolsButton.Click+=delegate{RoomNotice("隔離預覽 · 未執行真實工具。");};
+   Find<Button>("PasteImageButton").Click+=delegate{
+    try{
+     SyntheticImage();
+     if(draftImage!=null)RoomNotice("隔離預覽 · 已加入合成截圖，未讀取剪貼簿。");
+    }catch(Exception ex){RoomNotice("合成截圖未加入："+ex.Message);}
+   };
+   Find<Button>("RemoveImageButton").Click+=delegate{draftImage=null;RefreshImageDraft();};
+   foreach(string id in new[]{"SettingsButton","TasksButton","DiaryQuestionButton","RecallButton","ImageButton"}){
     Find<Button>(id).Click+=delegate{Notice("隔離預覽僅展示聊天外框，不會開啟其他功能。");};
    }
    stop.Click+=delegate{Simulate("停止");};
@@ -32,7 +48,11 @@ namespace WhaleDesk {
   }
   internal void SyntheticImage(){
    using(var bytes=new MemoryStream())
-   using(var bitmap=new System.Drawing.Bitmap(8,8)){
+   using(var bitmap=new System.Drawing.Bitmap(64,40)){
+    using(var g=System.Drawing.Graphics.FromImage(bitmap)){
+     g.Clear(System.Drawing.Color.MidnightBlue);
+     g.FillEllipse(System.Drawing.Brushes.Gold,20,8,24,24);
+    }
     bitmap.Save(bytes,System.Drawing.Imaging.ImageFormat.Png);
     draftImage=VisionStore.Import(bytes.ToArray(),"fixture.png").Id;
     RefreshImageDraft();
@@ -69,7 +89,7 @@ namespace WhaleDesk {
    busy=state=="連線中"||state=="回覆中";
    connectionFailed=state=="失敗";
    ready=state!="離線"&&state!="連線中"&&!connectionFailed;
-   connection.Text="02b 隔離預覽 · "+state;
+   connection.Text="02b 左側欄修訂版 · 隔離預覽 · "+state;
    BusyControls(busy);
    switch(state){
     case "離線":Notice("模型尚未就緒，請按「重新連線」。");break;
@@ -95,7 +115,7 @@ namespace WhaleDesk {
   }
   static Window Panel(){
    var body=new StackPanel{Margin=new Thickness(12)};
-   var controls=new Window{Owner=win,Title="02b 隔離預覽 · 情境",Width=270,SizeToContent=SizeToContent.Height,
+   var controls=new Window{Owner=win,Title="02b 左側欄修訂版 · 隔離預覽 · 情境",Width=270,SizeToContent=SizeToContent.Height,
     WindowStartupLocation=WindowStartupLocation.Manual,Left=Math.Max(0,win.Left-280),Top=win.Top,
     Background=(Brush)win.FindResource("Canvas"),Content=body};
    foreach(var key in win.Resources.Keys.OfType<string>())if(win.Resources[key] is Brush)controls.Resources[key]=win.Resources[key];
@@ -133,6 +153,14 @@ namespace WhaleDesk {
    var e=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(box),0,key){RoutedEvent=Keyboard.PreviewKeyDownEvent};
    box.RaiseEvent(e);win.UpdateLayout();
   }
+  static void OpenDrawer(){
+   Click("SidebarToggle");
+   // Let the 150 ms WPF transition finish before checking physical hit targets.
+   var frame=new DispatcherFrame();
+   var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(220)};
+   timer.Tick+=delegate{timer.Stop();frame.Continue=false;};
+   timer.Start();Dispatcher.PushFrame(frame);
+  }
   static bool Inside(FrameworkElement item){
    var p=item.TranslatePoint(new Point(),win);
    return item.IsVisible&&item.ActualWidth>0&&item.ActualHeight>0&&p.X>=0&&p.Y>=0&&p.X+item.ActualWidth<=win.ActualWidth+1&&p.Y+item.ActualHeight<=win.ActualHeight+1;
@@ -158,7 +186,7 @@ namespace WhaleDesk {
    var archive=Get<MenuItem>("ArchiveRoom");
    var rename=Get<MenuItem>("RenameRoom");
    var home=Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory);
-   Check(win.IsVisible&&win.Title.Contains("02b 隔離預覽")&&win.Width==490&&win.Height==700,"visible default window");
+   Check(win.IsVisible&&win.Title.Contains("02b 左側欄修訂版 · 隔離預覽")&&win.Width==490&&win.Height==700,"visible default window");
    Check(Storage.Root.StartsWith(home+"fixture-")&&SecureFiles.Home==Path.GetDirectoryName(Storage.Root),"synthetic roots");
    Check(new[]{"Header","Messages","MessagesScroll","ConnectionText","ProgressText","Input","RoomControls","TasksButton","ToolsButton","SettingsButton","PasteImageButton","DiaryQuestionButton","ImageDraft","StopButton","SendButton"}.All(id=>win.FindName(id)!=null),"named controls");
    Check(Get<Button>("RecallButton").Content.ToString()=="本室記憶","recall entry");
@@ -175,15 +203,21 @@ namespace WhaleDesk {
    Check(bar.IsVisible&&Get<Border>("Shade").IsVisible&&bar.HorizontalAlignment==HorizontalAlignment.Left,"left drawer");
    Open(rows[0]);Check(!rename.IsEnabled&&!archive.IsVisible,"protected menu");
    KeyPress(menu,Key.Escape);Check(!menu.IsOpen&&Row(rows[0],0).IsKeyboardFocused,"menu escape returns focus");
-   Click("ChangeSide");Click("DrawerClose");
-   Check(Grid.GetColumn(Get<Button>("SidebarToggle"))==3&&!Get<Border>("Shade").IsVisible&&((TranslateTransform)bar.RenderTransform).GetAnimationBaseValue(TranslateTransform.XProperty).Equals(248d),"right drawer retracts");
+   Click("DrawerClose");
+   Check(Grid.GetColumn(Get<Button>("SidebarToggle"))==0&&!Get<Border>("Shade").IsVisible&&((TranslateTransform)bar.RenderTransform).GetAnimationBaseValue(TranslateTransform.XProperty).Equals(-248d),"left drawer retracts");
    Click("SidebarToggle");
-   Check(bar.HorizontalAlignment==HorizontalAlignment.Right&&Get<Border>("Shade").IsVisible,"right drawer");
+   var xaml=XDocument.Load(Path.Combine(home,"Chat.xaml"));
+   Check(win.FindName("ChangeSide")==null&&!xaml.Descendants().Attributes("Content").Any(a=>a.Value=="移到左側"||a.Value=="移到右側"),"no side switch");
+   var tools=Get<Button>("ToolsButton");
+   var paste=Get<Button>("PasteImageButton");
+   foreach(var entry in new[]{tools,paste}){
+    Check(bar.IsAncestorOf(entry)&&xaml.Descendants().Attributes("Content").Count(a=>a.Value==(string)entry.Content)==1,"sidebar only "+entry.Name);
+   }
    search.Text="週末";Check(list.Items.Count==2,"search name");
    search.Text="找不到";Check(list.Items.Count==0&&Get<TextBlock>("EmptyRooms").Text.Length>0,"search empty");
    search.Text=pair[1].ShortId;
    win.Width=840;win.UpdateLayout();
-   Check(Inside(bar)&&bar.ActualWidth==248&&bar.HorizontalAlignment==HorizontalAlignment.Right&&!Get<Border>("Shade").IsVisible&&list.Items.Count==1&&list.Items[0]==pair[1],"right rail at 840 and code filter");
+   Check(Inside(bar)&&bar.ActualWidth==248&&bar.HorizontalAlignment==HorizontalAlignment.Left&&!Get<Border>("Shade").IsVisible&&list.Items.Count==1&&list.Items[0]==pair[1],"left rail at 840 and code filter");
    var transcript=Get<ScrollViewer>("MessagesScroll");
    Get<StackPanel>("Messages").Children.Add(new Border{Height=1200});
    input.Text="跨界測試";search.Focus();
@@ -195,7 +229,6 @@ namespace WhaleDesk {
    Check(!Get<Border>("Shade").IsVisible&&Get<Button>("SidebarToggle").IsKeyboardFocused,"drawer escape returns to toggle");
    Click("SidebarToggle");
    win.Width=940;win.UpdateLayout();
-   Click("ChangeSide");
    Check(transcript.VerticalOffset==123&&result.Text==feedback&&picker.SelectedIndex==0&&input.Text=="跨界測試"&&search.Text==pair[1].ShortId,"scroll and feedback survive layout changes");
    Check(bar.HorizontalAlignment==HorizontalAlignment.Left&&Inside(bar)&&picker.SelectedIndex==0,"left rail");
    Click("ClearSearch");Check(list.Items.Count==5&&picker.SelectedIndex==0,"clear keeps selection");
@@ -218,7 +251,7 @@ namespace WhaleDesk {
    Click("RestoreRoom");Open(list.Items.Cast<DesktopSessions.Row>().Single(r=>r.Chat==pair[1].Chat));Click("ArchiveRoom");
    rows=picker.Items.Cast<DesktopSessions.Row>().ToArray();
    pair=rows.Where(r=>r.Chat.Title=="週末研究").ToArray();
-   input.Clear();shell.SyntheticImage();
+   input.Clear();Click("PasteImageButton");
    Check(rows[0].Summary.Contains("草稿"),"image draft badge");
    input.Text="main draft";
    foreach(var row in pair){
@@ -237,21 +270,38 @@ namespace WhaleDesk {
    win.UpdateLayout();
    var code=Get<TextBlock>("RoomCode");
    var label=Get<TextBlock>("RoomTitle");
+   Check(!ApplicationCommands.Paste.CanExecute(null,input),"preview blocks native paste");
+   Check(Get<TextBlock>("RoomStatus").Text.Contains("主室置頂"),"main protection visible in secondary room");
    Check(Inside(code)&&Inside(label)&&code.Text==longRow.ShortId&&label.TextTrimming==TextTrimming.CharacterEllipsis&&picker.ToolTip.ToString().Contains(longRow.Chat.Id),"128 character title and full identity");
    shell.Simulate("離線");win.UpdateLayout();
-   foreach(string id in new[]{"SidebarToggle","RecallButton","TasksButton","DiaryQuestionButton","ReconnectButton","ToolsButton","SettingsButton","HideButton"}){
+   foreach(string id in new[]{"SidebarToggle","RecallButton","TasksButton","DiaryQuestionButton","ReconnectButton","ImageButton","SettingsButton","HideButton"}){
     var button=Get<Button>(id);
     var point=button.TranslatePoint(new Point(button.ActualWidth/2,button.ActualHeight/2),win);
     var hit=win.InputHitTest(point) as DependencyObject;
     Check(button.IsEnabled&&hit!=null&&(hit==button||button.IsAncestorOf(hit)),"430x550 hit "+id);
    }
    Check(!Get<Border>("Shade").IsVisible,"chat unobstructed");
-   Check(new[]{"SendButton","StopButton","Input","SidebarToggle","RecallButton","TasksButton","DiaryQuestionButton","ReconnectButton","ToolsButton","SettingsButton","HideButton","MessagesScroll","ResultScroll"}.All(id=>Inside(Get<FrameworkElement>(id))),"430x550 layout");
+   Check(new[]{"SendButton","StopButton","Input","SidebarToggle","RecallButton","TasksButton","DiaryQuestionButton","ReconnectButton","ImageButton","SettingsButton","HideButton","MessagesScroll","ResultScroll"}.All(id=>Inside(Get<FrameworkElement>(id))),"430x550 layout");
    result.Text=new string('測',500);win.UpdateLayout();
    Check(Get<ScrollViewer>("MessagesScroll").ActualHeight>50&&Get<ScrollViewer>("ResultScroll").ScrollableHeight>0,"bounded feedback and transcript");
    shell.PreviewSend();
    Check(input.Text.Length==900&&result.Text.Contains("重新連線")&&!Get<Button>("SendButton").IsEnabled,"offline draft retained");
    shell.Simulate("就緒");
+   OpenDrawer();
+   foreach(var entry in new[]{tools,paste,restore}){
+    var center=entry.TranslatePoint(new Point(entry.ActualWidth/2,entry.ActualHeight/2),win);
+    var hit=win.InputHitTest(center) as DependencyObject;
+    Check(Inside(entry)&&hit!=null&&(entry==hit||entry.IsAncestorOf(hit))&&entry.Focus(),"430x550 drawer hit and focus "+entry.Name);
+   }
+   Click("ToolsButton");
+   Check(!Get<Border>("Shade").IsVisible&&result.Text.Contains("未執行真實工具"),"isolated tools closes drawer");
+   OpenDrawer();Click("PasteImageButton");
+   Check(!Get<Border>("Shade").IsVisible&&input.IsKeyboardFocused&&input.Text.Length==900&&picker.SelectedValue==longRow.Chat&&
+    Inside(Get<StackPanel>("ImageDraft"))&&result.Text.Contains("合成截圖"),"drawer paste retains current draft and focuses input");
+   shell.Notice("背景更新");win.UpdateLayout();
+   Check(Get<TextBlock>("RoomFeedback").Text.Contains("合成截圖"),"persistent synthetic paste result");
+   Click("RemoveImageButton");
+   Check(!Get<StackPanel>("ImageDraft").IsVisible,"remove synthetic image");
    Click("SidebarToggle");
    picker.Visibility=Visibility.Visible;win.UpdateLayout();
    win.Dispatcher.Invoke(new Action(()=>{}),DispatcherPriority.ApplicationIdle);
@@ -287,7 +337,7 @@ namespace WhaleDesk {
     shell.Simulate(state);win.UpdateLayout();
     bool running=state=="連線中"||state=="回覆中";
     Check(Get<Button>("ReconnectButton").IsVisible==(state=="離線"||state=="失敗"),"reconnect "+state);
-    Check(picker.IsEnabled!=running&&Get<Button>("StopButton").IsEnabled==running&&result.Text.Length>0,"state "+state);
+    Check(tools.IsEnabled!=running&&paste.IsEnabled!=running&&picker.IsEnabled!=running&&Get<Button>("StopButton").IsEnabled==running&&result.Text.Length>0,"state "+state);
    }
    shell.Scenario("無副室");Check(picker.Items.Count==1&&!restore.IsEnabled,"no side rooms");
    shell.Scenario("主室異常");Check(picker.Visibility==Visibility.Visible&&!archive.IsEnabled&&Get<TextBlock>("RoomStatus").Text.Contains("異常"),"missing main protected");
@@ -315,7 +365,7 @@ namespace WhaleDesk {
      Dispatcher.Run();
     }else{
      var controls=Panel();
-     Check(controls.IsVisible&&controls.Title.Contains("02b 隔離預覽"),"scenario controls open");
+     Check(controls.IsVisible&&controls.Title.Contains("02b 左側欄修訂版 · 隔離預覽"),"scenario controls open");
      var buttons=((StackPanel)controls.Content).Children.OfType<WrapPanel>().SelectMany(p=>p.Children.OfType<Button>()).ToArray();
      Check(buttons.Length==14,"all scenario buttons");
      buttons.Single(b=>(string)b.Content=="離線").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

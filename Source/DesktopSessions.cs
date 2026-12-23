@@ -155,8 +155,8 @@ namespace WhaleDesk {
    // A background refresh must never retarget an open menu.
    if(!menu.IsOpen)ConfigureMenu(menu,current);
    ((Button)window.FindName("RestoreRoom")).IsEnabled=Chats.Any(Archived);
-   ((TextBlock)window.FindName("RoomStatus")).Text=Main==null?"主室異常 · 已停用":ReadOnly?"房間管理唯讀":
-    current.IsMain?"置頂 · 不可改名或封存":"副室 · "+current.Id.Substring(0,8);
+   ((TextBlock)window.FindName("RoomStatus")).Text=Main==null?"主室異常 · 已停用":
+    (ReadOnly?"房間管理唯讀\n":"")+"主室置頂 · 不可改名或封存";
   }
   internal void ConfigureMenu(ContextMenu menu,Conversation current){
    var rename=(MenuItem)menu.Items[0];
@@ -245,7 +245,7 @@ namespace WhaleDesk {
    RefreshSessions();
   }
   DesktopSessions.Row[] archivedRows;
-  bool rightSide,drawer,wide,archivedView;
+  bool drawer,wide,archivedView;
   Conversation editing;
   Button origin;
   ItemsControl list;
@@ -257,15 +257,11 @@ namespace WhaleDesk {
    var toggle=Find<Button>("SidebarToggle");
    var body=Find<Grid>("ChatBody");
    var move=(TranslateTransform)bar.RenderTransform;
-   double edge=rightSide?bar.Width:-bar.Width;
+   double edge=-bar.Width;
    double from=bar.IsVisible?move.X:edge;
    move.BeginAnimation(TranslateTransform.XProperty,null);
-   bar.HorizontalAlignment=rightSide?HorizontalAlignment.Right:HorizontalAlignment.Left;
-   Find<Button>("ChangeSide").Content=rightSide?"移到左側":"移到右側";
-   Grid.SetColumn(toggle,rightSide?3:0);
-   toggle.Margin=new Thickness(rightSide?6:0,0,0,0);
    toggle.Visibility=Find<Button>("DrawerClose").Visibility=ShowIf(!wide);
-   body.Margin=new Thickness(16+(wide&&!rightSide?bar.Width:0),12,16+(wide&&rightSide?bar.Width:0),16);
+   body.Margin=new Thickness(16+(wide?bar.Width:0),12,16,16);
    Find<Border>("Shade").Visibility=ShowIf(drawer);
    KeyboardNavigation.SetTabNavigation(bar,drawer?KeyboardNavigationMode.Cycle:KeyboardNavigationMode.Continue);
    KeyboardNavigation.SetTabNavigation(body,drawer?KeyboardNavigationMode.None:KeyboardNavigationMode.Continue);
@@ -351,7 +347,6 @@ namespace WhaleDesk {
    Find<Button>("SidebarToggle").Click+=delegate{SetDrawer(true);};
    Find<Button>("DrawerClose").Click+=delegate{SetDrawer(false);};
    Find<Border>("Shade").MouseLeftButtonDown+=(s,e)=>{e.Handled=true;SetDrawer(false);};
-   Find<Button>("ChangeSide").Click+=delegate{rightSide=!rightSide;LayoutSidebar(false);};
    search.TextChanged+=delegate{FilterRooms();};
    Find<Button>("ClearSearch").Click+=delegate{search.Clear();search.Focus();};
    Find<Button>("RestoreRoom").Click+=delegate{archivedView=!archivedView;FilterRooms();};
