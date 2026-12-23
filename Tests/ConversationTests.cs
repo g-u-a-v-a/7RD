@@ -140,6 +140,20 @@ class ConversationTests {
    Check("P0 binding trace",log.Contains("source_bound")&&log.Contains("source_unknown")&&log.Contains("source_unbound")&&
     !log.Contains(profile.ChatId)&&!log.Contains(source));
   }
+  using(var l=Lab()){
+   l.Enable();var c=l.Service;
+   Check("greeting default",!c.Greeting);
+   c.Configure(true,true,false,false,false,true);
+   l.Advance(359);Check("before six hours",l.Clock.Last.Stage==ClockStage.Empty);
+   l.Advance(1);Check("return buffer",l.Clock.Last.Stage==ClockStage.Empty);
+   for(int n=0;n<3;n++)l.Advance(1);
+   l.Poll();Wait(()=>c.Gate.Pending!=null);
+   Check("neutral review only",c.Gate.Displayed==null&&l.captured==null&&l.Clock.Last.Attempts==1);
+   c.Interacted();c.Tick();
+   Check("chat revokes",c.Gate.Pending==null);
+   l.Advance(360);for(int n=0;n<4;n++)l.Advance(1);
+   Check("once daily",l.Clock.Last.Stage==ClockStage.Empty);
+  }
   Stored();Replay();
   System.Threading.Tasks.Task.Run(()=>Http()).GetAwaiter().GetResult();
   using(var l=Lab()){

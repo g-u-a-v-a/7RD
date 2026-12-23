@@ -133,6 +133,7 @@ namespace WhaleDesk {
    }
   }
   void SessionChanged(object sender,Microsoft.Win32.SessionSwitchEventArgs e){
+   if(Conversation!=null)Conversation.Returned();
    if(e.Reason==Microsoft.Win32.SessionSwitchReason.SessionLock||e.Reason==Microsoft.Win32.SessionSwitchReason.SessionLogoff||
       e.Reason==Microsoft.Win32.SessionSwitchReason.RemoteDisconnect||e.Reason==Microsoft.Win32.SessionSwitchReason.ConsoleDisconnect)
     Speech.Revoke();
@@ -147,6 +148,7 @@ namespace WhaleDesk {
     }
     if(Proactive!=null)Proactive.Recover(false);
    }else if(e.Mode==Microsoft.Win32.PowerModes.Resume){
+    if(Conversation!=null)Conversation.Returned();
     if(Proactive!=null)Proactive.Recover(true);
     lock(gate)suspended=false;
     Reset(true);

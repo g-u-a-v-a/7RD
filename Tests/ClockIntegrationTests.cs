@@ -12,11 +12,12 @@ using WhaleDesk;
 internal static class ClockIntegrationTests {
  sealed class Fake:IDiaryProbe {
   public int Samples,Hardware,Reads;
-  public double Load=12;
+  public double Load=12,Idle=11;
+  public double[] Cpu;
   public Action During;
   public bool Chat;
-  public DiaryActivity Activity(){Reads++;return new DiaryActivity{IdleMinutes=11,FullScreen=false,Chat=Chat};}
-  public DiaryResources Resources(CancellationToken ct){Hardware++;return ClockLab.Idle().Resources;}
+  public DiaryActivity Activity(){Reads++;return new DiaryActivity{IdleMinutes=Idle,FullScreen=false,Chat=Chat};}
+  public DiaryResources Resources(CancellationToken ct){var r=ClockLab.Idle().Resources;if(Cpu!=null)r.Cpu=Cpu[Hardware];Hardware++;return r;}
   public double Gpu(CancellationToken ct){Samples++;if(During!=null)During();return Load;}
  }
  static DateTimeOffset noon=DiarySchedulePolicy.Local(DateTime.Today.AddHours(12)),now;
@@ -37,6 +38,38 @@ internal static class ClockIntegrationTests {
   c.SetEnabled(true);c.Offer(Guid.NewGuid());
   Assert(c.Last.Stage==ClockStage.Waiting,c.Last.Reason);
   return c;
+ }
+ static void LoadChecks(){
+  Action<double[],double[],double,double,string> check=(cpu,gpu,vram,game,expected)=>{
+   var f=new Fake{Idle=0,Cpu=cpu};int n=0;
+   var p=new SustainedProbe(f,ct=>{
+    var e=new DiaryGpu.Engines{Foreground=12,Vram=vram};
+    e.Add("pid_12_luid_0_engtype_3D",game);
+    e.Add("pid_22_luid_1_engtype_3D",gpu[n++]);
+    return e;
+   });
+   var d=new IdleDecision();
+   var round=new RoundProbe(p);
+   IdlePolicy.Evaluate(d,new IdleState(),noon,round,CancellationToken.None,InputPolicy.Proactive);
+   Assert(d.Ready==(expected=="可執行")&&d.Reason.Contains(expected),expected+" / "+d.Reason);
+   Console.WriteLine("PASS load "+expected);
+  };
+  var light=new[]{9d,98,15};
+  check(light,light,45,8,"可執行");
+  check(light,new[]{80d,20,85},45,8,"GPU 忙線");
+  check(new[]{90d,77,20},light,45,8,"CPU 忙線");
+  check(light,light,91,8,"顯示記憶體");
+  check(light,light,45,42,"視窗化遊戲");
+  check(light,light,Double.NaN,8,"偵測失敗");
+  var diary=new IdleDecision();
+  IdlePolicy.Evaluate(diary,new IdleState(),noon,new Fake{Idle=4.99},CancellationToken.None);
+  Assert(!diary.Ready&&diary.Reason.Contains("5 分鐘"),"diary idle");
+  var capacity=new System.Collections.Generic.Dictionary<string,ulong>{{"a",2147483648UL}};
+  var usage=new System.Collections.Generic.Dictionary<string,double>{{"a",1073741824}};
+  Assert(DiaryGpu.Pressure(capacity,usage)==50,"VRAM ratio");
+  usage.Clear();
+  try{DiaryGpu.Pressure(capacity,usage);throw new Exception("missing VRAM");}catch(IOException){}
+  Console.WriteLine("PASS VRAM matching and diary idle");
  }
  static void Shared(){
   var f=new Fake();
@@ -295,7 +328,7 @@ internal static class ClockIntegrationTests {
    if(args.Length==3)return Child(args[0],args[1],Guid.Parse(args[2]));
    if(args.Length==1&&args[0]=="--live"){ClockObservation.Live();return 0;}
    if(args.Length==1&&args[0]=="--preview"){Preview(true);return 0;}
-   Shared();Race();TimeChecks();Recovery();Diagnostics();Preview(false);
+   LoadChecks();Shared();Race();TimeChecks();Recovery();Diagnostics();Preview(false);
    Console.WriteLine("PASS preview construction");
    return 0;
   }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}

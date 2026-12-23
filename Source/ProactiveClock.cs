@@ -6,6 +6,8 @@ namespace WhaleDesk {
  // Only one timer callback owns this cache. Foreground signals are never cached.
  internal sealed class RoundProbe:IDiaryProbe {
   readonly IDiaryProbe source;
+  internal RoundProbe Proactive(){return source is DiaryIdleProbe?new RoundProbe(SustainedProbe.For(source)):this;}
+  internal IDiaryProbe Source {get{return source;}}
   Lazy<DiaryResources> resources;
   Lazy<double> gpu;
   internal bool ActivityRead,ResourcesRead,GpuRead;
@@ -36,6 +38,7 @@ namespace WhaleDesk {
    if(priority||failure)
     return s.Decision(new IdleDecision{Reason=failure?"摘要排程核對失敗":"每日摘要優先"},failure?15:5,false);
    var d=new IdleDecision();
+   probe=probe.Proactive();
    int delay=IdlePolicy.Evaluate(d,s.idle,s.Now,probe,token,InputPolicy.Proactive);
    token.ThrowIfCancellationRequested();
    s=s.At(time());
