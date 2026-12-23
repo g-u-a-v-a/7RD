@@ -13,7 +13,7 @@ namespace WhaleDesk {
   readonly object[] history;
   internal QuestionContext(Conversation source,Settings settings,string question){
    Question=question.Trim();
-   bool suppressed;notes=MemoryStore.Context(Question,out suppressed);
+   bool suppressed;notes=DesktopRecall.Context(source,Question,out suppressed,true);
    int background=suppressed?0:notes.Length+ExperienceMemory.Current.Context(Question,settings).Length+AppAliasStore.Context(Question).Length;
    var copy=new Conversation();
    copy.Messages.AddRange(source.Messages);

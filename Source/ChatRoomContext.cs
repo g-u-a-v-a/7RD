@@ -98,14 +98,23 @@ namespace WhaleDesk {
     }
     if (cost<=result.SummaryBudget) { result.Summary=summary; result.SummaryTokens=cost; }
    }
-   foreach (var item in reader.Memories(id)) {
+   AddMemories(result,reader.Memories(id));
+   result.RecentBudget=available-result.SummaryTokens-result.MemoryTokens;
+   return AddRecent(result,id);
+  }
+
+  internal void AddMemories(RoomContext result,IEnumerable<ContextItem> items) {
+   Guid id=result.Room;
+   foreach (var item in items) {
     if (!Allowed(item,id,true)) continue;
     int cost=Cost(item.Text);
     if (cost>result.MemoryBudget-result.MemoryTokens) continue;
     result.Memories.Add(item);
     result.MemoryTokens+=cost;
    }
-   result.RecentBudget=available-result.SummaryTokens-result.MemoryTokens;
+  }
+
+  RoomContext AddRecent(RoomContext result,Guid id) {
    int remaining=result.RecentBudget;
    var batch=store.Recent(id,ChatRoomStore.Capacity);
    bool full=false;

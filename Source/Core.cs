@@ -47,7 +47,7 @@ namespace WhaleDesk {
   public static List<object> Build(Conversation c,Settings settings=null){ChannelScope.DesktopRead();
    string taskContext=ChatTaskService.Context(c),launchContext=LaunchFlow.Context(c);string query=c.Messages.LastOrDefault(m=>m.Role=="user")==null?"":c.Messages.Last(m=>m.Role=="user").Text;
    bool suppressed;
-   string memory=MemoryStore.Context(query,out suppressed);
+   string memory=DesktopRecall.Context(c,query,out suppressed);
    string experience=suppressed?"":ExperienceMemory.Current.Context(query,settings??Storage.LoadSettings());
    string aliases=suppressed?"":AppAliasStore.Context(query);
    var selected=Recent(c,1200-memory.Length-experience.Length-aliases.Length);
@@ -91,7 +91,7 @@ namespace WhaleDesk {
   }
   public Task<ModelReply> ReplyGrounded(Settings settings,string question,List<KnowledgeHit> hits,Action<string,string> delta,CancellationToken token){return ReplyMessages(settings,KnowledgeStore.GroundedMessages(question,hits),null,delta,token,768,true);}
   public Task<ModelReply> ReplyAfterTool(Settings settings,Conversation conversation,ToolCall call,ToolOutcome outcome,object[] tools,Action<string,string> delta,CancellationToken token){
-   var before=new Conversation{Messages=conversation.Messages.Take(conversation.Messages.Count-1).ToList()};var messages=ContextBuilder.Build(before,settings);string id=String.IsNullOrEmpty(call.Id)?"local_"+Guid.NewGuid().ToString("N"):call.Id;
+   var before=new Conversation{Id=conversation.Id,Messages=conversation.Messages.Take(conversation.Messages.Count-1).ToList()};var messages=ContextBuilder.Build(before,settings);string id=String.IsNullOrEmpty(call.Id)?"local_"+Guid.NewGuid().ToString("N"):call.Id;
    messages.Add(new{role="assistant",content=(string)null,tool_calls=new[]{new{id=id,type="function",function=new{name=call.Name,arguments=call.Arguments}}}});
    messages.Add(new{role="tool",tool_call_id=id,content=SecureFiles.Clip(Storage.Json().Serialize(new{success=outcome.Success,text=outcome.Text,apps=outcome.Apps.Take(8).Select(a=>new{a.Name,a.Path}),files=outcome.Files.Take(8).Select(f=>new{f.Name,f.Path})}),2800)});
    var request=conversation.Messages.LastOrDefault(m=>m.Role=="user");var intent=request==null?null:QuickCommand.Parse(request.Text);bool required=intent!=null&&intent.Name=="open_app"&&(call.Name=="list_apps"||call.Name=="search_files");if(required){var system=Storage.Json().Deserialize<Dictionary<string,object>>(Storage.Json().Serialize(messages[0]));messages[0]=new{role="system",content=Convert.ToString(system["content"])+"\n本次只有查詢結果，尚未執行開啟。使用者要求開啟程式；請根據候選資料呼叫 open_app。不得用文字冒充執行結果。"};}return ReplyMessages(settings,messages,tools,(kind,part)=>{if(!required||kind!="text")delta(kind,part);},token,settings.Model=="qwen3.5-35b-a3b-q3"?1536:3072,false,null,required);

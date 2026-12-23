@@ -15,7 +15,7 @@ namespace WhaleDesk {
   public MemoryPanel(Window parent,AutoMemoryService memory,Settings settings):this(parent,memory,settings,null){}
   internal MemoryPanel(Window parent,AutoMemoryService memory,Settings settings,DiarySchedule schedule){owner=parent;service=memory;
    var intro=new TextBlock{Text="讓 Sunday 記得你",FontSize=21,FontWeight=FontWeights.Bold,Foreground=Brushes.White,Margin=new Thickness(0,0,0,8)};DockPanel.SetDock(intro,Dock.Top);Children.Add(intro);
-   var hint=Text("自動擷取已暫停。一般聊天可用「記住：內容」另存一筆，選取後可刪除。",0);DockPanel.SetDock(hint,Dock.Top);Children.Add(hint);
+   var hint=Text("自動擷取已暫停。「記住：內容」存入舊背景。已匯入的版本請到聊天室「記憶」確認或撤銷。",0);DockPanel.SetDock(hint,Dock.Top);Children.Add(hint);
    enabled=new CheckBox{Content="使用既有背景記憶並允許明確「記住」",Foreground=Brushes.White,Margin=new Thickness(0,10,0,8)};DockPanel.SetDock(enabled,Dock.Top);Children.Add(enabled);
    enabled.Click+=(s,e)=>Run(()=>{service.Change(()=>service.Store.SetEnabled(enabled.IsChecked==true));Refresh(true);});
    var suppress=new CheckBox{Content="聊天停止使用所有長期記憶（含筆記、操作經驗及別名背景）",IsChecked=service.Store.Snapshot().SuppressContext,Foreground=Brushes.White};
@@ -37,7 +37,7 @@ namespace WhaleDesk {
    list=new ListBox{MinHeight=65,Background=new SolidColorBrush(Color.FromRgb(241,247,247)),Padding=new Thickness(5)};
    var template=new DataTemplate();var text=new FrameworkElementFactory(typeof(TextBlock));text.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("Display"));text.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);text.SetValue(TextBlock.MarginProperty,new Thickness(3,5,3,5));template.VisualTree=text;list.ItemTemplate=template;list.HorizontalContentAlignment=HorizontalAlignment.Stretch;ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);automatic.Children.Add(list);
    list.SelectionChanged+=(s,e)=>{var f=list.SelectedItem as MemoryFact;edit.Text=f==null?"":f.Text;source.Text=f==null?"選擇一筆可查看原句與時間。":"來源：使用者原句「"+f.Quote+"」\n"+f.Updated.ToLocalTime().ToString("yyyy-MM-dd HH:mm")+(f.Edited?" · 已手動修改":"")+" · 對話 "+f.ConversationId;};
-   var manual=new DockPanel{Margin=new Thickness(10)};tabs.Items.Add(new TabItem{Header="手動補充",Content=manual});var manualHint=Text("原有的背景筆記保留在這裡。停止使用所有長期記憶時，此筆記不加入聊天；留空並儲存可清除。每次聊天合計最多帶入 600 字，手動筆記優先。",0);DockPanel.SetDock(manualHint,Dock.Top);manual.Children.Add(manualHint);
+   var manual=new DockPanel{Margin=new Thickness(10)};tabs.Items.Add(new TabItem{Header="手動補充",Content=manual});var manualHint=Text("原有的背景筆記保留在這裡。停止使用所有長期記憶時，此筆記不加入聊天；留空並儲存可清除。舊背景上限 600 字。啟用聊天室記憶後，確認版本優先，共用 450 tokens 配額。",0);DockPanel.SetDock(manualHint,Dock.Top);manual.Children.Add(manualHint);
    var notes=new TextBox{Text=MemoryNotes.Read(),AcceptsReturn=true,MaxLength=600,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(10),Margin=new Thickness(0,10,0,0)};var save=Button("儲存手動筆記",()=>{MemoryNotes.Save(notes.Text.Trim());MessageBox.Show(owner,"手動筆記已儲存。","7RD");});DockPanel.SetDock(save,Dock.Bottom);manual.Children.Add(save);manual.Children.Add(notes);
    tabs.Items.Add(new TabItem{Header="本機日記",Content=new ScrollViewer{Content=new DiaryPanel(owner,settings),VerticalScrollBarVisibility=ScrollBarVisibility.Auto}});
    if(schedule!=null&&schedule.Speech!=null)tabs.Items.Add(new TabItem{Header="發言審核",Content=new ScrollViewer{Content=new SpeechReviewPanel(schedule.Speech,schedule.Speech.Desktop),VerticalScrollBarVisibility=ScrollBarVisibility.Auto}});

@@ -10,7 +10,8 @@ using System.Diagnostics;
 namespace WhaleDesk {
  public static class MemoryNotes {
   class Note {public string Text{get;set;}}
-  public static string Read(){ChannelScope.DesktopRead();try{string p=Path.Combine(Storage.Root,"memory.json");if(!File.Exists(p))return "";var n=Storage.Json().Deserialize<Note>(File.ReadAllText(p));return n==null||n.Text==null?"":n.Text.Substring(0,Math.Min(600,n.Text.Length));}catch{return "";}}
+  public static string Read(){ChannelScope.DesktopRead();try{return ReadChecked();}catch{return "";}}
+  internal static string ReadChecked(){ChannelScope.DesktopRead();string p=Path.Combine(Storage.Root,"memory.json");if(!File.Exists(p))return "";var n=Storage.Json().Deserialize<Note>(File.ReadAllText(p));if(n==null||n.Text==null)throw new InvalidDataException();return n.Text.Substring(0,Math.Min(600,n.Text.Length));}
   public static void Save(string text){if(MemoryPolicy.Sensitive(text))throw new IOException("手動筆記不能包含敏感資料。");if(text.Length>600)throw new IOException("背景筆記最多 600 字。");Storage.Write(Path.Combine(Storage.Root,"memory.json"),new Note{Text=text});}
  }
  public class FileIndex:IDisposable {
