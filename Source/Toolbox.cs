@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.IO;
 using System.Collections.Generic;
@@ -13,7 +13,7 @@ using Forms=System.Windows.Forms;
 namespace WhaleDesk {
  public class Toolbox:Window {
   readonly Action<string> request;readonly AutoMemoryService memory;readonly LocalTools tools;readonly Settings settings;readonly Action<string,ToolOutcome> record;
-  ListBox appList,fileList,rootList,recentList;TextBox appQuery,fileQuery;TextBlock info;Button search,stop;TabControl tabs;CancellationTokenSource cancellation;bool closing;SystemMonitor monitor;
+  ListBox appList,fileList,rootList,recentList;TextBox appQuery,fileQuery;StatusText info;Button search,stop;TabControl tabs;CancellationTokenSource cancellation;bool closing;SystemMonitor monitor;
   static Brush Ink=new SolidColorBrush(Color.FromRgb(243,237,229));
   public Toolbox(Window owner,LocalTools engine,Settings config,Action<string,ToolOutcome> onResult,Message show=null,AutoMemoryService autoMemory=null,Action<string> modelRequest=null)
    :this(owner,engine,config,onResult,show,autoMemory,modelRequest,null){}
@@ -23,13 +23,48 @@ namespace WhaleDesk {
    request=modelRequest;memory=autoMemory;tools=engine;settings=config;record=onResult;Title="7RD // SUNDAY · 本機工具";Width=900;Height=780;MinWidth=700;MinHeight=620;Owner=owner;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=new SolidColorBrush(Color.FromRgb(22,25,43));Foreground=Ink;FontFamily=owner.FontFamily;FontSize=14;
    var root=new DockPanel{Margin=new Thickness(20)};Content=root;
    var header=new DockPanel{Margin=new Thickness(0,0,0,14)};DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
-   var enable=new CheckBox{Content="啟用本機工具",IsChecked=settings.LocalToolsEnabled,VerticalAlignment=VerticalAlignment.Center,Foreground=Ink};DockPanel.SetDock(enable,Dock.Right);header.Children.Add(enable);header.Children.Add(new TextBlock{Text="本機工具",FontSize=25,FontWeight=FontWeights.Bold,Foreground=Ink});
-   info=new TextBlock{Text="開程式與找檔案都在這台電腦執行。",TextWrapping=TextWrapping.Wrap,Foreground=new SolidColorBrush(Color.FromRgb(225,202,165)),Margin=new Thickness(0,12,0,0)};DockPanel.SetDock(info,Dock.Bottom);root.Children.Add(info);
+   var enable=new CheckBox{Content="啟用本機工具",IsChecked=settings.LocalToolsEnabled,VerticalAlignment=VerticalAlignment.Center,Foreground=Ink};DockPanel.SetDock(enable,Dock.Right);header.Children.Add(enable);var title=new TextBlock{Text="本機工具",FontSize=25,FontWeight=FontWeights.Bold,Foreground=Ink};
+   DockPanel.SetDock(title,Dock.Left);header.Children.Add(title);
+   info=new StatusText{Text="開程式與找檔案都在這台電腦執行。",TextWrapping=TextWrapping.Wrap,Foreground=new SolidColorBrush(Color.FromRgb(225,202,165)),Margin=new Thickness(0,12,0,0)};var status=StatusArea(info);root.Children.Add(status);
+
    tabs=new TabControl{Background=Brushes.Transparent};root.Children.Add(tabs);
    BuildApps();BuildFiles();BuildRecent();BuildRoots();BuildMemory();BuildAppAliases();BuildFileLocations();Tab("經驗").Children.Add(new ExperiencePanel(this,ExperienceMemory.Current));var monitoring=Tab("系統監控");monitor=new SystemMonitor(tools,settings);monitoring.Children.Add(monitor);AddSecureTab("權限",()=>new SafetyPanel(this));AddSecureTab("程式工作區",()=>new WorkPanel(this));AddSecureTab("備份復原",()=>new BackupPanel(this));AddSecureTab("知識庫",()=>new KnowledgePanel(this,settings));AddSecureTab("Codex 協作",()=>new CodexPanel(this,settings));AddSecureTab("任務與技能",()=>new AgentPanel(this,settings));AddSecureTab("網路研究",()=>new WebResearchPanel(this,settings));AddSecureTab("Bilibili 影片",()=>new BilibiliPanel(this,settings));AddSecureTab("檔案整理",()=>new OrganizePanel(this));AddSecureTab("無人值守",()=>new AwayPanel());AddSecureTab("Discord",()=>new ScrollViewer{Content=new DiscordPanel(settings),VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
+   header.Children.Add(Navigation(tabs));
    enable.Click+=(s,e)=>{try{settings.LocalToolsEnabled=enable.IsChecked==true;Storage.SaveSettings(settings);info.Text=settings.LocalToolsEnabled?"程式啟動與檔案開啟已開啟。":"程式啟動與檔案開啟已關閉；索引、記憶與監控仍可使用。";}catch(Exception ex){info.Text=ex.Message;}};
    Loaded+=async(s,e)=>{await LoadApps();if(show!=null&&show.Files!=null){fileList.ItemsSource=show.Files;tabs.SelectedIndex=1;info.Text=show.Text;}};
    Closing+=(s,e)=>{closing=true;if(cancellation!=null)cancellation.Cancel();monitor.DisposeCounters();};
+  }
+  internal sealed class StatusText:TextBlock {
+   internal ScrollViewer Viewer;
+   static StatusText(){
+    TextProperty.OverrideMetadata(typeof(StatusText),new FrameworkPropertyMetadata((d,e)=>{
+     var viewer=((StatusText)d).Viewer;
+     if(viewer!=null)viewer.ScrollToTop();
+    }));
+   }
+  }
+  internal static ScrollViewer StatusArea(StatusText text){
+   var viewer=new ScrollViewer{MaxHeight=92,Content=text,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+    HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+   DockPanel.SetDock(viewer,Dock.Bottom);
+   text.Viewer=viewer;
+   return viewer;
+  }
+  internal static FrameworkElement Navigation(TabControl pages){
+   var bar=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+   var label=new TextBlock{Text="切換分頁",Foreground=Ink,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,8,0)};
+   var jump=new ComboBox{Width=174,MaxDropDownHeight=300,Padding=new Thickness(6,4,6,4),
+    ItemsSource=pages.Items.Cast<TabItem>().Select(x=>Convert.ToString(x.Header)).ToArray(),
+    SelectedIndex=pages.SelectedIndex,ToolTip="選擇工具分頁，可輸入名稱的開頭快速定位"};
+   System.Windows.Automation.AutomationProperties.SetName(jump,"切換工具分頁");
+   bar.Children.Add(label);bar.Children.Add(jump);
+   jump.SelectionChanged+=(s,e)=>{
+    if(jump.SelectedIndex>=0&&pages.SelectedIndex!=jump.SelectedIndex)pages.SelectedIndex=jump.SelectedIndex;
+   };
+   pages.SelectionChanged+=(s,e)=>{
+    if(e.OriginalSource==pages&&jump.SelectedIndex!=pages.SelectedIndex)jump.SelectedIndex=pages.SelectedIndex;
+   };
+   return bar;
   }
   void AddSecureTab(string name,Func<UIElement> create){var panel=Tab(name);try{panel.Children.Add(create());}catch(Exception e){panel.Children.Add(SecurePanel.Label("此頁無法載入："+e.Message+"。原檔保留，其他頁仍可使用。"));}}
   Panel Tab(string name){var panel=new DockPanel{Margin=new Thickness(14),LastChildFill=true};tabs.Items.Add(new TabItem{Header=name,Content=panel});return panel;}
