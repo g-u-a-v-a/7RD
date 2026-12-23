@@ -166,7 +166,6 @@ namespace WhaleDesk {
  public partial class ChatWindow {
   readonly SundayRuntime runtime;
   public Window Window;Host host;TextBox input;TextBlock connection,progress;Button send,stop,newButton,settingsButton,toolsButton,reconnect;ComboBox sessions;StackPanel messages;ScrollViewer scroll;List<Conversation> chats;Conversation current;
-  void SwitchConversation(Conversation value){if(current!=value)CloseQuestion();current=value;}
   CancellationTokenSource cancellation;bool busy,selecting,initialized,ready;LocalClient client=new LocalClient();ModelStartup startup=new ModelStartup();DispatcherTimer elapsed;Stopwatch watch;string phase="";
   long lastDraft,lastChat;
   internal DiaryActivity ScheduleActivity(){
@@ -179,16 +178,15 @@ namespace WhaleDesk {
    };
   }
   public ChatWindow(Host h){host=h;using(var stream=File.OpenRead(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Source","Chat.xaml")))Window=(Window)XamlReader.Load(stream);Window.Title="7RD // SUNDAY · 本機聊天 · "+FileVersionInfo.GetVersionInfo(typeof(Entry).Assembly.Location).ProductVersion;Window.Topmost=true;
-   input=Find<TextBox>("Input");connection=Find<TextBlock>("ConnectionText");progress=Find<TextBlock>("ProgressText");send=Find<Button>("SendButton");stop=Find<Button>("StopButton");sessions=Find<ComboBox>("Sessions");messages=Find<StackPanel>("Messages");scroll=Find<ScrollViewer>("MessagesScroll");newButton=Find<Button>("NewButton");settingsButton=Find<Button>("SettingsButton");
-   Find<Grid>("Header").MouseLeftButtonDown+=(s,e)=>{if(e.OriginalSource is TextBlock||e.OriginalSource is Grid)Window.DragMove();};
+   BindShell();
    Find<Button>("HideButton").Click+=(s,e)=>Window.Hide();Window.Closing+=(s,e)=>{if(!host.Quitting){e.Cancel=true;Window.Hide();}};
    Find<Button>("DiaryQuestionButton").Click+=(s,e)=>OpenQuestion();
    Window.IsVisibleChanged+=(s,e)=>{if(!Window.IsVisible)CloseQuestion();};
    input.TextChanged+=(s,e)=>{RefreshSendButton();Interlocked.Exchange(ref lastDraft,DateTime.UtcNow.Ticks);BackgroundInference.Interrupt();};
-   send.Click+=async(s,e)=>await Send();stop.Click+=(s,e)=>Cancel();input.PreviewKeyDown+=async(s,e)=>{if(e.Key==Key.Enter&&(Keyboard.Modifiers&ModifierKeys.Control)!=0){e.Handled=true;await Send();}};
-   toolsButton=Find<Button>("ToolsButton");toolsButton.Click+=(s,e)=>ShowTools(null);
-   reconnect=Find<Button>("ReconnectButton");reconnect.Click+=async(s,e)=>await PrepareConnection();send.IsEnabled=false;
-   newButton.Click+=(s,e)=>New();settingsButton.Click+=(s,e)=>SettingsDialog();sessions.SelectionChanged+=(s,e)=>{if(!selecting&&sessions.SelectedValue is Conversation){draftImage=null;RefreshImageDraft();SwitchConversation((Conversation)sessions.SelectedValue);rooms.Controls(Window,current);Render();Notice("紀錄只存在這台電腦 · Ctrl + Alt + W 隨時叫出");}};
+   send.Click+=async(s,e)=>await Send();stop.Click+=(s,e)=>Cancel();input.PreviewKeyDown+=async(s,e)=>{if(IsSendKey(e.Key,Keyboard.Modifiers)){e.Handled=true;await Send();}};
+   toolsButton.Click+=(s,e)=>ShowTools(null);
+   reconnect.Click+=async(s,e)=>await PrepareConnection();send.IsEnabled=false;
+   settingsButton.Click+=(s,e)=>SettingsDialog();
    runtime=new SundayRuntime(new LocalSundayModel(client),new LocalSundayTools(host.Tools,host.Tasks),new LocalSundayRunStore(),(message,id)=>host.Memory.Observe(message,id));
    try{int interrupted=new LocalSundayRunStore().RecoverInterrupted()+ChatTaskService.Recover();if(interrupted>0)Storage.Warning="上次有 "+interrupted+" 個任務中斷，已保留紀錄，沒有自動重做操作。";}catch(Exception e){Storage.Warning="任務復原檢查未完成："+e.Message;}
    SetupRooms();Render();InitializeTasks();InitializeImages();
@@ -197,17 +195,63 @@ namespace WhaleDesk {
   }
   T Find<T>(string n) where T:class{return Window.FindName(n) as T;}
   public async Task Initialize(){if(initialized)return;initialized=true;if(host.Settings.AutoStartModel)await PrepareConnection();else await Check();await diagnostics.RefreshApps(host.Tools.RefreshApps);if(Storage.Warning.Length>0)Notice(Storage.Warning);if(File.Exists(SecureFiles.Area("SundayRecovery.exe")))try{await Task.Run(()=>new BackupService(SecureFiles.Home).AutoSnapshot(CancellationToken.None));}catch(Exception e){Notice("自動備份未完成："+e.Message);}}
+  internal static bool IsSendKey(Key key,ModifierKeys modifiers){
+   // IME composition arrives as ImeProcessed. Never unwrap it as Enter.
+   return key==Key.Enter && (modifiers&ModifierKeys.Control)!=0;
+  }
+  void BindShell(){
+   input=Find<TextBox>("Input");connection=Find<TextBlock>("ConnectionText");progress=Find<TextBlock>("ProgressText");send=Find<Button>("SendButton");stop=Find<Button>("StopButton");sessions=Find<ComboBox>("Sessions");messages=Find<StackPanel>("Messages");scroll=Find<ScrollViewer>("MessagesScroll");newButton=Find<Button>("NewButton");settingsButton=Find<Button>("SettingsButton");
+   Find<Grid>("Header").MouseLeftButtonDown+=(s,e)=>{if(e.OriginalSource is TextBlock||e.OriginalSource is Grid)Window.DragMove();};
+   toolsButton=Find<Button>("ToolsButton");
+   reconnect=Find<Button>("ReconnectButton");
+   newButton.Click+=(s,e)=>New();
+   sessions.SelectionChanged+=SelectRoom;
+   var results=Find<ScrollViewer>("ResultScroll");
+   var descriptor=System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty,typeof(TextBlock));
+   var roomResult=Find<TextBlock>("RoomFeedback");
+   EventHandler reset=(s,e)=>{
+    results.ScrollToTop();
+    roomResult.Visibility=String.IsNullOrEmpty(roomResult.Text)||roomResult.Text==progress.Text?
+     Visibility.Collapsed:Visibility.Visible;
+   };
+   descriptor.AddValueChanged(progress,reset);
+   var normal=Window.Resources.Keys.OfType<string>().Where(k=>Window.Resources[k] is Brush)
+    .ToDictionary(k=>k,k=>Window.Resources[k]);
+   Action theme=()=>{
+    foreach(var pair in normal){
+     string key=pair.Key;
+     bool surface=key=="Canvas"||key=="Surface"||key=="Raised";
+     Window.Resources[key]=SystemParameters.HighContrast?
+      (surface?SystemColors.WindowBrush:SystemColors.WindowTextBrush):pair.Value;
+    }
+   };
+   theme();
+   System.ComponentModel.PropertyChangedEventHandler changed=(s,e)=>{if(e.PropertyName=="HighContrast")theme();};
+   SystemParameters.StaticPropertyChanged+=changed;
+   Window.Closed+=delegate{
+    SystemParameters.StaticPropertyChanged-=changed;
+    descriptor.RemoveValueChanged(progress,reset);
+    drafts.Clear();
+   };
+  }
   public void FocusInput(){input.Focus();}
   public void Notice(string s){progress.Text=s;}
 
-  void New(){if(busy||preparingImage)return;draftImage=null;RefreshImageDraft();SwitchConversation(new Conversation());chats.Insert(0,current);Save();RefreshSessions();Render();Notice(saveError.Length>0?saveError:"紀錄只存在這台電腦 · Ctrl + Alt + W 隨時叫出");input.Focus();}
+  // Keep room decisions visible even when a background notice replaces the live status.
+  void RoomNotice(string message){
+   var feedback=Find<TextBlock>("RoomFeedback");
+   feedback.Text=message;
+   feedback.Visibility=Visibility.Collapsed;
+   Notice(message);
+  }
+  void New(){if(busy||preparingImage)return;SwitchConversation(new Conversation());chats.Insert(0,current);Save();RefreshSessions();Render();RoomNotice(saveError.Length>0?"新對話儲存失敗，請檢查寫入權限。":"已建立新對話 · 副室 "+current.Id.Substring(0,8));input.Focus();}
   string saveError="";
-  void Save(){saveError="";try{Storage.Save(current);}catch(Exception e){saveError="紀錄儲存失敗："+e.Message;Notice(saveError);}}
-  void Render(){taskNotifications.Clear();messages.Children.Clear();if(current.Messages.Count==0){var welcome=new StackPanel{Margin=new Thickness(4,24,4,20)};welcome.Children.Add(new TextBlock{Text="我是 Sunday，今天需要什麼協助？",FontSize=25,FontWeight=FontWeights.Bold,Foreground=Brushes.White});welcome.Children.Add(new TextBlock{Text="陪你聊天，也能幫你開程式、找檔案。\n點上方「工具」可查看程式與搜尋範圍。",Foreground=new SolidColorBrush(Color.FromRgb(180,176,202)),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,14,0,24),LineHeight=24});foreach(string prompt in new[]{"開啟記事本","找檔案 *.pdf","幫我拆解今天的待辦事項。"}){var b=new Button{Content=prompt,HorizontalContentAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,0,9)};b.Click+=(s,e)=>{input.Text=prompt;input.Focus();};welcome.Children.Add(b);}messages.Children.Add(welcome);}else foreach(var m in current.Messages){AddBubble(m.Source=="tool"?"tool":m.Source=="vision"?"vision":m.Role,(m.Role=="assistant"&&m.Source!="tool"&&m.Source!="vision"&&ActionEvidence.ClaimsExecution(m.Text)?"【模型文字：是否執行請以本機工具結果為準】\n":"")+m.Text,m.Incomplete);AddResults(m);}scroll.ScrollToEnd();}
+  void Save(){saveError="";try{Storage.Save(current);}catch(Exception e){saveError="紀錄儲存失敗，請保留內容並檢查磁碟與寫入權限。"+e.Message;Notice(saveError);}}
+  void Render(){taskNotifications.Clear();messages.Children.Clear();if(current.Messages.Count==0){var welcome=new StackPanel{Margin=new Thickness(4,24,4,20)};welcome.Children.Add(new TextBlock{Text="我是 Sunday，今天需要什麼協助？",FontSize=20,FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap,Foreground=(Brush)Window.FindResource("Ink")});welcome.Children.Add(new TextBlock{Text="陪你聊天，也能幫你開程式、找檔案。\n點上方「工具」可查看程式與搜尋範圍。",Foreground=(Brush)Window.FindResource("Muted"),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,14,0,24),LineHeight=24});foreach(string prompt in new[]{"開啟記事本","找檔案 *.pdf","幫我拆解今天的待辦事項。"}){var b=new Button{Content=prompt,HorizontalContentAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,0,9)};b.Click+=(s,e)=>{input.Text=prompt;input.Focus();};welcome.Children.Add(b);}messages.Children.Add(welcome);}else foreach(var m in current.Messages){AddBubble(m.Source=="tool"?"tool":m.Source=="vision"?"vision":m.Role,(m.Role=="assistant"&&m.Source!="tool"&&m.Source!="vision"&&ActionEvidence.ClaimsExecution(m.Text)?"【模型文字：是否執行請以本機工具結果為準】\n":"")+m.Text,m.Incomplete);AddResults(m);}scroll.ScrollToEnd();}
   TextBox AddBubble(string role,string text,bool incomplete){
-   var stack=new StackPanel();stack.Children.Add(new TextBlock{Text=role=="user"?"你":role=="tool"?"本機工具 · 執行結果":role=="vision"?"Sunday · 圖片分析（未操作電腦）":"Sunday"+(incomplete?" · 未完成":""),FontSize=11,Foreground=new SolidColorBrush(Color.FromRgb(230,205,163)),Margin=new Thickness(0,0,0,7)});
-   var box=new TextBox{Text=text,IsReadOnly=true,IsReadOnlyCaretVisible=false,TextWrapping=TextWrapping.Wrap,BorderThickness=new Thickness(0),Background=Brushes.Transparent,Foreground=new SolidColorBrush(Color.FromRgb(244,239,234)),Padding=new Thickness(0),FontSize=14,AcceptsReturn=true};stack.Children.Add(box);
-   var border=new Border{Child=stack,Background=(Brush)new BrushConverter().ConvertFromString(role=="user"?"#3B3652":"#252A42"),CornerRadius=new CornerRadius(13),Padding=new Thickness(14),Margin=role=="user"?new Thickness(36,0,0,12):new Thickness(0,0,18,12)};messages.Children.Add(border);return box;
+   var stack=new StackPanel();stack.Children.Add(new TextBlock{Text=role=="user"?"你":role=="tool"?"本機工具 · 執行結果":role=="vision"?"Sunday · 圖片分析（未操作電腦）":"Sunday"+(incomplete?" · 未完成":""),FontSize=12,Foreground=(Brush)Window.FindResource("Accent"),Margin=new Thickness(0,0,0,7)});
+   var box=new TextBox{Text=text,IsReadOnly=true,IsReadOnlyCaretVisible=false,TextWrapping=TextWrapping.Wrap,BorderThickness=new Thickness(0),Background=Brushes.Transparent,Foreground=(Brush)Window.FindResource("Ink"),Padding=new Thickness(0),FontSize=15,AcceptsReturn=true};stack.Children.Add(box);
+   var border=new Border{Child=stack,Background=(Brush)Window.FindResource(role=="user"?"Raised":"Surface"),CornerRadius=new CornerRadius(12),Padding=new Thickness(14),Margin=role=="user"?new Thickness(36,0,0,12):new Thickness(0,0,18,12)};messages.Children.Add(border);return box;
   }
   async void ShowTools(Message show){if(busy)return;await host.Memory.Foreground();try{new Toolbox(Window,host.Tools,host.Settings,RecordManual,show,host.Memory,SendSelection,host.Schedule).ShowDialog();Render();}finally{host.Memory.Idle();}}
   void RecordManual(string prompt,ToolOutcome outcome){var call=QuickCommand.Parse(prompt);if(prompt.StartsWith("開啟檔案 ")||prompt.StartsWith("顯示位置 "))ExperienceMemory.Current.TryObserve("open_file",prompt,host.Settings,outcome.Success?"requested":"failed","只記錄已送出開啟／顯示位置的請求。",outcome.Text);else if(call!=null)ExperienceMemory.Current.ObserveTool(call,host.Settings,outcome);if(!current.IsMain&&current.Messages.Count==0)current.Title=prompt.Substring(0,Math.Min(18,prompt.Length));current.Messages.Add(new Message{Role="user",Text=prompt});RecordOutcome(outcome);RefreshSessions();host.Pet.Finish(outcome.Success,false);}
@@ -229,14 +273,14 @@ namespace WhaleDesk {
   void BusyControls(bool value){Find<Button>("ImageButton").IsEnabled=!value&&!preparingImage;Find<Button>("PasteImageButton").IsEnabled=!value&&!preparingImage;Find<Button>("RemoveImageButton").IsEnabled=!value&&!preparingImage;send.IsEnabled=!value&&!preparingImage&&CanSendText();stop.IsEnabled=value;newButton.IsEnabled=!value;settingsButton.IsEnabled=!value;toolsButton.IsEnabled=!value;sessions.IsEnabled=!value;Find<FrameworkElement>("RoomControls").IsEnabled=!value;reconnect.IsEnabled=!value;}
   void StartupLog(string message){diagnostics.WriteLog(Storage.Root,message);}
   readonly ConnectionDiagnostics diagnostics=new ConnectionDiagnostics();
-  async Task Check(){try{var state=await startup.CheckStatus(host.Settings,CancellationToken.None);ready=state==LocalStatus.Ready;connection.Text=StartupRuntime.Label(state,host.Settings.Model);}catch{ready=false;connection.Text="○ 尚未連線 · 可按重新連線啟動模型";}diagnostics.Record(connection.Text,DateTime.Now);RefreshSendButton();}
-  async Task PrepareConnection(){if(busy)return;CloseQuestion();busy=true;ready=false;BusyControls(true);host.Pet.BeginWorking();cancellation=new CancellationTokenSource(TimeSpan.FromMinutes(5));watch=Stopwatch.StartNew();phase="正在準備本機模型";elapsed.Start();connection.Text="◌ "+phase;string result="";bool cancelled=false;StartupLog("BEGIN");
+  async Task Check(){Notice("正在檢查本機連線…");try{var state=await startup.CheckStatus(host.Settings,CancellationToken.None);ready=state==LocalStatus.Ready;connection.Text=StartupRuntime.Label(state,host.Settings.Model);}catch{ready=false;connection.Text="○ 尚未連線 · 可按重新連線啟動模型";}diagnostics.Record(connection.Text,DateTime.Now);Notice(ready?"本機模型已就緒。":"模型尚未就緒，請按「重新連線」或開啟設定檢查連線。");RefreshSendButton();}
+  async Task PrepareConnection(){if(busy)return;CloseQuestion();busy=true;ready=false;BusyControls(true);host.Pet.BeginWorking();cancellation=new CancellationTokenSource(TimeSpan.FromMinutes(5));watch=Stopwatch.StartNew();phase="正在準備本機模型";Notice(phase+" · 可按停止");elapsed.Start();connection.Text="◌ "+phase;string result="";bool cancelled=false;StartupLog("BEGIN");
    try{await host.Memory.Foreground();await startup.Prepare(host.Settings,message=>{phase=message;connection.Text="◌ "+message;progress.Text=message+" · 可按停止";StartupLog(message);},cancellation.Token);ready=true;connection.Text="● 本機已連線  ·  "+host.Settings.Model;result="模型已就緒 · "+watch.Elapsed.TotalSeconds.ToString("0.0")+" 秒 · 可以開始聊天";StartupLog("READY "+(ManualDiagnostics.KnownModel(host.Settings.Model)??"custom")+" "+watch.Elapsed.TotalSeconds.ToString("0.0")+"s");ExperienceMemory.Current.TryObserve("model_startup",host.Settings.Model,host.Settings,"observed","已載入清單與本機 API 均確認指定模型可用。",result);}
    catch(OperationCanceledException){cancelled=true;connection.Text="○ 準備已停止 · 可按重新連線";result="已停止等待；LM Studio 可能仍在完成載入，重新連線時會先檢查狀態。";StartupLog("CANCELLED");}
-   catch(Exception ex){connection.Text="○ 模型尚未就緒 · 可按重新連線";result=ex.Message;StartupLog(ManualDiagnostics.StartupFailure(ex));ExperienceMemory.Current.TryObserve("model_startup",host.Settings.Model,host.Settings,"failed","未通過啟動與 API 檢查。",ex.Message);}
+   catch(Exception ex){connection.Text="○ 模型尚未就緒 · 可按重新連線";result="連線未完成，請在設定檢查連線後重試。"+ex.Message;StartupLog(ManualDiagnostics.StartupFailure(ex));ExperienceMemory.Current.TryObserve("model_startup",host.Settings.Model,host.Settings,"failed","未通過啟動與 API 檢查。",ex.Message);}
    finally{if(!cancelled)diagnostics.Record(connection.Text,DateTime.Now);elapsed.Stop();watch.Stop();host.Memory.Idle();busy=false;if(!host.Quitting){host.Pet.Finish(ready,cancelled);BusyControls(false);progress.Text=result;input.Focus();}cancellation.Dispose();cancellation=null;}
   }
-  public void Cancel(){CloseQuestion();if(cancellation!=null)cancellation.Cancel();}
+  public void Cancel(){CloseQuestion();if(cancellation!=null){phase="已要求停止，等待結果";Notice(phase);cancellation.Cancel();}}
   void RefreshSendButton(){send.IsEnabled=!busy&&!preparingImage&&CanSendText();}
   bool CanSendText(){return ready||(String.IsNullOrEmpty(draftImage)&&LocalTimeTool.Matches(input.Text));}
   async Task Send(){
@@ -258,8 +302,10 @@ namespace WhaleDesk {
      else if(e.Kind=="state"){phase=e.Text;progress.Text=phase;if(e.Run.State=="executing"||e.Run.State=="verifying")host.Pet.BeginWorking();else if(e.Run.State=="planning")host.Pet.BeginThinking();}
      else if(e.Kind=="activity")phase=e.Text=="thinking"?"正在思考":e.Text=="tool"?"正在準備本機操作":"正在回答";
     },cancellation.Token);
-    notice=run.Notice;if(run.ModelComplete)connection.Text="● 本機已連線  ·  "+host.Settings.Model;else if(run.ModelAttempted)connection.Text="● 本機回應未完成 · 請查看下方錯誤提示";
-   }catch(Exception e){notice="未完成："+e.Message;}
+    notice=run.Notice;
+    if(run.State=="failed")notice+=" 請檢查連線與任務紀錄後再試。";
+    if(run.ModelComplete)connection.Text="● 本機已連線  ·  "+host.Settings.Model;else if(run.ModelAttempted)connection.Text="● 本機回應未完成 · 請查看下方錯誤提示";
+   }catch(Exception e){notice="未完成，請檢查連線、磁碟與寫入權限後再試。"+e.Message;}
    finally{
     userMessage.Completion=null;
     Interlocked.Exchange(ref lastChat,DateTime.UtcNow.Ticks);

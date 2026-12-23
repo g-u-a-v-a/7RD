@@ -16,6 +16,7 @@ namespace WhaleDesk {
   internal sealed class Row : INotifyPropertyChanged {
    public Conversation Chat {get;set;}
    public bool IsMain {get{return Chat.IsMain;}}
+   public string Identity {get{return Label+" · "+Chat.Id;}}
    public string Label {get;set;}
    public string Detail {get;private set;}
    public event PropertyChangedEventHandler PropertyChanged;
@@ -135,22 +136,68 @@ namespace WhaleDesk {
 
  public partial class ChatWindow {
   DesktopSessions rooms;
+  readonly Dictionary<string,string> drafts=new Dictionary<string,string>();
+  void SwitchConversation(Conversation value){
+   if(current==value)return;
+   CloseQuestion();
+   if(current!=null){
+    if(input.Text.Length==0)drafts.Remove(current.Id);
+    else drafts[current.Id]=input.Text;
+   }
+   Find<TextBlock>("RoomFeedback").Text="";
+   current=value;
+   draftImage=null;
+   string draft;
+   // Discard undo history so Ctrl+Z cannot expose text from a different room.
+   input.IsUndoEnabled=false;
+   try{input.Text=drafts.TryGetValue(value.Id,out draft)?draft:"";input.CaretIndex=input.Text.Length;}
+   finally{input.IsUndoEnabled=true;}
+   RefreshImageDraft();
+  }
+  void SelectRoom(object sender,SelectionChangedEventArgs e){
+   if(selecting || sessions.SelectedValue==current)return;
+   var next=sessions.SelectedValue as Conversation;
+   if(busy || next==null || !chats.Contains(next) || rooms.Archived(next)){
+    RefreshSessions();
+    RoomNotice("切換失敗，請等目前操作結束，再從清單重新選取。");
+    return;
+   }
+   var previous=current;
+   string image=draftImage;
+   try{
+    SwitchConversation(next);
+    rooms.Controls(Window,current);
+    Render();
+    RoomNotice(current.IsMain?"已切換至主聊天室。":"已切換至副室 "+current.Id.Substring(0,8)+"。");
+   }catch(Exception){
+    SwitchConversation(previous);
+    draftImage=image;RefreshImageDraft();
+    RefreshSessions();Render();
+    RoomNotice("切換失敗，已回原室。請檢查聊天室資料後重試。");
+   }
+  }
   void RefreshSessions() {
    selecting=true;
    try {rooms.Bind(Window,current);}
    finally {selecting=false;}
   }
   void SetupRooms() {
+   BindRooms();
    Find<Button>("RecallButton").Click+=delegate {
     if(busy || preparingImage || rooms.ReadOnly || rooms.Archived(current)){Notice("請在聊天室可用且回覆完成後開啟記憶。");return;}
     try { new RecallWindow(current,rooms.Chats).ShowDialogWithOwner(Window); }
     catch(Exception){Notice("無法開啟長期記憶，請檢查儲存區。");}
    };
+  }
+  void LoadRooms(){
    rooms=new DesktopSessions();
    chats=rooms.Chats;
    current=rooms.Main ?? chats.FirstOrDefault(c=>!rooms.Archived(c));
    if(current==null){current=new Conversation();chats.Add(current);}
    RefreshSessions();
+  }
+  void BindRooms(){
+   LoadRooms();
    Find<Button>("RenameRoom").Click+=(s,e)=>{
     var edit=Find<TextBox>("RoomName");
     edit.Text=rooms.Name(current);
@@ -160,33 +207,40 @@ namespace WhaleDesk {
    var name=Find<TextBox>("RoomName");
    name.LostKeyboardFocus+=(s,e)=>name.Visibility=Visibility.Collapsed;
    name.PreviewKeyDown+=(s,e)=>{
-    if(e.Key==System.Windows.Input.Key.Escape){e.Handled=true;name.Visibility=Visibility.Collapsed;}
+    if(e.Key==System.Windows.Input.Key.Escape){e.Handled=true;name.Visibility=Visibility.Collapsed;sessions.Focus();}
     if(e.Key!=System.Windows.Input.Key.Enter)return;
     e.Handled=true;
     if(String.IsNullOrWhiteSpace(name.Text)){Notice("請輸入副室名稱。");return;}
-    UpdateRoom(()=>rooms.Rename(current,name.Text));
-    name.Visibility=Visibility.Collapsed;
+    if(UpdateRoom(()=>rooms.Rename(current,name.Text),"已改名 · 副室 "+current.Id.Substring(0,8))){
+     name.Visibility=Visibility.Collapsed;sessions.Focus();
+    }
    };
-   Find<Button>("ArchiveRoom").Click+=(s,e)=>UpdateRoom(()=>rooms.Archive(current,true));
+   Find<Button>("ArchiveRoom").Click+=(s,e)=>UpdateRoom(()=>rooms.Archive(current,true),"已封存副室 "+current.Id.Substring(0,8)+"，已回主聊天室。");
    Find<Button>("RestoreRoom").Click+=(s,e)=>{
-    var menu=new ContextMenu{PlacementTarget=(Button)s};
+    var menu=new ContextMenu{PlacementTarget=(Button)s,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom,
+     Background=(System.Windows.Media.Brush)Window.FindResource("Surface"),MaxWidth=380};
+    foreach(var key in new[]{"Surface","Raised","Ink","Muted","Focus","Accent"})menu.Resources[key]=Window.FindResource(key);
+    ((Button)s).ContextMenu=menu;
+    menu.Closed+=delegate{((Button)s).ContextMenu=null;};
     foreach(var row in rooms.Rows(true)) {
      var item=new MenuItem{Header=row,HeaderTemplate=(DataTemplate)Window.FindResource("RoomRow")};
-     item.Click+=(sender,args)=>UpdateRoom(()=>rooms.Archive(row.Chat,false));
+     System.Windows.Automation.AutomationProperties.SetName(item,row.Identity);
+     item.Click+=(sender,args)=>UpdateRoom(()=>rooms.Archive(row.Chat,false),"已取消封存 · 副室 "+row.ShortId+"，可從清單切換。");
      menu.Items.Add(item);
     }
     menu.IsOpen=true;
    };
   }
-  void UpdateRoom(Action update) {
-   if(busy||preparingImage)return;
+  bool UpdateRoom(Action update,string result) {
+   if(busy||preparingImage){Notice("請等目前操作結束後再試。");return false;}
    try {update();}
-   catch(Exception){Notice("無法儲存聊天室設定，原設定已保留。");return;}
+   catch(Exception){RoomNotice("聊天室設定儲存失敗，請檢查寫入權限後重試。");return false;}
    if(rooms.Archived(current)){
-    draftImage=null;RefreshImageDraft();SwitchConversation(rooms.Main);Render();
+    SwitchConversation(rooms.Main);Render();
    }
    RefreshSessions();
-   Notice("已更新聊天室設定。");
+   RoomNotice(result);
+   return true;
   }
  }
 
