@@ -1,0 +1,19 @@
+[CmdletBinding(DefaultParameterSetName='Tests')]
+param(
+ [Parameter(ParameterSetName='Preview')][switch]$Preview,
+ [Parameter(ParameterSetName='Quality')][switch]$Quality
+)
+$ErrorActionPreference='Stop'
+$root=Split-Path $PSScriptRoot -Parent
+$work=Join-Path $env:TEMP ('SundayRoomsS8-'+[guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $work | Out-Null
+Write-Output "Synthetic directory: $work"
+. (Join-Path $root 'Build.ps1') -OutputPath (Join-Path $work 'WhaleDesk.exe')
+$exe=Join-Path $work 'S8.exe'
+$testArgs=@($arguments | Where-Object {$_ -notmatch '^/(out|target):'})
+$extra=@('ChatRoomContext','ChatRoomSummary','RoomQwen','ChatRoomMemory') | ForEach-Object {Join-Path $root "Source\$_.cs"}
+& "$framework\csc.exe" /target:exe /main:WhaleDesk.ChatRoomsS8 "/out:$exe" @testArgs @extra (Join-Path $PSScriptRoot 'ChatRoomsS8.cs')
+if($LASTEXITCODE){throw 'S8 compile failed'}
+$mode=if($Preview){'preview'}elseif($Quality){'quality'}else{'test'}
+& $exe $mode
+if($LASTEXITCODE){throw 'S8 failed'}
