@@ -14,7 +14,7 @@ namespace WhaleDesk {
  public partial class ChatWindow {
   internal ChatWindow(Window synthetic){
    Window=synthetic;
-   Window.Title="02a 隔離預覽 · 7RD // SUNDAY";
+   Window.Title="02b 隔離預覽 · 7RD // SUNDAY";
    BindShell();
    Find<Button>("HideButton").Click+=delegate{Window.Close();};
    foreach(string id in new[]{"ToolsButton","SettingsButton","TasksButton","DiaryQuestionButton","RecallButton","ImageButton","PasteImageButton"}){
@@ -22,16 +22,30 @@ namespace WhaleDesk {
    }
    stop.Click+=delegate{Simulate("停止");};
    reconnect.Click+=delegate{Simulate("連線中");};
-   send.Click+=delegate{Simulate("回覆中");};
-   input.PreviewKeyDown+=(s,e)=>{if(IsSendKey(e.Key,Keyboard.Modifiers)){e.Handled=true;if(send.IsEnabled)Simulate("回覆中");}};
+   send.Click+=delegate{PreviewSend();};
+   input.PreviewKeyDown+=(s,e)=>{if(IsSendKey(e.Key,Keyboard.Modifiers)){e.Handled=true;PreviewSend();}};
    Scenario("一般");
   }
+  internal void PreviewSend(){
+   if(!ready){Notice("模型尚未就緒，請按「重新連線」。");return;}
+   if(!busy&&!String.IsNullOrWhiteSpace(input.Text))Simulate("回覆中");
+  }
+  internal void SyntheticImage(){
+   using(var bytes=new MemoryStream())
+   using(var bitmap=new System.Drawing.Bitmap(8,8)){
+    bitmap.Save(bytes,System.Drawing.Imaging.ImageFormat.Png);
+    draftImage=VisionStore.Import(bytes.ToArray(),"fixture.png").Id;
+    RefreshImageDraft();
+   }
+  }
+  internal void Shift(bool down){menuModifiers=()=>down?ModifierKeys.Shift:ModifierKeys.None;}
   internal void Scenario(string mode){
    SecureFiles.Home=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"fixture-"+Guid.NewGuid().ToString("N"));
    Storage.Root=SecureFiles.Area("Data");
    Directory.CreateDirectory(Path.Combine(Storage.Root,"Chats"));
    Storage.Warning="";
-   drafts.Clear();input.Clear();
+   if(search!=null)search.Clear();
+   drafts.Clear();draftImage=null;input.Clear();RefreshImageDraft();
    if(mode=="主室異常")File.WriteAllText(Path.Combine(Storage.Root,"Chats",Guid.Empty.ToString("N")+".json"),"{");
    if(mode=="唯讀")File.WriteAllText(Path.Combine(Storage.Root,"DesktopSessions.json"),"{");
    if(mode!="無副室"){
@@ -53,15 +67,16 @@ namespace WhaleDesk {
   }
   internal void Simulate(string state){
    busy=state=="連線中"||state=="回覆中";
-   ready=state!="離線"&&state!="連線中";
-   connection.Text="02a 隔離預覽 · "+(!ready?state:"模擬連線");
+   connectionFailed=state=="失敗";
+   ready=state!="離線"&&state!="連線中"&&!connectionFailed;
+   connection.Text="02b 隔離預覽 · "+state;
    BusyControls(busy);
    switch(state){
     case "離線":Notice("模型尚未就緒，請按「重新連線」。");break;
     case "連線中":Notice("正在準備本機模型 · 可按停止");break;
     case "回覆中":Notice("正在回答 · 可按停止");break;
     case "停止":Notice("已停止，回覆未完成。");break;
-    case "失敗":Notice("紀錄儲存失敗，請保留內容並檢查磁碟與寫入權限。");break;
+    case "失敗":Notice("連線失敗，請按「重新連線」。");break;
     case "完成":Notice("模擬回覆完成，未執行工具。");break;
     default:Notice("隔離預覽 · 僅合成資料，未連線。");break;
    }
@@ -80,7 +95,7 @@ namespace WhaleDesk {
   }
   static Window Panel(){
    var body=new StackPanel{Margin=new Thickness(12)};
-   var controls=new Window{Owner=win,Title="02a 隔離預覽 · 情境",Width=270,SizeToContent=SizeToContent.Height,
+   var controls=new Window{Owner=win,Title="02b 隔離預覽 · 情境",Width=270,SizeToContent=SizeToContent.Height,
     WindowStartupLocation=WindowStartupLocation.Manual,Left=Math.Max(0,win.Left-280),Top=win.Top,
     Background=(Brush)win.FindResource("Canvas"),Content=body};
    foreach(var key in win.Resources.Keys.OfType<string>())if(win.Resources[key] is Brush)controls.Resources[key]=win.Resources[key];
@@ -96,15 +111,25 @@ namespace WhaleDesk {
    };
    group("房間情境（重設合成資料）",new[]{"一般","無副室","主室異常","唯讀"},shell.Scenario);
    group("模擬狀態",new[]{"就緒","離線","連線中","回覆中","停止","失敗","完成"},shell.Simulate);
-   group("尺寸",new[]{"最小","預設","寬版"},s=>{win.Width=s=="最小"?430:s=="預設"?490:940;win.Height=s=="最小"?550:700;});
+   group("尺寸",new[]{"最小","預設","寬版"},s=>{
+    win.Width=s=="最小"?430:s=="預設"?490:940;win.Height=s=="最小"?550:700;
+    var area=SystemParameters.WorkArea;
+    win.Left=Math.Max(area.Left,Math.Min(win.Left,area.Right-win.Width));
+    controls.Left=Math.Max(area.Left,win.Left-controls.Width-10);
+   });
    controls.Show();win.Activate();return controls;
   }
   static void Click(string id){
+   var item=win.FindName(id) as MenuItem;
+   if(item!=null){
+    if(!item.IsEnabled)throw new Exception(id+" disabled");
+    item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));win.UpdateLayout();return;
+   }
    var button=Get<Button>(id);
    if(!button.IsEnabled)throw new Exception(id+" disabled");
    button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));win.UpdateLayout();
   }
-  static void KeyPress(TextBox box,Key key){
+  static void KeyPress(FrameworkElement box,Key key){
    var e=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(box),0,key){RoutedEvent=Keyboard.PreviewKeyDownEvent};
    box.RaiseEvent(e);win.UpdateLayout();
   }
@@ -112,16 +137,28 @@ namespace WhaleDesk {
    var p=item.TranslatePoint(new Point(),win);
    return item.IsVisible&&item.ActualWidth>0&&item.ActualHeight>0&&p.X>=0&&p.Y>=0&&p.X+item.ActualWidth<=win.ActualWidth+1&&p.Y+item.ActualHeight<=win.ActualHeight+1;
   }
+  static Button Row(DesktopSessions.Row row,int column){
+   win.UpdateLayout();
+   var list=Get<ItemsControl>("RoomList");
+   var presenter=list.ItemContainerGenerator.ContainerFromItem(row);
+   var grid=(Grid)VisualTreeHelper.GetChild(presenter,0);
+   return (Button)grid.Children[column];
+  }
+  static void Open(DesktopSessions.Row row){
+   Row(row,1).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   win.UpdateLayout();
+   Check(Get<ContextMenu>("RoomMenu").IsOpen&&Get<ContextMenu>("RoomMenu").Tag==row.Chat,"ellipsis targets "+row.ShortId);
+  }
   static void Smoke(){
    var picker=Get<ComboBox>("Sessions");
    var edit=Get<TextBox>("RoomName");
    var input=Get<TextBox>("Input");
    var result=Get<TextBlock>("ProgressText");
    var restore=Get<Button>("RestoreRoom");
-   var archive=Get<Button>("ArchiveRoom");
-   var rename=Get<Button>("RenameRoom");
+   var archive=Get<MenuItem>("ArchiveRoom");
+   var rename=Get<MenuItem>("RenameRoom");
    var home=Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory);
-   Check(win.IsVisible&&win.Title.Contains("02a 隔離預覽")&&win.Width==490&&win.Height==700,"visible default window");
+   Check(win.IsVisible&&win.Title.Contains("02b 隔離預覽")&&win.Width==490&&win.Height==700,"visible default window");
    Check(Storage.Root.StartsWith(home+"fixture-")&&SecureFiles.Home==Path.GetDirectoryName(Storage.Root),"synthetic roots");
    Check(new[]{"Header","Messages","MessagesScroll","ConnectionText","ProgressText","Input","RoomControls","TasksButton","ToolsButton","SettingsButton","PasteImageButton","DiaryQuestionButton","ImageDraft","StopButton","SendButton"}.All(id=>win.FindName(id)!=null),"named controls");
    Check(Get<Button>("RecallButton").Content.ToString()=="本室記憶","recall entry");
@@ -130,26 +167,94 @@ namespace WhaleDesk {
    Check(rows.Any(r=>r.Chat.Messages.Count==0)&&restore.IsEnabled,"empty and archived rooms");
    var pair=rows.Where(r=>r.Chat.Title=="週末研究").ToArray();
    Check(pair.Length==2&&pair[0].ShortId!=pair[1].ShortId,"same title distinct codes");
+   var bar=Get<Border>("Sidebar");
+   var search=Get<TextBox>("Search");
+   var list=Get<ItemsControl>("RoomList");
+   var menu=Get<ContextMenu>("RoomMenu");
+   Click("SidebarToggle");
+   Check(bar.IsVisible&&Get<Border>("Shade").IsVisible&&bar.HorizontalAlignment==HorizontalAlignment.Left,"left drawer");
+   Open(rows[0]);Check(!rename.IsEnabled&&!archive.IsVisible,"protected menu");
+   KeyPress(menu,Key.Escape);Check(!menu.IsOpen&&Row(rows[0],0).IsKeyboardFocused,"menu escape returns focus");
+   Click("ChangeSide");Click("DrawerClose");
+   Check(Grid.GetColumn(Get<Button>("SidebarToggle"))==3&&!Get<Border>("Shade").IsVisible&&((TranslateTransform)bar.RenderTransform).GetAnimationBaseValue(TranslateTransform.XProperty).Equals(248d),"right drawer retracts");
+   Click("SidebarToggle");
+   Check(bar.HorizontalAlignment==HorizontalAlignment.Right&&Get<Border>("Shade").IsVisible,"right drawer");
+   search.Text="週末";Check(list.Items.Count==2,"search name");
+   search.Text="找不到";Check(list.Items.Count==0&&Get<TextBlock>("EmptyRooms").Text.Length>0,"search empty");
+   search.Text=pair[1].ShortId;
+   win.Width=840;win.UpdateLayout();
+   Check(Inside(bar)&&bar.ActualWidth==248&&bar.HorizontalAlignment==HorizontalAlignment.Right&&!Get<Border>("Shade").IsVisible&&list.Items.Count==1&&list.Items[0]==pair[1],"right rail at 840 and code filter");
+   var transcript=Get<ScrollViewer>("MessagesScroll");
+   Get<StackPanel>("Messages").Children.Add(new Border{Height=1200});
+   input.Text="跨界測試";search.Focus();
+   win.UpdateLayout();transcript.ScrollToVerticalOffset(123);win.UpdateLayout();
+   var feedback=result.Text;
+   win.Width=839;win.UpdateLayout();
+   Check(search.IsKeyboardFocused&&Get<Border>("Shade").IsVisible&&search.Text==pair[1].ShortId&&input.Text=="跨界測試","839 drawer retains focus, filter and draft");
+   KeyPress(search,Key.Escape);
+   Check(!Get<Border>("Shade").IsVisible&&Get<Button>("SidebarToggle").IsKeyboardFocused,"drawer escape returns to toggle");
+   Click("SidebarToggle");
+   win.Width=940;win.UpdateLayout();
+   Click("ChangeSide");
+   Check(transcript.VerticalOffset==123&&result.Text==feedback&&picker.SelectedIndex==0&&input.Text=="跨界測試"&&search.Text==pair[1].ShortId,"scroll and feedback survive layout changes");
+   Check(bar.HorizontalAlignment==HorizontalAlignment.Left&&Inside(bar)&&picker.SelectedIndex==0,"left rail");
+   Click("ClearSearch");Check(list.Items.Count==5&&picker.SelectedIndex==0,"clear keeps selection");
+   var other=Row(pair[1],0);other.Focus();
+   shell.Shift(true);KeyPress(other,Key.F10);shell.Shift(false);
+   Check(menu.IsOpen&&menu.Tag==pair[1].Chat&&picker.SelectedIndex==0,"Shift+F10 on inactive row");
+   KeyPress(menu,Key.Escape);
+   KeyPress(other,Key.Apps);
+   Check(menu.IsOpen&&menu.Tag==pair[1].Chat,"menu key");KeyPress(menu,Key.Escape);
+   var mouse=new MouseButtonEventArgs(Mouse.PrimaryDevice,0,MouseButton.Right){RoutedEvent=UIElement.PreviewMouseUpEvent};
+   other.RaiseEvent(mouse);
+   Check(menu.IsOpen&&menu.Tag==pair[1].Chat&&picker.SelectedIndex==0,"right click without selection");
+   Click("RenameRoom");edit.Text="  ";KeyPress(edit,Key.Enter);
+   Check(Get<TextBlock>("EditError").Text.Length>0&&result.Text.Contains("請輸入"),"inline and persistent blank error");
+   KeyPress(edit,Key.Escape);
+   Open(pair[1]);Click("RenameRoom");edit.Text="同名改名";KeyPress(edit,Key.Enter);
+   Check(picker.SelectedIndex==0&&picker.Items.Cast<DesktopSessions.Row>().Single(r=>r.Chat==pair[1].Chat).Title=="同名改名"&&picker.Items.Cast<DesktopSessions.Row>().Single(r=>r.Chat==pair[0].Chat).Title=="週末研究","rename inactive duplicate by ID");
+   Open(picker.Items.Cast<DesktopSessions.Row>().Single(r=>r.Chat==pair[1].Chat));Click("ArchiveRoom");
+   Check(picker.SelectedIndex==0&&picker.Items.Cast<DesktopSessions.Row>().Any(r=>r.Chat==pair[0].Chat)&&!picker.Items.Cast<DesktopSessions.Row>().Any(r=>r.Chat==pair[1].Chat),"inactive duplicate archive by ID");
+   Click("RestoreRoom");Open(list.Items.Cast<DesktopSessions.Row>().Single(r=>r.Chat==pair[1].Chat));Click("ArchiveRoom");
+   rows=picker.Items.Cast<DesktopSessions.Row>().ToArray();
+   pair=rows.Where(r=>r.Chat.Title=="週末研究").ToArray();
+   input.Clear();shell.SyntheticImage();
+   Check(rows[0].Summary.Contains("草稿"),"image draft badge");
    input.Text="main draft";
    foreach(var row in pair){
-    picker.SelectedValue=row.Chat;win.UpdateLayout();
+    Row(row,0).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));win.UpdateLayout();
     shell.VerifySelection(row.Chat.Id);
-    Check(input.Text==""&&!input.CanUndo,"draft isolation");
+    Check(input.Text==""&&!input.CanUndo&&!Get<StackPanel>("ImageDraft").IsVisible,"draft isolation");
     input.Text=row.ShortId;
-    Check(((TextBlock)picker.Template.FindName("CurrentCode",picker)).Text==row.ShortId,"collapsed code");
+    Check(Get<TextBlock>("RoomCode").Text==row.ShortId,"collapsed code");
    }
-   picker.SelectedIndex=0;Check(input.Text=="main draft","draft restored");
+   picker.SelectedIndex=0;Check(input.Text=="main draft"&&Get<StackPanel>("ImageDraft").IsVisible,"text and image draft restored");
    var longRow=rows.Single(r=>r.Chat.Title.Length==128);
    picker.SelectedValue=longRow.Chat;
    win.Width=430;win.Height=550;
    input.Text=new string('測',900);
    result.Text=new string('測',500);
    win.UpdateLayout();
-   var code=(TextBlock)picker.Template.FindName("CurrentCode",picker);
-   var label=(TextBlock)picker.Template.FindName("Current",picker);
+   var code=Get<TextBlock>("RoomCode");
+   var label=Get<TextBlock>("RoomTitle");
    Check(Inside(code)&&Inside(label)&&code.Text==longRow.ShortId&&label.TextTrimming==TextTrimming.CharacterEllipsis&&picker.ToolTip.ToString().Contains(longRow.Chat.Id),"128 character title and full identity");
-   Check(new[]{"SendButton","StopButton","Input","RoomControls","RecallButton","ArchiveRoom","RestoreRoom","Sessions","MessagesScroll","ResultScroll"}.All(id=>Inside(Get<FrameworkElement>(id))),"430x550 layout");
+   shell.Simulate("離線");win.UpdateLayout();
+   foreach(string id in new[]{"SidebarToggle","RecallButton","TasksButton","DiaryQuestionButton","ReconnectButton","ToolsButton","SettingsButton","HideButton"}){
+    var button=Get<Button>(id);
+    var point=button.TranslatePoint(new Point(button.ActualWidth/2,button.ActualHeight/2),win);
+    var hit=win.InputHitTest(point) as DependencyObject;
+    Check(button.IsEnabled&&hit!=null&&(hit==button||button.IsAncestorOf(hit)),"430x550 hit "+id);
+   }
+   Check(!Get<Border>("Shade").IsVisible,"chat unobstructed");
+   Check(new[]{"SendButton","StopButton","Input","SidebarToggle","RecallButton","TasksButton","DiaryQuestionButton","ReconnectButton","ToolsButton","SettingsButton","HideButton","MessagesScroll","ResultScroll"}.All(id=>Inside(Get<FrameworkElement>(id))),"430x550 layout");
+   result.Text=new string('測',500);win.UpdateLayout();
    Check(Get<ScrollViewer>("MessagesScroll").ActualHeight>50&&Get<ScrollViewer>("ResultScroll").ScrollableHeight>0,"bounded feedback and transcript");
+   shell.PreviewSend();
+   Check(input.Text.Length==900&&result.Text.Contains("重新連線")&&!Get<Button>("SendButton").IsEnabled,"offline draft retained");
+   shell.Simulate("就緒");
+   Click("SidebarToggle");
+   picker.Visibility=Visibility.Visible;win.UpdateLayout();
+   win.Dispatcher.Invoke(new Action(()=>{}),DispatcherPriority.ApplicationIdle);
    picker.IsDropDownOpen=true;win.UpdateLayout();
    var popup=(Popup)picker.Template.FindName("PART_Popup",picker);
    popup.Child.UpdateLayout();
@@ -157,20 +262,22 @@ namespace WhaleDesk {
    Check(popup.IsOpen&&container!=null&&container.IsSelected&&popup.Child.RenderSize.Width<=picker.ActualWidth+1,"popup width and selection");
    var presenter=(ContentPresenter)VisualTreeHelper.GetChild(container,0);
    Check(((FrameworkElement)picker.ItemTemplate.FindName("Check",presenter)).IsVisible&&((TextBlock)picker.ItemTemplate.FindName("Label",presenter)).Text.Contains(longRow.Chat.Title),"selected check and long label");
-   picker.IsDropDownOpen=false;
-   Click("RenameRoom");KeyPress(edit,Key.Escape);
+   picker.IsDropDownOpen=false;picker.Visibility=Visibility.Collapsed;
+   Open(longRow);Click("RenameRoom");KeyPress(edit,Key.Escape);
    Check(!edit.IsVisible,"escape cancels rename");
-   Click("RenameRoom");edit.Text="修訂名稱";KeyPress(edit,Key.Enter);
+   Open(longRow);Click("RenameRoom");edit.Text="修訂名稱";KeyPress(edit,Key.Enter);
    Check(result.Text.Contains("已改名")&&((DesktopSessions.Row)picker.SelectedItem).Label.Contains("修訂名稱"),"rename feedback");
    shell.Notice("背景任務狀態更新");win.UpdateLayout();
    Check(Get<TextBlock>("RoomFeedback").IsVisible&&Get<TextBlock>("RoomFeedback").Text.Contains("已改名"),"room result survives background status");
-   Click("ArchiveRoom");
-   Check(result.Text.Contains("已封存")&&picker.SelectedIndex==0&&input.Text=="main draft","archive returns to main");
+   Open((DesktopSessions.Row)picker.SelectedItem);Click("ArchiveRoom");
+   Check(result.Text.Contains("草稿已保留")&&result.Text.Contains("已封存")&&picker.SelectedIndex==0&&input.Text=="main draft","archive returns to main");
    Click("RestoreRoom");
-   var menu=restore.ContextMenu;
-   var item=menu.Items.Cast<MenuItem>().Single(m=>((DesktopSessions.Row)m.Header).Chat.Id==longRow.Chat.Id);
-   item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));menu.IsOpen=false;
+   var saved=list.Items.Cast<DesktopSessions.Row>().Single(r=>r.Chat==longRow.Chat);
+   Check(saved.Summary.Contains("草稿"),"archived draft badge");
+   Open(saved);Click("ArchiveRoom");
    Check(result.Text.Contains("已取消封存")&&picker.Items.Cast<DesktopSessions.Row>().Any(r=>r.Chat.Id==longRow.Chat.Id),"restore by ID");
+   picker.SelectedValue=longRow.Chat;
+   Check(input.Text.Length==900,"restore draft by ID");
    Click("NewButton");
    Check(result.Text.Contains("已建立")&&picker.SelectedIndex!=0&&input.Text=="","new room result");
    picker.SelectedIndex=-1;
@@ -179,18 +286,19 @@ namespace WhaleDesk {
    foreach(string state in new[]{"離線","連線中","回覆中","停止","失敗","完成"}){
     shell.Simulate(state);win.UpdateLayout();
     bool running=state=="連線中"||state=="回覆中";
+    Check(Get<Button>("ReconnectButton").IsVisible==(state=="離線"||state=="失敗"),"reconnect "+state);
     Check(picker.IsEnabled!=running&&Get<Button>("StopButton").IsEnabled==running&&result.Text.Length>0,"state "+state);
    }
    shell.Scenario("無副室");Check(picker.Items.Count==1&&!restore.IsEnabled,"no side rooms");
-   shell.Scenario("主室異常");Check(!archive.IsEnabled&&Get<TextBlock>("RoomStatus").Text.Contains("異常"),"missing main protected");
+   shell.Scenario("主室異常");Check(picker.Visibility==Visibility.Visible&&!archive.IsEnabled&&Get<TextBlock>("RoomStatus").Text.Contains("異常"),"missing main protected");
    shell.Scenario("唯讀");picker.SelectedIndex=1;
    Check(!archive.IsEnabled&&!rename.IsEnabled&&!restore.IsEnabled,"read only");
    shell.Scenario("一般");picker.SelectedIndex=1;
-   Click("ArchiveRoom");
+   Click("SidebarToggle");Open((DesktopSessions.Row)picker.SelectedItem);Click("ArchiveRoom");
    Check(result.Text.Contains("已封存")&&picker.Items.Count==4,"single action after scenario resets");
    picker.SelectedIndex=1;
    using(File.Open(Path.Combine(Storage.Root,"DesktopSessions.json"),FileMode.Open,FileAccess.Read,FileShare.None)){
-    Click("RenameRoom");edit.Text="不可寫入";KeyPress(edit,Key.Enter);
+    Open((DesktopSessions.Row)picker.SelectedItem);Click("RenameRoom");edit.Text="不可寫入";KeyPress(edit,Key.Enter);
     Check(result.Text.Contains("儲存失敗")&&!((DesktopSessions.Row)picker.SelectedItem).Label.Contains("不可寫入"),"failed write retains original");
    }
   }
@@ -207,12 +315,17 @@ namespace WhaleDesk {
      Dispatcher.Run();
     }else{
      var controls=Panel();
-     Check(controls.IsVisible&&controls.Title.Contains("02a 隔離預覽"),"scenario controls open");
+     Check(controls.IsVisible&&controls.Title.Contains("02b 隔離預覽"),"scenario controls open");
      var buttons=((StackPanel)controls.Content).Children.OfType<WrapPanel>().SelectMany(p=>p.Children.OfType<Button>()).ToArray();
      Check(buttons.Length==14,"all scenario buttons");
      buttons.Single(b=>(string)b.Content=="離線").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
      Check(Get<TextBlock>("ConnectionText").Text.Contains("離線"),"scenario control wired");
      shell.Simulate("就緒");
+     foreach(string size in new[]{"寬版","最小","預設"}){
+      buttons.Single(b=>(string)b.Content==size).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+      win.UpdateLayout();
+      Check(win.ActualWidth==(size=="寬版"?940:size=="最小"?430:490)&&win.ActualHeight==(size=="最小"?550:700),"scenario size "+size);
+     }
      Smoke();win.Close();Check(!win.IsVisible&&!controls.IsVisible,"closed");
      Console.WriteLine("PASS_COUNT="+count);
     }

@@ -14,8 +14,8 @@ class ChatTaskPanelTests {
   await Send(host,"建立任務：找出選定圖片並列出檔名。");host.Chat.Window.UpdateLayout();Check(Desc<Button>(host.Chat.Window).Any(b=>Convert.ToString(b.Content)=="執行計畫"),"chat renders a plan card with a model-mediated execution button");Check(Desc<TextBlock>(host.Chat.Window).Any(t=>t.Text.Contains("篩選檔案"))&&!Desc<TextBlock>(host.Chat.Window).Any(t=>t.Text.Contains("select_files")),"task card explains file filtering in user-facing Traditional Chinese");
   await Send(host,"執行計畫");await actions.Enter.Task;host.Chat.Window.Hide();Invoke(host.Chat,"New");var other=Current(host);
   var picker=(ComboBox)host.Chat.Window.FindName("Sessions");
-  var rename=(Button)host.Chat.Window.FindName("RenameRoom");
-  var archive=(Button)host.Chat.Window.FindName("ArchiveRoom");
+  var rename=(MenuItem)host.Chat.Window.FindName("RenameRoom");
+  var archive=(MenuItem)host.Chat.Window.FindName("ArchiveRoom");
   Check(picker.SelectedIndex==1 && rename.IsEnabled && archive.IsEnabled,"new side stays below pinned main");
   picker.SelectedIndex=0;
   Check(Current(host)==c && c.Title=="主聊天室" && !rename.IsEnabled && !archive.IsEnabled,"switch back to protected main after first send");
@@ -50,7 +50,7 @@ class ChatTaskPanelTests {
   Invoke(host.Chat,"New");
   Check(Current(host).Messages.Count==0,"new chat has no DM history");
   int count=picker.Items.Count;
-  archive.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  archive.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
   Check(picker.Items.Count==count-1 && Current(host)==c && !archive.IsEnabled && !rename.IsEnabled,"archiving side returns to protected main");
  }catch(Exception e){report.Add("FAIL: "+e);Environment.ExitCode=1;}finally{if(host!=null){host.Quitting=true;host.Chat.Cancel();host.Pet.Stop();host.Dispose();foreach(var w in app.Windows.Cast<Window>().ToArray())w.Close();}File.WriteAllLines(Path.Combine(root,"ChatTaskPanelTests.txt"),report);app.Shutdown();}}));app.Run();return Environment.ExitCode;}
 }

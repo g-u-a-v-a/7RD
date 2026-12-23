@@ -203,9 +203,9 @@ partial class ChatIsolation {
   Check(rooms.Main.Messages.Count==1 && rooms.Chats.Count==3 && rooms.Rows(false).First().IsMain,"picker persisted main pinned ahead of newer chats");
   var win=PickerWindow();
   var combo=(System.Windows.Controls.ComboBox)win.FindName("Sessions");
-  var rename=(System.Windows.Controls.Button)win.FindName("RenameRoom");
-  var archive=(System.Windows.Controls.Button)win.FindName("ArchiveRoom");
   rooms.Bind(win,rooms.Main);
+  var rename=(System.Windows.Controls.MenuItem)win.FindName("RenameRoom");
+  var archive=(System.Windows.Controls.MenuItem)win.FindName("ArchiveRoom");
   var row=(DesktopSessions.Row)combo.SelectedItem;
   Check(combo.SelectedIndex==0 && row.Label.StartsWith("主聊天室") && row.IsMain,"picker selected main label");
   var presenter=new System.Windows.Controls.ContentPresenter{ContentTemplate=combo.ItemTemplate,Content=row};

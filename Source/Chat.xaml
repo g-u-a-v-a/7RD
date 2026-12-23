@@ -53,6 +53,22 @@
    <Setter Property="SelectionBrush" Value="{DynamicResource Focus}"/>
    <Setter Property="FocusVisualStyle" Value="{StaticResource Ring}"/>
   </Style>
+  <Style x:Key="RoomAction" TargetType="MenuItem">
+   <Setter Property="FocusVisualStyle" Value="{StaticResource Ring}"/>
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
+    <Border x:Name="Action" MinWidth="140" Padding="12,8" CornerRadius="6" Background="{DynamicResource Surface}" BorderThickness="2" BorderBrush="Transparent">
+     <ContentPresenter ContentSource="Header"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsHighlighted" Value="True">
+      <Setter TargetName="Action" Property="BorderBrush" Value="{DynamicResource Focus}"/>
+      <Setter TargetName="Action" Property="Background" Value="{DynamicResource Raised}"/>
+     </Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{DynamicResource Muted}"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <DataTemplate x:Key="RoomRow">
    <Border x:Name="Badge" Background="Transparent" Padding="8,7" CornerRadius="6" MaxWidth="420"
            BorderThickness="3,0,0,0" BorderBrush="Transparent" ToolTip="{Binding Identity}">
@@ -81,24 +97,86 @@
   </DataTemplate>
  </Window.Resources>
  <Border Background="{DynamicResource Canvas}" CornerRadius="16" BorderBrush="{DynamicResource Divider}" BorderThickness="1">
-  <Grid Margin="16,12,16,16">
+  <Grid ClipToBounds="True">
+  <Grid x:Name="ChatBody" Margin="16,12,16,16">
    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
    <Grid x:Name="Header" Background="Transparent" Margin="0,0,0,10">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <TextBlock x:Name="Wordmark" Text="7RD // SUNDAY" FontFamily="Georgia" FontStyle="Italic" FontSize="24" Foreground="{DynamicResource Accent}" VerticalAlignment="Center"/>
-    <Button x:Name="ToolsButton" Grid.Column="1" Content="工具"/>
-    <Button x:Name="SettingsButton" Grid.Column="2" Content="設定" Margin="6,0"/>
-    <Button x:Name="HideButton" Grid.Column="3" Content="收起"/>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Button x:Name="SidebarToggle" Content="☰" AutomationProperties.Name="開啟聊天室側欄" Padding="6,3" ToolTip="開啟聊天室側欄"/>
+    <DockPanel Grid.Column="1" Margin="8,0" VerticalAlignment="Center" ToolTip="{Binding SelectedItem.Identity, ElementName=Sessions}">
+     <TextBlock x:Name="RoomCode" DockPanel.Dock="Right" Text="{Binding SelectedItem.ShortId, ElementName=Sessions}" Margin="5,0,0,0" Foreground="{DynamicResource Muted}" FontFamily="Consolas" FontSize="13" VerticalAlignment="Center"/>
+     <TextBlock x:Name="RoomTitle" ToolTip="{Binding SelectedItem.Identity, ElementName=Sessions}" Text="{Binding SelectedItem.Title, ElementName=Sessions}" TextTrimming="CharacterEllipsis" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource Accent}"/>
+    </DockPanel>
+    <StackPanel Grid.Column="2" Orientation="Horizontal">
+     <Button x:Name="ToolsButton" Content="工具" Padding="7,4"/>
+     <Button x:Name="SettingsButton" Content="設定" Padding="7,4" Margin="5,0"/>
+     <Button x:Name="HideButton" Content="收起" Padding="7,4"/>
+    </StackPanel>
    </Grid>
-   <DockPanel Grid.Row="1" Margin="0,0,0,10">
-    <Button x:Name="DiaryQuestionButton" Content="這次參考日記" DockPanel.Dock="Right" Margin="6,0,0,0" FontSize="12"/>
-    <Button x:Name="ReconnectButton" Content="重新連線" DockPanel.Dock="Right" Margin="6,0,0,0" FontSize="12"/>
+   <DockPanel Grid.Row="1" Margin="4,0,4,6">
+    <Button x:Name="ReconnectButton" Content="重新連線" Visibility="Collapsed" DockPanel.Dock="Right" Margin="6,0,0,0" FontSize="12" Foreground="{DynamicResource Accent}"/>
     <TextBlock x:Name="ConnectionText" Text="正在準備本機模型…" Foreground="{DynamicResource Focus}" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
    </DockPanel>
-   <Grid Grid.Row="2" Margin="0,0,0,10">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <ComboBox x:Name="Sessions" MinHeight="38" FocusVisualStyle="{StaticResource Ring}"
+   <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="4,0,4,10">
+    <Button x:Name="RecallButton" Content="本室記憶" ToolTip="本室長期記憶與待確認候選"/>
+    <Button x:Name="TasksButton" Content="任務" Margin="6,0"/>
+    <Button x:Name="DiaryQuestionButton" Content="這次參考日記"/>
+   </StackPanel>
+   <ScrollViewer x:Name="MessagesScroll" AutomationProperties.Name="聊天訊息" FocusVisualStyle="{StaticResource Ring}" Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0"><StackPanel x:Name="Messages"/></ScrollViewer>
+   <Border Grid.Row="4" BorderBrush="{DynamicResource Focus}" BorderThickness="2,0,0,0" Margin="0,8" Padding="8,2,0,2">
+    <StackPanel>
+     <TextBlock x:Name="RoomFeedback" Visibility="Collapsed" Foreground="{DynamicResource Ink}" FontSize="13" TextWrapping="Wrap" LineHeight="19"/>
+     <ScrollViewer x:Name="ResultScroll" MaxHeight="42" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" FocusVisualStyle="{StaticResource Ring}" AutomationProperties.Name="操作結果">
+      <TextBlock x:Name="ProgressText" Foreground="{DynamicResource Muted}" FontSize="13" LineHeight="19" Text="紀錄只存在這台電腦 · Ctrl + Alt + W 隨時叫出" TextWrapping="Wrap"/>
+     </ScrollViewer>
+    </StackPanel>
+   </Border>
+   <Border Grid.Row="5" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Stroke}" BorderThickness="1" CornerRadius="12" Padding="10">
+    <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <StackPanel Orientation="Horizontal"><Button x:Name="ImageButton" Content="圖片" Padding="8,4" FontSize="12" Margin="0,0,6,5"/><Button x:Name="PasteImageButton" Content="貼上截圖" Padding="8,4" FontSize="12" Margin="0,0,6,5"/><StackPanel x:Name="ImageDraft" Orientation="Horizontal" Visibility="Collapsed"><Image x:Name="ImageDraftThumb" Width="38" Height="30" Stretch="Uniform"/><TextBlock x:Name="ImageDraftText" Foreground="{DynamicResource Muted}" MaxWidth="104" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12"/><Button x:Name="RemoveImageButton" AutomationProperties.Name="移除圖片" Content="×" Padding="5,2" Margin="4,0,0,5"/></StackPanel></StackPanel>
+     <TextBox x:Name="Input" Grid.Row="1" MinHeight="58" MaxHeight="92" FontSize="15" AutomationProperties.Name="輸入訊息" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" MaxLength="1000" BorderThickness="0" Background="Transparent" Padding="2" ToolTip="輸入訊息；Ctrl+Enter 送出，Enter 換行"/>
+     <TextBlock Grid.Row="1" Margin="5,4" FontSize="15" IsHitTestVisible="False" Foreground="{DynamicResource Muted}" Text="輸入訊息…">
+      <TextBlock.Style>
+       <Style TargetType="TextBlock">
+        <Setter Property="Visibility" Value="Collapsed"/>
+        <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=Input}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+       </Style>
+      </TextBlock.Style>
+     </TextBlock>
+     <Grid Grid.Row="2" Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <TextBlock Text="Ctrl + Enter 送出" Foreground="{DynamicResource Muted}" FontSize="12" VerticalAlignment="Center"/>
+      <Button x:Name="StopButton" Content="停止" Grid.Column="1" Margin="0,0,8,0" IsEnabled="False"/>
+      <Button x:Name="SendButton" Content="送出 ↗" Grid.Column="2" Style="{StaticResource SendStyle}" FontWeight="Bold" Padding="18,8"/>
+     </Grid>
+    </Grid>
+   </Border>
+  </Grid>
+   <Border x:Name="Shade" Background="#92060915" Visibility="Collapsed"/>
+   <Border x:Name="Sidebar" Width="248" Background="{DynamicResource Surface}" CornerRadius="14" Padding="12" HorizontalAlignment="Left" Visibility="Collapsed">
+    <Border.RenderTransform><TranslateTransform/></Border.RenderTransform>
+    <DockPanel>
+     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+      <Button x:Name="DrawerClose" DockPanel.Dock="Right" Content="×" AutomationProperties.Name="關閉側欄" Padding="4" Margin="4,0,0,0"/>
+      <Button x:Name="ChangeSide" DockPanel.Dock="Right" Content="移到右側" FontSize="12" Padding="6,3"/>
+      <TextBlock Text="7RD // SUNDAY" FontFamily="Georgia" FontStyle="Italic" FontSize="15" VerticalAlignment="Center" Foreground="{DynamicResource Accent}"/>
+     </DockPanel>
+     <Button x:Name="NewButton" DockPanel.Dock="Top" Content="＋ 新對話" Style="{StaticResource SendStyle}" Margin="0,0,0,8"/>
+     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+      <Button DockPanel.Dock="Right" x:Name="ClearSearch" Content="清除" Padding="6,3" FontSize="12" Margin="5,0,0,0"/>
+      <Grid>
+       <TextBox x:Name="Search" Padding="6,4" VerticalContentAlignment="Center" AutomationProperties.Name="搜尋名稱或短碼"/>
+       <TextBlock Text="搜尋名稱或短碼" Foreground="{DynamicResource Muted}" Margin="8,0" VerticalAlignment="Center" IsHitTestVisible="False">
+        <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/>
+         <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=Search}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+        </Style></TextBlock.Style>
+       </TextBlock>
+      </Grid>
+     </DockPanel>
+     <TextBlock DockPanel.Dock="Bottom" x:Name="DrawerFeedback" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" FontSize="12" Margin="0,6,0,0"/>
+     <TextBlock DockPanel.Dock="Bottom" x:Name="RoomStatus" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,8,0,0"/>
+     <Button DockPanel.Dock="Bottom" x:Name="RestoreRoom" Content="封存室" Margin="0,6,0,0"/>
+     <StackPanel DockPanel.Dock="Top">
+    <ComboBox x:Name="Sessions" Visibility="Collapsed" MinHeight="38" FocusVisualStyle="{StaticResource Ring}"
               AutomationProperties.Name="聊天室" AutomationProperties.HelpText="{Binding SelectedItem.Identity, RelativeSource={RelativeSource Self}}"
               ToolTip="{Binding SelectedItem.Identity, RelativeSource={RelativeSource Self}}" SelectedValuePath="Chat" TextSearch.TextPath="Label"
               ItemTemplate="{StaticResource RoomRow}" MaxDropDownHeight="360">
@@ -142,52 +220,41 @@
       </ControlTemplate.Triggers>
      </ControlTemplate></ComboBox.Template>
     </ComboBox>
-    <StackPanel Grid.Column="1" Orientation="Horizontal">
-     <Button x:Name="TasksButton" Content="任務" Margin="6,0,0,0"/>
-     <Button x:Name="NewButton" Content="＋ 新對話" Margin="6,0,0,0"/>
-    </StackPanel>
-    <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="0,6,0,0" x:Name="RoomControls">
-     <DockPanel>
-      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-       <Button x:Name="RecallButton" Content="本室記憶" Padding="7,4" ToolTip="本室長期記憶與待確認候選"/>
-       <Button x:Name="RenameRoom" Content="改名" Padding="7,4" Margin="5,0" ToolTip="輸入副室名稱，按 Enter 儲存"/>
-       <Button x:Name="RestoreRoom" Content="取消封存" Padding="7,4"/>
-       <Border BorderThickness="1,0,0,0" BorderBrush="{DynamicResource Stroke}" Padding="8,0,0,0" Margin="8,0,0,0">
-        <Button x:Name="ArchiveRoom" Content="封存" Padding="7,4" ToolTip="封存目前副室並回主聊天室" BorderBrush="{DynamicResource Danger}"/>
-       </Border>
+      <StackPanel x:Name="Editor" Visibility="Collapsed" Margin="0,4,0,8">
+       <TextBlock x:Name="EditLabel" Foreground="{DynamicResource Accent}" FontSize="12"/>
+       <TextBox x:Name="RoomName" Padding="6,5" MaxLength="128" AutomationProperties.Name="副室名稱"/>
+       <TextBlock x:Name="EditError" Foreground="{DynamicResource Danger}" TextWrapping="Wrap" FontSize="12"/>
       </StackPanel>
-      <TextBlock x:Name="RoomStatus" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,4,0" FontSize="12" Foreground="{DynamicResource Muted}"/>
-     </DockPanel>
-     <TextBox x:Name="RoomName" Padding="6,4" MaxLength="128" Visibility="Collapsed" AutomationProperties.Name="副室名稱" ToolTip="Enter 儲存，Esc 取消"/>
-    </Grid>
-   </Grid>
-   <ScrollViewer x:Name="MessagesScroll" AutomationProperties.Name="聊天訊息" FocusVisualStyle="{StaticResource Ring}" Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0"><StackPanel x:Name="Messages"/></ScrollViewer>
-   <Border Grid.Row="4" BorderBrush="{DynamicResource Focus}" BorderThickness="2,0,0,0" Margin="0,8" Padding="8,2,0,2">
-    <StackPanel>
-     <TextBlock x:Name="RoomFeedback" Visibility="Collapsed" Foreground="{DynamicResource Ink}" FontSize="13" TextWrapping="Wrap" LineHeight="19"/>
-     <ScrollViewer x:Name="ResultScroll" MaxHeight="42" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" FocusVisualStyle="{StaticResource Ring}" AutomationProperties.Name="操作結果">
-      <TextBlock x:Name="ProgressText" Foreground="{DynamicResource Muted}" FontSize="13" LineHeight="19" Text="紀錄只存在這台電腦 · Ctrl + Alt + W 隨時叫出" TextWrapping="Wrap"/>
-     </ScrollViewer>
-    </StackPanel>
-   </Border>
-   <Border Grid.Row="5" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Stroke}" BorderThickness="1" CornerRadius="12" Padding="10">
-    <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-     <StackPanel Orientation="Horizontal"><Button x:Name="ImageButton" Content="圖片" Padding="8,4" FontSize="12" Margin="0,0,6,5"/><Button x:Name="PasteImageButton" Content="貼上截圖" Padding="8,4" FontSize="12" Margin="0,0,6,5"/><StackPanel x:Name="ImageDraft" Orientation="Horizontal" Visibility="Collapsed"><Image x:Name="ImageDraftThumb" Width="38" Height="30" Stretch="Uniform"/><TextBlock x:Name="ImageDraftText" Foreground="{DynamicResource Muted}" MaxWidth="104" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12"/><Button x:Name="RemoveImageButton" AutomationProperties.Name="移除圖片" Content="×" Padding="5,2" Margin="4,0,0,5"/></StackPanel></StackPanel>
-     <TextBox x:Name="Input" Grid.Row="1" MinHeight="58" MaxHeight="92" FontSize="15" AutomationProperties.Name="輸入訊息" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" MaxLength="1000" BorderThickness="0" Background="Transparent" Padding="2" ToolTip="輸入訊息；Ctrl+Enter 送出，Enter 換行"/>
-     <TextBlock Grid.Row="1" Margin="5,4" FontSize="15" IsHitTestVisible="False" Foreground="{DynamicResource Muted}" Text="輸入訊息…">
-      <TextBlock.Style>
-       <Style TargetType="TextBlock">
-        <Setter Property="Visibility" Value="Collapsed"/>
-        <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=Input}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
-       </Style>
-      </TextBlock.Style>
-     </TextBlock>
-     <Grid Grid.Row="2" Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-      <TextBlock Text="Ctrl + Enter 送出" Foreground="{DynamicResource Muted}" FontSize="12" VerticalAlignment="Center"/>
-      <Button x:Name="StopButton" Content="停止" Grid.Column="1" Margin="0,0,8,0" IsEnabled="False"/>
-      <Button x:Name="SendButton" Content="送出 ↗" Grid.Column="2" Style="{StaticResource SendStyle}" FontWeight="Bold" Padding="18,8"/>
+     </StackPanel>
+     <Grid x:Name="RoomControls">
+      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+       <ItemsControl x:Name="RoomList">
+        <ItemsControl.ItemTemplate><DataTemplate>
+         <Grid Margin="3,3" Background="Transparent" ToolTip="{Binding Identity}">
+          <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <Button Tag="Room" Padding="6,7" AutomationProperties.Name="{Binding Identity}">
+           <Button.Style><Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Style.Triggers><DataTrigger Binding="{Binding Current}" Value="True">
+             <Setter Property="Background" Value="{DynamicResource Raised}"/>
+             <Setter Property="BorderBrush" Value="{DynamicResource Focus}"/>
+            </DataTrigger></Style.Triggers>
+           </Style></Button.Style>
+           <StackPanel Width="136">
+            <TextBlock Text="{Binding Caption}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold">
+             <TextBlock.Style><Style TargetType="TextBlock"><Style.Triggers><DataTrigger Binding="{Binding IsMain}" Value="True"><Setter Property="Foreground" Value="{DynamicResource Accent}"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+            </TextBlock>
+            <TextBlock Text="{Binding Summary}" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,3,0,0"/>
+           </StackPanel>
+          </Button>
+          <Button Grid.Column="1" Tag="More" ToolTip="房間操作（Shift+F10）" Content="⋯" Padding="4" Margin="4,0,0,0" AutomationProperties.Name="{Binding Identity}"/>
+         </Grid>
+        </DataTemplate></ItemsControl.ItemTemplate>
+       </ItemsControl>
+      </ScrollViewer>
+      <TextBlock x:Name="EmptyRooms" HorizontalAlignment="Center" Margin="0,20" Foreground="{DynamicResource Muted}"/>
      </Grid>
-    </Grid>
+    </DockPanel>
    </Border>
   </Grid>
  </Border>
