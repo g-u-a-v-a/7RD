@@ -242,6 +242,7 @@ namespace WhaleDesk {
   async Task Send(){
    CloseQuestion();
    if(busy||preparingImage||(String.IsNullOrWhiteSpace(input.Text)&&String.IsNullOrEmpty(draftImage)))return;if(!CanSendText()){Notice("模型尚未就緒，請按上方「重新連線」。");return;}string text=String.IsNullOrWhiteSpace(input.Text)?"請描述這張圖片，指出與我可能需要處理的問題有關的內容。":input.Text.Trim();if(text.Length>1000){Notice("請將單則訊息縮短至 1,000 字以內。");return;}
+   if(host.Schedule!=null&&host.Schedule.Conversation!=null)host.Schedule.Conversation.Interacted();
    DiscordCompletion completion;
    taskNotifications.TryGetValue(current.PendingTaskId??"",out completion);
    taskNotifications.Clear();
