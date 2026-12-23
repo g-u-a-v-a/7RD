@@ -30,6 +30,7 @@ namespace WhaleDesk {
    try{await refresh();appsFailed=false;}
    catch(Exception){appsFailed=true;}
   }
+  internal bool StartupReadFailed {get{return startupFailed;}}
   internal bool ReadStartup(Func<bool> read){
    try{bool enabled=read();startupFailed=false;return enabled;}
    catch(Exception){startupFailed=true;return false;}
@@ -341,50 +342,28 @@ namespace WhaleDesk {
    }
   }
   void SettingsDialog(){
-   var w=new Window{Title="7RD // SUNDAY · 設定",Width=500,Height=540,ResizeMode=ResizeMode.NoResize,Owner=Window,WindowStartupLocation=WindowStartupLocation.CenterOwner,Background=(Brush)new BrushConverter().ConvertFromString("#1B1E33"),Foreground=Brushes.White,FontFamily=Window.FontFamily};
-   var p=new StackPanel{Margin=new Thickness(24)};w.Content=p;
-   p.Children.Add(new TextBlock{Text="本機連線",FontSize=23,FontWeight=FontWeights.Bold,Margin=new Thickness(0,0,0,16)});
-   p.Children.Add(new TextBlock{Text="服務位址"});var address=new TextBox{Text=host.Settings.Endpoint,Margin=new Thickness(0,6,0,12),Padding=new Thickness(8)};p.Children.Add(address);
-   p.Children.Add(new TextBlock{Text="模型識別名稱"});var model=new ComboBox{IsEditable=true,ItemsSource=new[]{ModelStartup.ExecutorIdentifier,ModelStartup.Identifier},Text=host.Settings.Model,Margin=new Thickness(0,6,0,12),Padding=new Thickness(6)};p.Children.Add(model);
-   var auto=new CheckBox{Content="開啟 Sunday 時自動載入模型並連線",IsChecked=host.Settings.AutoStartModel,Foreground=Brushes.White,Margin=new Thickness(0,2,0,16)};p.Children.Add(auto);
-   bool startupEnabled=diagnostics.ReadStartup(WindowsStartup.IsEnabled);var login=new CheckBox{Content="登入 Windows 時啟動 Sunday（先只顯示精靈）",IsChecked=startupEnabled,Foreground=Brushes.White,Margin=new Thickness(0,0,0,16)};p.Children.Add(login);
-   var info=new TextBlock{Text="支援 Qwen 9B Q4 與原本的 35B Q3 自動載入。模型已載入時沿用；不會自動卸載其他模型。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)};
-   var row=new StackPanel{Orientation=Orientation.Horizontal};var check=new Button{Content="檢查連線",Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,0,8,10)};var start=new Button{Content="載入模型並連線",Padding=new Thickness(10,6,10,6),VerticalAlignment=VerticalAlignment.Top};row.Children.Add(check);row.Children.Add(start);
-   var details=new Button{Content="連線診斷",Padding=new Thickness(10,6,10,6),Margin=new Thickness(8,0,0,10)};
-   var history=new DiagnosticHistory();
-   var checks=new CatalogChecks();
-   address.TextChanged+=(s,e)=>checks.Invalidate();
-   w.Closed+=(s,e)=>{checks.Invalidate();history.Enable(false);};
-   details.Click+=async(s,e)=>{
-    details.IsEnabled=false;
-    try{
-     string selected=model.Text,endpoint=address.Text;
-     var probe=ManualDiagnostics.Read(endpoint,selected);
-     string report=await Task.Run(()=>diagnostics.Open(()=>CodexConnection.FindCli(true)));
-     var state=await probe;
-     string summary=ManualDiagnostics.Summary(selected,state);
-     if(w.IsVisible){
-      history.Record(DateTime.Now,state);
-      ManualDiagnostics.Show(w,summary,"本次查詢模型  "+selected+"\n"+report,history);
-     }
-    }catch(Exception){info.Text="無法顯示診斷，請稍後再試。";
-    }finally{details.IsEnabled=true;}
+   var settings=host.Settings;
+   var services=new SettingsServices{
+    Catalog=client.Models,
+    Record=message=>diagnostics.Record(message,DateTime.Now),
+    Probe=(endpoint,model)=>ManualDiagnostics.Read(endpoint,model),
+    Report=()=>Task.Run(()=>diagnostics.Open(()=>CodexConnection.FindCli(true))),
+    Summary=ManualDiagnostics.Summary,Copy=Clipboard.SetText,
+    Save=(endpoint,model,auto)=>{
+     settings.Endpoint=endpoint;settings.Model=model;settings.AutoStartModel=auto;
+     Storage.SaveSettings(settings);
+    },
+    Login=WindowsStartup.SetEnabled,
+    Connect=async load=>{
+     if(load)await PrepareConnection();else await Check();
+     return ready;
+    },Stop=Cancel
    };
-   row.Children.Add(details);p.Children.Add(row);p.Children.Add(info);
-   check.Click+=async(s,e)=>{
-    string endpoint=address.Text;
-    await checks.Run(()=>client.Models(endpoint),list=>{
-     string selected=model.Text;model.ItemsSource=list;model.Text=list.Contains(selected)?selected:list.FirstOrDefault();
-     info.Text=list.Count+" 個模型可選。";diagnostics.Record("設定測試已連線 · "+info.Text,DateTime.Now);
-    },ex=>{
-     diagnostics.Record("設定測試無法取得模型清單",DateTime.Now);
-     info.Text=ManualDiagnostics.CatalogFailure(endpoint,ex);
-    });
-   };
-   Action saveValues=()=>{string endpoint=LocalClient.Base(address.Text);if(String.IsNullOrWhiteSpace(model.Text))throw new Exception("請填入模型名稱。");host.Settings.Endpoint=endpoint;host.Settings.Model=model.Text.Trim();host.Settings.AutoStartModel=auto.IsChecked==true;Storage.SaveSettings(host.Settings);WindowsStartup.SetEnabled(login.IsChecked==true);};
-   start.Click+=async(s,e)=>{try{saveValues();w.Close();await PrepareConnection();}catch(Exception ex){info.Text=ex.Message;}};
-   var save=new Button{Content="儲存設定",Padding=new Thickness(12,8,12,8),HorizontalAlignment=HorizontalAlignment.Right};p.Children.Add(save);save.Click+=async(s,e)=>{try{saveValues();w.Close();if(host.Settings.AutoStartModel)await PrepareConnection();else await Check();}catch(Exception ex){info.Text=ex.Message;}};
-   w.ShowDialog();
+   bool login=diagnostics.ReadStartup(WindowsStartup.IsEnabled);
+   var page=new SettingsWindow(services,settings.Endpoint,settings.Model,settings.AutoStartModel,
+    login,diagnostics.StartupReadFailed){Owner=Window};
+   page.ShowDialog();
+   settingsButton.Focus();
   }
  }
  public static class SelfTest {
