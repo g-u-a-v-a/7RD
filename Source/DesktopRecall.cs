@@ -89,7 +89,7 @@ namespace WhaleDesk {
    }
   }
 
-  internal int ImportS1(IEnumerable<Conversation> chats,out int skipped){
+  internal int ImportS1(IEnumerable<Conversation> chats,out int skipped,out int repeated){
    ChannelScope.DesktopWrite();
    var source=new MemoryStore(Storage.Root);
    if(source.Warning.Length!=0)throw new InvalidDataException();
@@ -97,17 +97,18 @@ namespace WhaleDesk {
    var known=chats.ToLookup(c=>Guid.Parse(c.Id));
    var entries=MemoryNotes.ReadChecked().Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)
     .Select(line=>new MemoryFact{Key="manual",Text=line}).Concat(snapshot.AllFacts());
-   skipped=0;
+   skipped=repeated=0;
    using(Lock()){
     var j=JournalRead();
     int before=j.Items.Count;
     int blocked=j.Excluded.Count;
     var seen=new HashSet<string>(j.Items.Select(x=>x.ImportId));
-    seen.UnionWith(j.Excluded);
+    var excluded=new HashSet<string>(j.Excluded);
     foreach(var f in entries){
      string text=f.Text.Trim();
      string identity=DesktopRecall.Identity(f);
-     if(!seen.Add(identity))continue;
+     if(excluded.Contains(identity)){skipped++;continue;}
+     if(seen.Contains(identity)){repeated++;continue;}
      bool manual=f.Key=="manual",explicitNote=f.Key.StartsWith("explicit:",StringComparison.Ordinal);
      Guid room=Guid.Empty,msg=Guid.Empty;
      bool located=!manual && Guid.TryParse(f.ConversationId,out room) && known[room].Count()==1;
@@ -117,7 +118,7 @@ namespace WhaleDesk {
      }).ToArray():new Message[0];
      if(matches.Any(m=>m.Role!="user" || m.Incomplete || !String.IsNullOrEmpty(m.Source) || !String.IsNullOrEmpty(m.ImageId))){
       // Retain only an exclusion fingerprint so S1 fallback cannot re-inject a non-desktop record.
-      j.Excluded.Add(identity);skipped++;continue;
+      excluded.Add(identity);j.Excluded.Add(identity);skipped++;continue;
      }
      if(!RecallRules.Safe(text)){skipped++;continue;}
      if(!located)room=Guid.Empty; // review inbox, never infer a source
@@ -128,6 +129,7 @@ namespace WhaleDesk {
      string topic=f.Key=="language"?"語言":f.Key=="occupation"?"職業":MemoryPolicy.Label(f.Key);
      if(manual || explicitNote)topic=match!=null?match.Topic:"筆記 "+identity.Substring(0,12);
      if(f.Edited)origin+=" · 已人工修正";
+     seen.Add(identity);
      RegisterDesktopRoom(room);
      Register(j,new Recall{Room=room,Scope=room==Guid.Empty?ContextScope.DesktopShared:ContextScope.Room,
       ImportId=identity,Origin=origin,Text=text,Topic=topic,Kind=match==null?RecallKind.Fact:match.Kind,

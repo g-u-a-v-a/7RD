@@ -30,7 +30,46 @@ namespace WhaleDesk {
    w.ShowActivated=false;w.ShowInTaskbar=false;w.Opacity=0;w.Show();w.UpdateLayout();
    Check(w.Rows.ActualWidth>150 && w.Edit.ActualHeight>50 && w.Confirm.ActualWidth>40,"WPF layout");
   }
+  static void Feedback(){
+   Storage.Root=Path.Combine(SecureFiles.Home,"feedback-"+Guid.NewGuid().ToString("N"));
+   var chat=new Conversation{Id=Guid.Empty.ToString("N")};
+   var w=new RecallWindow(chat,new[]{chat});
+   w.Width=w.MinWidth;w.Height=w.MinHeight;
+   Show(w);
+   Click(w.Import);w.UpdateLayout();
+   var first=w.Status.Text;
+   Check(first.Contains("無可匯入的舊記憶") && w.Rows.Items.Count==0,"empty S1 feedback");
+   double distance=w.Status.TranslatePoint(new Point(),w).Y-w.Import.TranslatePoint(new Point(0,w.Import.ActualHeight),w).Y;
+   Check(w.Status.IsVisible && w.Status.ActualHeight>15 && distance>=0 && distance<25,"result next to buttons at minimum window size");
+   Click(w.Import);
+   Check(w.Status.Text!=first && w.Status.Text.Contains("無可匯入"),"repeat empty click visible");
+   Click(w.Extract);
+   Check(w.Status.Text.Contains("擷取 0 筆") && w.Rows.Items.Count==0,"empty extraction feedback");
+   chat.Messages.Add(new Message{Role="user",Text="我不喜歡咖啡"});
+   Click(w.Extract);
+   Check(w.Status.Text.Contains("沒有符合條件的新候選"),"ineligible extraction feedback");
+   File.WriteAllText(Path.Combine(Storage.Root,"memory.json"),"{SYNTHETIC-INVALID");
+   Click(w.Import);
+   Check(w.Status.Text.Contains("匯入失敗") && w.Status.Text.Contains("格式") &&
+    !w.Status.Text.Contains("SYNTHETIC"),"invalid S1 safe reason");
+   MemoryNotes.Save("我偏好合成紅茶");
+   Click(w.Import);
+   Check(w.Status.Text.Contains("匯入 1 筆候選") && w.Rows.Items.Count==1,"import recovery");
+   Click(w.Import);
+   Check(w.Status.Text.Contains("已匯入過，略過 1 筆") && w.Rows.Items.Count==1,"repeat S1 count");
+   using(File.Open(Path.Combine(DesktopRecall.DirectoryPath,"store.lock"),FileMode.Open,FileAccess.ReadWrite,FileShare.None)){
+    Click(w.Extract);
+    Check(w.Status.Text.Contains("擷取失敗") && w.Status.Text.Contains("讀寫失敗"),"extraction lock reason");
+   }
+   chat.Messages.Add(new Message{Role="user",Text="我偏好條列回答"});
+   Click(w.Extract);
+   Check(w.Status.Text.Contains("擷取 1 筆候選") && w.Rows.Items.Count==2,"extraction recovery");
+   Click(w.Extract);
+   Check(w.Status.Text.Contains("擷取 0 筆") && w.Rows.Items.Count==2,"repeat extraction feedback");
+   w.Close();
+  }
   internal static void Run(){
+   Feedback();
    Storage.Root=Path.Combine(SecureFiles.Home,"wiring-"+Guid.NewGuid().ToString("N"));
    var main=new Conversation{Id=Guid.Empty.ToString("N")};
    var side=new Conversation();var other=new Conversation();
@@ -52,7 +91,10 @@ namespace WhaleDesk {
    Check(!Prompt(main).Contains(command) && Prompt(side).Contains(command),"known side S1 scoped before import");
    var w=new RecallWindow(main,chats);Show(w);
    Check(w.Rows.Items.Count==0 && Prompt(main).Contains(note),"opening is passive");
-   Click(w.Import);Click(w.Import);
+   Click(w.Import);
+   Check(w.Status.Text.Contains("匯入 3 筆候選") && w.Status.Text.Contains("不符合匯入條件，略過 1 筆"),"multi-room and excluded counts");
+   Click(w.Import);
+   Check(w.Status.Text.Contains("已匯入過，略過 3 筆") && w.Status.Text.Contains("不符合匯入條件，略過 1 筆"),"excluded never counted as imported");
    var db=DesktopRecall.Open();
    Check(db.DesktopHistory().Length==3 && db.DesktopHistory().All(x=>x.State==RecallState.Candidate),"three S1 kinds idempotent");
    Check(original.SequenceEqual(File.ReadAllBytes(file)) && MemoryNotes.Read()==note &&
@@ -100,13 +142,13 @@ namespace WhaleDesk {
    Check(!Prompt(side).Contains(command) && !Prompt(main).Contains("合成烏龍茶"),"all memory suppression");
    old.SetSuppressed(false);
    using(ChannelScope.PrivateQuestion()){
-    int ignored;
-    Check(Denied(()=>db.ImportS1(chats,out ignored)),"private import denied");
+    int ignored,repeated;
+    Check(Denied(()=>db.ImportS1(chats,out ignored,out repeated)),"private import denied");
     Check(Denied(()=>db.ExtractDesktop(side)) && !Prompt(side).Contains(command),"private A");
    }
    using(ChannelScope.DirectMessage()){
-    int ignored;
-    Check(Denied(()=>db.ImportS1(chats,out ignored)),"DM import denied");
+    int ignored,repeated;
+    Check(Denied(()=>db.ImportS1(chats,out ignored,out repeated)),"DM import denied");
     Check(Denied(()=>db.ExtractDesktop(main)) && Denied(()=>Prompt(main)) && Denied(()=>db.DesktopHistory()),"Discord isolation");
    }
    string big=new string('測',140);
