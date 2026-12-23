@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -12,7 +13,8 @@ namespace WhaleDesk {
   readonly Conversation chat;
   readonly IEnumerable<Conversation> chats;
   internal readonly ListBox Rows=new ListBox();
-  readonly TextBlock status=new TextBlock{TextWrapping=TextWrapping.Wrap};
+  internal readonly TextBlock Status=new TextBlock{TextWrapping=TextWrapping.Wrap,Padding=new Thickness(9,6,9,6),
+   Margin=new Thickness(0,3,0,6),FontWeight=FontWeights.SemiBold};
   internal readonly TextBox SourceText=Field(true),Edit=Field(false),Conflict=Field(true);
   internal readonly Button Confirm,Reject,Promote,Revoke,Extract,Import;
   Recall selected,prior;
@@ -23,11 +25,42 @@ namespace WhaleDesk {
   static void Caption(Panel panel,string title){
    panel.Children.Add(new TextBlock{Text=title,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,10,0,5)});
   }
-  Button ActionButton(Panel panel,string label,Action action){
+  // Never display raw exceptions: serializers can include the source text.
+  static string FailureReason(Exception error){
+   if(error is UnauthorizedAccessException)return "沒有讀寫資料的權限。";
+   if(error is InvalidDataException || error is ArgumentException || error is FormatException)
+    return "資料無法讀取或格式不正確，請檢查來源與記憶檔。";
+   if(error is IOException)return "檔案使用中或讀寫失敗，請稍後再試。";
+   if(error is InvalidOperationException)return "目前的聊天室或資料狀態不允許此操作。";
+   return "處理資料時發生未預期的錯誤，請重新開啟視窗。";
+  }
+  void Report(string text,bool failed){
+   Status.Text=text;
+   Status.Background=failed?Brushes.MistyRose:Brushes.AliceBlue;
+   Status.Foreground=failed?Brushes.DarkRed:Brushes.MidnightBlue;
+  }
+  Button ActionButton(Panel panel,string label,Func<string> action,string operation=null){
+   int attempts=0;
    var b=new Button{Content=label,Margin=new Thickness(0,5,8,5),Padding=new Thickness(11,6,11,6)};
    b.Click+=delegate {
-    try{status.Text="";action();Reload();}
-    catch(Exception){ClearSelection();status.Text="操作未完成。請檢查內容與版本，重新開啟視窗。";}
+    string attempt=operation==null?"":"（第 "+(++attempts)+" 次"+operation+"）";
+    string result;
+    try{
+     result=action()+attempt;
+    }catch(Exception error){
+     ClearSelection();
+     Report(operation==null?"操作未完成。請檢查內容與版本，重新開啟視窗。":
+      operation+"失敗。"+FailureReason(error)+attempt,true);
+     return;
+    }
+    try{
+     Reload();
+     bool inspectFailed=Rows.Items.Count>0 && selected==null;
+     Report(result+(inspectFailed?" 無法檢視來源，請重新開啟。":""),inspectFailed);
+    }catch(Exception error){
+     ClearSelection();
+     Report(result+" 清單更新失敗。"+FailureReason(error),true);
+    }
    };
    panel.Children.Add(b);return b;
   }
@@ -43,30 +76,38 @@ namespace WhaleDesk {
    var top=new StackPanel();DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
    Caption(top,chat.IsMain?"主室  ·  確認後桌面共用":"副室  ·  確認後僅限本室，晉升共用須再次確認");
    var tools=new WrapPanel();top.Children.Add(tools);
-   Extract=ActionButton(tools,"擷取本室最近 64 則",()=>status.Text="新增 "+store.ExtractDesktop(chat)+" 筆候選。");
+   Extract=ActionButton(tools,"擷取本室最近 64 則",()=>{
+    int count=store.ExtractDesktop(chat);
+    return count==0?"擷取 0 筆。最近 64 則訊息中沒有符合條件的新候選。":"擷取 "+count+" 筆候選，待確認。";
+   },"擷取");
    Import=ActionButton(tools,"匯入 S1 為候選",()=>{
-    int skipped;
-    int count=store.ImportS1(chats,out skipped);
-    status.Text="新增 "+count+" 筆，略過不合規 "+skipped+" 筆。請切換至各來源室審核。";
-   });
+    int skipped,repeated;
+    int count=store.ImportS1(chats,out skipped,out repeated);
+    var parts=new List<string>();
+    if(count>0)parts.Add("匯入 "+count+" 筆候選。");
+    if(repeated>0)parts.Add("已匯入過，略過 "+repeated+" 筆。");
+    if(skipped>0)parts.Add("不符合匯入條件，略過 "+skipped+" 筆。");
+    if(count>0)parts.Add("請在各來源室審核。");
+    return parts.Count==0?"無可匯入的舊記憶。":String.Join(" ",parts);
+   },"匯入");
    Import.Visibility=chat.IsMain?Visibility.Visible:Visibility.Collapsed;
+   top.Children.Add(Status);
    if(chat.IsMain)top.Children.Add(new TextBlock{Text="匯入涵蓋所有室。舊檔保留，匯入項目暫停用於聊天，確認後才生效。來源室不明者在此審核。",TextWrapping=TextWrapping.Wrap});
-   DockPanel.SetDock(status,Dock.Bottom);status.Margin=new Thickness(0,8,0,0);root.Children.Add(status);
    var actions=new WrapPanel();DockPanel.SetDock(actions,Dock.Bottom);root.Children.Add(actions);
    Confirm=ActionButton(actions,"確認生效",()=>{
     string text=Edit.Text.Trim();
     if(!RecallRules.Safe(text))throw new ArgumentException();
     if(selected.State==RecallState.Confirmed){
-     if(text==selected.Text){status.Text="內容未變更。";return;}
+     if(text==selected.Text)return "內容未變更。";
      store.EditActive(selected.Version,text);
     }else store.DecideRecall(selected.Version,true,prior==null?0:prior.Version,text==selected.Text?null:text);
-    status.Text="已確認。";
+    return "已確認。";
    });
-   Reject=ActionButton(actions,"拒絕候選",()=>store.DecideRecall(selected.Version,false));
+   Reject=ActionButton(actions,"拒絕候選",()=>{store.DecideRecall(selected.Version,false);return "已拒絕候選。";});
    Promote=ActionButton(actions,"提出晉升共用",()=>{
-    store.PromoteRecall(selected.Version);status.Text="已建立共用候選，請再次檢視並確認。";
+    store.PromoteRecall(selected.Version);return "已建立共用候選，請再次檢視並確認。";
    });
-   Revoke=ActionButton(actions,"撤銷生效",()=>store.RevokeRecall(selected.Version));
+   Revoke=ActionButton(actions,"撤銷生效",()=>{store.RevokeRecall(selected.Version);return "已撤銷。";});
    var detail=new StackPanel{Width=420,Margin=new Thickness(16,0,0,0)};
    DockPanel.SetDock(detail,Dock.Right);root.Children.Add(detail);
    Caption(detail,"來源與原句");detail.Children.Add(SourceText);
@@ -77,7 +118,7 @@ namespace WhaleDesk {
    root.Children.Add(Rows);
    Rows.SelectionChanged+=delegate{
     try{Inspect();}
-    catch(Exception){ClearSelection();status.Text="無法檢視來源，請重新開啟。";}
+    catch(Exception){ClearSelection();Report("無法檢視來源，請重新開啟。",true);}
    };
    Reload();
   }
@@ -92,7 +133,7 @@ namespace WhaleDesk {
      TextWrapping=TextWrapping.Wrap,Margin=new Thickness(5)}});
    }
    if(Rows.Items.Count>0)Rows.SelectedIndex=0;
-   else if(status.Text=="")status.Text="本室尚無候選或生效版本。";
+   if(Status.Text=="")Report(Rows.Items.Count==0?"本室尚無候選或生效版本。":"請選取記憶以檢視來源。",false);
   }
   void ClearSelection(){
    selected=prior=null;
