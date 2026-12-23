@@ -97,6 +97,9 @@ namespace WhaleDesk {
    }
   }
   readonly GatewayState gateway=new GatewayState();
+  void RejectedLogin(){
+   cancel.Cancel();
+  }
   void Invalidate(){
    connected=false;delivery=null;speech=null;gateway.Reset();session=Guid.NewGuid();
   }
@@ -128,6 +131,7 @@ namespace WhaleDesk {
     ct.ThrowIfCancellationRequested();
     using(var body=new StringContent(Storage.Json().Serialize(new{recipient_id=owner}),Encoding.UTF8,"application/json"))
     using(var response=await http.PostAsync(api+"users/@me/channels",body,ct).ConfigureAwait(false)){
+     if((int)response.StatusCode==401)RejectedLogin();
      response.EnsureSuccessStatusCode();
      var dm=Storage.Json().Deserialize<DirectChannel>(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
      if(dm.type!=1||!ValidId(dm.id)||dm.recipients==null||dm.recipients.Length!=1||dm.recipients[0].id!=owner)
@@ -140,8 +144,10 @@ namespace WhaleDesk {
     var live=AuthorizedDelivery();
     if(live==null||live!=delivery||live.Owner!=owner||live.Session!=session)throw new OperationCanceledException();
     using(var body=new StringContent(json,Encoding.UTF8,"application/json"))
-    using(var response=await http.PostAsync(api+"channels/"+channel+"/messages",body,ct).ConfigureAwait(false))
+    using(var response=await http.PostAsync(api+"channels/"+channel+"/messages",body,ct).ConfigureAwait(false)){
+     if((int)response.StatusCode==401)RejectedLogin();
      response.EnsureSuccessStatusCode();
+    }
    }
   }
   class DirectChannel {public string id{get;set;} public int type{get;set;} public User[] recipients{get;set;}}
@@ -386,7 +392,7 @@ namespace WhaleDesk {
       if(ValidId(owner)&&user.id!=owner){
        speech=new DiscordSpeechSession(user.id,owner,key,gateway.Lifetime.Token,
         ()=>current==this&&connected&&expectedBot==user.id,
-        saveLogin?DiscordStore.Desktop():null,null,()=>null,online.Number,()=>current==this&&!ct.IsCancellationRequested);
+        saveLogin?DiscordStore.Desktop():null,null,()=>null,online.Number,()=>current==this&&!ct.IsCancellationRequested,RejectedLogin);
        speech.Link(online.Token);
       }
       if(tasksEnabled&&ValidId(owner))
@@ -491,6 +497,7 @@ namespace WhaleDesk {
       for(int i=0;i<2;i++){
        using(var content=new StringContent(body,Encoding.UTF8,"application/json"))
        using(var response=await http.PostAsync("https://discord.com/api/v10/channels/"+msg.channel_id+"/messages",content,ct)){
+        if((int)response.StatusCode==401)RejectedLogin();
         if((int)response.StatusCode==429&&i==0){
          var delay=response.Headers.RetryAfter;
          await Task.Delay(delay==null||!delay.Delta.HasValue?TimeSpan.FromSeconds(10):delay.Delta.Value,ct);

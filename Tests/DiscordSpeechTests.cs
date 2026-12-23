@@ -509,6 +509,25 @@ class DiscordSpeechTests {
    }
    if(args.Contains("--local")){LocalOnly();return 0;}
    if(args.Contains("--quality")){DiscordConversationQuality.Run();return 0;}
+   Test("gateway manual revocation while suspended",l=>{
+    l.Gate.SetDiscord(false);
+    l.Session=new DiscordSpeechSession(FakeDiscord.Bot,FakeDiscord.Owner,"fixture-only",l.Life.Token,()=>l.Online,null,l.Api,null,1,()=>true);
+    Check(l.Gate.SetDiscord(true));
+    l.Online=false;l.Gate.Recheck();
+    Check(l.Gate.DiscordEnabled&&!l.Prepare());
+    l.Gate.SetDiscord(false);l.Online=true;l.Gate.Recheck();
+    Check(!l.Gate.DiscordEnabled&&!l.Prepare()&&l.Api.Messages==0);
+   });
+   Test("gateway rejected login notifies",l=>{
+    l.Gate.SetDiscord(false);
+    int notices=0;
+    l.Gate.AuthorizationLost+=()=>Interlocked.Increment(ref notices);
+    l.Session=new DiscordSpeechSession(FakeDiscord.Bot,FakeDiscord.Owner,"fixture-only",l.Life.Token,()=>l.Online,null,l.Api,null,1,()=>true,()=>l.Life.Cancel());
+    Check(l.Gate.SetDiscord(true));
+    l.Api.IdentityCode=401;
+    Check(!l.Prepare());l.Gate.Recheck();
+    Check(!l.Gate.DiscordEnabled&&l.Gate.InvalidatedAt.HasValue&&notices==1&&l.Api.Messages==0);
+   });
    Test("gateway resume and revoke",l=>{
     var g=new DiscordBot.GatewayState();
     g.Begin("fixture",42,"wss://gateway-us-east1-b.discord.gg",l.Life.Token);

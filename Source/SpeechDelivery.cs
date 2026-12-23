@@ -89,7 +89,7 @@ namespace WhaleDesk {
   }
   internal Guid Desktop {get{return desktop;}}
   internal bool HasDiscord {get{return connection!=null;}}
-  internal bool DiscordEnabled {get{lock(sync)return Enabled&&DiscordCurrent();}}
+  internal bool DiscordEnabled {get{lock(sync)return Enabled&&ConnectionIssue()==TraceReason.none;}}
   internal bool Sending {get{lock(sync)return flight!=null;}}
   internal string DeliveryStatus {get;private set;}
   internal void AttachDiscord(ProactiveClock clock,IDiaryProbe probe,Func<DiscordSpeechSession> current){

@@ -23,6 +23,10 @@ namespace WhaleDesk {
   internal readonly SpeechAddress Address;
   internal readonly CancellationToken Lifetime;
   readonly Func<bool> online,resumable;
+  readonly Action rejectedLogin;
+  void CheckLogin(HttpResponseMessage response){
+   if((int)response.StatusCode==401&&rejectedLogin!=null)rejectedLogin();
+  }
   sealed class Transport {internal CancellationToken Token;}
   volatile Transport transport;
   internal void Link(CancellationToken token){transport=new Transport{Token=token};}
@@ -45,7 +49,8 @@ namespace WhaleDesk {
   readonly HttpMessageHandler fixture;
   const string api="https://discord.com/api/v10/";
   internal DiscordSpeechSession(string bot,string owner,string secret,CancellationToken lifetime,Func<bool> connected,
-                               DiscordStore profile=null,HttpMessageHandler testHandler=null,Func<string> chat=null,long number=0,Func<bool> canResume=null){
+                               DiscordStore profile=null,HttpMessageHandler testHandler=null,Func<string> chat=null,long number=0,Func<bool> canResume=null,Action rejected=null){
+   rejectedLogin=rejected;
    resumable=canResume;Link(lifetime);
    Number=number;
    readBinding=chat;binding=chat!=null?chat():profile==null?null:profile.BindingProfile().ChatId;
@@ -91,6 +96,7 @@ namespace WhaleDesk {
    Validate(ct);
    using(var client=Client()){
     using(var response=await client.GetAsync(api+"users/@me",ct).ConfigureAwait(false)){
+     CheckLogin(response);
      if(!response.IsSuccessStatusCode){
       int code=(int)response.StatusCode;
       string reason=code==401?"登入憑證遭拒，請核對安裝位置與 Bot 登入設定":
@@ -115,6 +121,7 @@ namespace WhaleDesk {
     Validate(ct);
     using(var body=Json(new{recipient_id=Address.Owner}))
     using(var response=await client.PostAsync(api+"users/@me/channels",body,ct).ConfigureAwait(false)){
+     CheckLogin(response);
      if(!response.IsSuccessStatusCode)throw new SpeechBlocked("無法取得指定私訊通道");
      var dm=SecureFiles.Json().Deserialize<Channel>(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
      if(dm==null||dm.type!=1||dm.guild_id!=null||!DiscordBot.ValidId(dm.id)||dm.recipients==null||
@@ -139,6 +146,7 @@ namespace WhaleDesk {
     // Exactly one POST. No gateway reply loop or 429 retry here.
     if(beforeSend!=null)beforeSend();
     using(var response=await client.PostAsync(api+"channels/"+channel+"/messages",body,ct).ConfigureAwait(false)){
+     CheckLogin(response);
      int status=(int)response.StatusCode;
      if(status>=400&&status<500&&status!=408)return DiscordReceipt.Rejected;
      if(!response.IsSuccessStatusCode)return DiscordReceipt.Unknown;
