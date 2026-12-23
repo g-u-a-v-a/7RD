@@ -13,6 +13,7 @@ namespace WhaleDesk {
   public Guid Room;
   public long First,Last,CreatedUtc,UpdatedUtc;
   public string Topic,Text;
+  public string ImportId,Origin,DesktopMessage;
   public ContextScope Scope;
   public RecallKind Kind;
   public RecallMethod Method;
@@ -65,17 +66,21 @@ namespace WhaleDesk {
   sealed class Journal {
    public int Schema;
    public List<Recall> Items;
+   public List<string> Excluded=new List<string>();
   }
   static bool ValidRecall(Recall r){
-   return r!=null && RecallRules.Safe(r.Text) && RecallRules.Safe(r.Topic) && r.Topic.Length<=32 &&
-    r.First>=0 && r.Last==r.First && (r.First>0 || r.Method==RecallMethod.Manual) &&
+   Guid message;
+   return r!=null && (r.DesktopMessage==null || (Guid.TryParseExact(r.DesktopMessage,"N",out message) && message!=Guid.Empty && r.First==0)) &&
+    (r.ImportId==null || (r.ImportId.Length==64 && !String.IsNullOrEmpty(r.Origin) && r.First==0)) &&
+    RecallRules.Safe(r.Text) && RecallRules.Safe(r.Topic) && r.Topic.Length<=32 &&
+    r.First>=0 && r.Last==r.First && (r.First>0 || r.Method==RecallMethod.Manual || !String.IsNullOrEmpty(r.DesktopMessage)) &&
     r.CreatedUtc>0 && r.CreatedUtc<=r.UpdatedUtc && r.UpdatedUtc<=DateTime.MaxValue.Ticks &&
     (r.Scope==ContextScope.Room || r.Scope==ContextScope.DesktopShared) &&
     Enum.IsDefined(typeof(RecallMethod),r.Method) && Enum.IsDefined(typeof(RecallKind),r.Kind) &&
     Enum.IsDefined(typeof(RecallState),r.State);
   }
   static bool ValidJournal(Journal j){
-   if(j==null || j.Schema!=1 || j.Items==null)return false;
+   if(j==null || j.Schema!=1 || j.Items==null || j.Excluded==null)return false;
    int index=0;
    var active=new HashSet<string>();
    foreach(var r in j.Items){
@@ -178,7 +183,12 @@ namespace WhaleDesk {
   internal string RecallSource(Guid room,int version){
    ChannelScope.DesktopRead();
    using(Lock()){
-    var r=JournalRead().Items.Single(x=>x.Room==room && x.Version==version);
+    var history=JournalRead();
+    var r=history.Items.Single(x=>x.Room==room && x.Version==version);
+    if(r.Origin!=null || r.DesktopMessage!=null){
+     while(r.Parent!=0)r=history.Items[r.Parent-1];
+     return (r.Origin??("桌面訊息 "+r.DesktopMessage))+"\n"+r.Text;
+    }
     return r.First==0?"人工筆記":Evidence(room,r.First,r.Last).Single().Text;
    }
   }
@@ -192,6 +202,16 @@ namespace WhaleDesk {
      Topic=topic,Kind=kind,Text=text,Method=RecallMethod.Manual};
     Register(j,r,Existing(j,r)==null?RecallState.Confirmed:RecallState.Candidate);
     JournalSave(j);return r;
+   }
+  }
+  internal Recall EditActive(int version,string text){
+   ChannelScope.DesktopWrite();
+   using(Lock()){
+    var j=JournalRead();var r=Require(j,version,RecallState.Confirmed);Writable(r.Room);
+    Mark(r,RecallState.Superseded);
+    var next=Revision(j,r,text,RecallState.Confirmed);
+    next.Replaces=version;next.Overrides=r.Overrides;
+    JournalSave(j);return next;
    }
   }
   internal void RevokeRecall(int version){
@@ -214,7 +234,7 @@ namespace WhaleDesk {
   }
   static Recall Revision(Journal j,Recall r,string text,RecallState state){
    return Register(j,new Recall{Room=r.Room,Scope=r.Scope,First=r.First,Last=r.Last,Topic=r.Topic,
-    Kind=r.Kind,Text=text,Method=RecallMethod.Manual,Parent=r.Version},state);
+    Origin=r.Origin,DesktopMessage=r.DesktopMessage,ImportId=r.ImportId,Kind=r.Kind,Text=text,Method=RecallMethod.Manual,Parent=r.Version},state);
   }
   internal Recall DecideRecall(int version,bool confirm,int replace=0,string edit=null){
    ChannelScope.DesktopWrite();
@@ -251,7 +271,10 @@ namespace WhaleDesk {
   public ContextItem Summary(Guid room){ChannelScope.DesktopRead();return new SummaryReader(store).Summary(room);}
   public IEnumerable<ContextItem> Memories(Guid room){
    if(suppressed)return Enumerable.Empty<ContextItem>();
-   var active=store.RecallHistory(room).Where(x=>x.State==RecallState.Confirmed);
+   return Select(store.RecallHistory(room),room);
+  }
+  internal static IEnumerable<ContextItem> Select(IEnumerable<Recall> rows,Guid room){
+   var active=rows.Where(x=>x.Visible(room)).Where(x=>x.State==RecallState.Confirmed);
    // A room-specific exception never changes the shared record in another room.
    return active.GroupBy(x=>x.Topic).Select(g=>g.OrderByDescending(x=>x.Scope==ContextScope.Room).First())
     .OrderByDescending(x=>x.Method==RecallMethod.Manual).ThenByDescending(x=>x.Version)

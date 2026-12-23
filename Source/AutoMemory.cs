@@ -122,16 +122,25 @@ namespace WhaleDesk {
   public static string Context(string query){
    bool suppressed;return Context(query,out suppressed);
   }
-  internal static string Context(string query,out bool suppressed){
+  internal static string Context(string query,out bool suppressed,Func<MemoryFact,bool> imported=null,Guid? room=null){
    var store=new MemoryStore(Storage.Root);var snapshot=store.Snapshot();
    suppressed=snapshot.SuppressContext||store.readOnly;
    if(suppressed)return "";
    string manual=MemoryNotes.Read();
    if(MemoryPolicy.Sensitive(manual))manual="";
+   if(imported!=null)manual=String.Join("\n",manual.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries).Where(line=>!imported(new MemoryFact{Key="manual",Text=line})));
    var result=new StringBuilder(manual);int remaining=600-manual.Length;
    if(!snapshot.Enabled)return manual;
    Func<MemoryFact,int> rank=f=>(MemoryPolicy.Keys.Take(4).Contains(f.Key)?30:0)+(QueryMatches(query,f)?40:0);
-   foreach(var f in snapshot.AllFacts().OrderByDescending(rank).ThenByDescending(f=>f.Updated)){string line=(result.Length>0?"\n":"")+"["+f.Label+"] "+f.Text;if(line.Length>remaining)continue;result.Append(line);remaining-=line.Length;}return result.ToString();
+   foreach(var f in snapshot.AllFacts().OrderByDescending(rank).ThenByDescending(f=>f.Updated)){
+    Guid source;
+    if(room.HasValue && Guid.TryParse(f.ConversationId,out source) && source!=Guid.Empty && source!=room.Value)continue;
+    if(imported!=null && imported(f))continue;
+    string line=(result.Length>0?"\n":"")+"["+f.Label+"] "+f.Text;
+    if(line.Length>remaining)continue;
+    result.Append(line);remaining-=line.Length;
+   }
+   return result.ToString();
   }
   static bool QueryMatches(string query,MemoryFact f){if(String.IsNullOrEmpty(query))return false;if(query.IndexOf(f.Label,StringComparison.OrdinalIgnoreCase)>=0)return true;for(int i=0;i<f.Text.Length-1;i++){string pair=f.Text.Substring(i,2);if(Regex.IsMatch(pair,@"^[\p{L}\p{N}]{2}$")&&query.IndexOf(pair,StringComparison.OrdinalIgnoreCase)>=0)return true;}return false;}
  }

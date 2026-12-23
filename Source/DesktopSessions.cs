@@ -141,6 +141,11 @@ namespace WhaleDesk {
    finally {selecting=false;}
   }
   void SetupRooms() {
+   Find<Button>("RecallButton").Click+=delegate {
+    if(busy || preparingImage || rooms.ReadOnly || rooms.Archived(current)){Notice("請在聊天室可用且回覆完成後開啟記憶。");return;}
+    try { new RecallWindow(current,rooms.Chats).ShowDialogWithOwner(Window); }
+    catch(Exception){Notice("無法開啟長期記憶，請檢查儲存區。");}
+   };
    rooms=new DesktopSessions();
    chats=rooms.Chats;
    current=rooms.Main ?? chats.FirstOrDefault(c=>!rooms.Archived(c));

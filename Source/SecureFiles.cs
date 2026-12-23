@@ -17,6 +17,7 @@ namespace WhaleDesk {
   }
   internal static ChannelScope PrivateQuestion(){return new ChannelScope(false);}
   internal static ChannelScope DirectMessage(){return new ChannelScope(true);}
+  internal static bool IsPrivateQuestion { get { return current.Value!=null && !current.Value.dm; } }
   internal static void DesktopRead(){
    if(current.Value!=null&&current.Value.dm)throw new InvalidOperationException("私訊無法讀取桌面資料。");
   }

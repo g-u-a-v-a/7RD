@@ -91,6 +91,7 @@
     <Grid Grid.Row="1" Grid.ColumnSpan="2" Margin="0,6,0,0" x:Name="RoomControls">
      <TextBlock x:Name="RoomStatus" VerticalAlignment="Center" FontSize="12" Foreground="#E5CD9F"/>
      <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
+      <Button x:Name="RecallButton" Content="記憶" Padding="7,4" Margin="0,0,5,0" ToolTip="本室長期記憶與待確認候選"/>
       <Button x:Name="RenameRoom" Content="改名" Padding="8,4" ToolTip="輸入副室名稱，按 Enter 儲存"/>
       <Button x:Name="ArchiveRoom" Content="封存" Padding="8,4" Margin="5,0"/>
       <Button x:Name="RestoreRoom" Content="取消封存" Padding="8,4"/>

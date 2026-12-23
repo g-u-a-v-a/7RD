@@ -261,6 +261,7 @@ namespace WhaleDesk {
     Show();
    }
   }
+  [STAThread]
   static int Main(string[] args){
    try{
     SecureFiles.Home=AppDomain.CurrentDomain.BaseDirectory;
@@ -272,6 +273,7 @@ namespace WhaleDesk {
      for(int i=0;i<3;i++)new ChatRoomsS8().Denied(i);
      new ChatRoomsS8().Security();new ChatRoomsS8().Legacy();new ChatRoomsS8().Ranges();new ChatRoomsS8().Quality();
      Console.WriteLine("{0} passed",passed);
+     DesktopRecallTests.Run();
     }
     return 0;
    }catch(Exception ex){Console.WriteLine(ex.Message.StartsWith("FAIL ")?ex.Message:ex.GetType().Name+" "+ex.StackTrace);return 1;}
