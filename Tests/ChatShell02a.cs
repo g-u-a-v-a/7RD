@@ -165,6 +165,12 @@ namespace WhaleDesk {
    var p=item.TranslatePoint(new Point(),win);
    return item.IsVisible&&item.ActualWidth>0&&item.ActualHeight>0&&p.X>=0&&p.Y>=0&&p.X+item.ActualWidth<=win.ActualWidth+1&&p.Y+item.ActualHeight<=win.ActualHeight+1;
   }
+  static void CheckInteraction(FrameworkElement entry){
+   win.UpdateLayout();
+   var center=entry.TranslatePoint(new Point(entry.ActualWidth/2,entry.ActualHeight/2),win);
+   var hit=win.InputHitTest(center) as DependencyObject;
+   Check(Inside(entry)&&hit!=null&&(entry==hit||entry.IsAncestorOf(hit))&&entry.Focus()&&entry.IsKeyboardFocused,"430x550 hit and focus "+entry.Name);
+  }
   static Button Row(DesktopSessions.Row row,int column){
    win.UpdateLayout();
    var list=Get<ItemsControl>("RoomList");
@@ -210,9 +216,11 @@ namespace WhaleDesk {
    Check(win.FindName("ChangeSide")==null&&!xaml.Descendants().Attributes("Content").Any(a=>a.Value=="移到左側"||a.Value=="移到右側"),"no side switch");
    var tools=Get<Button>("ToolsButton");
    var paste=Get<Button>("PasteImageButton");
-   foreach(var entry in new[]{tools,paste}){
-    Check(bar.IsAncestorOf(entry)&&xaml.Descendants().Attributes("Content").Count(a=>a.Value==(string)entry.Content)==1,"sidebar only "+entry.Name);
-   }
+   var image=Get<Button>("ImageButton");
+   var labels=xaml.Descendants().Attributes("Content");
+   Check(bar.IsAncestorOf(tools)&&tools.ActualWidth==restore.ActualWidth&&labels.Count(a=>a.Value=="工具")==1,"single full-width sidebar tool");
+   Check(!bar.IsAncestorOf(paste)&&paste.Parent==image.Parent&&input.Parent==((FrameworkElement)image.Parent).Parent&&
+    labels.Count(a=>a.Value=="貼上截圖")==1,"paste only beside image in composer");
    search.Text="週末";Check(list.Items.Count==2,"search name");
    search.Text="找不到";Check(list.Items.Count==0&&Get<TextBlock>("EmptyRooms").Text.Length>0,"search empty");
    search.Text=pair[1].ShortId;
@@ -288,16 +296,21 @@ namespace WhaleDesk {
    Check(input.Text.Length==900&&result.Text.Contains("重新連線")&&!Get<Button>("SendButton").IsEnabled,"offline draft retained");
    shell.Simulate("就緒");
    OpenDrawer();
-   foreach(var entry in new[]{tools,paste,restore}){
-    var center=entry.TranslatePoint(new Point(entry.ActualWidth/2,entry.ActualHeight/2),win);
-    var hit=win.InputHitTest(center) as DependencyObject;
-    Check(Inside(entry)&&hit!=null&&(entry==hit||entry.IsAncestorOf(hit))&&entry.Focus(),"430x550 drawer hit and focus "+entry.Name);
-   }
+   CheckInteraction(tools);
+   CheckInteraction(restore);
    Click("ToolsButton");
    Check(!Get<Border>("Shade").IsVisible&&result.Text.Contains("未執行真實工具"),"isolated tools closes drawer");
-   OpenDrawer();Click("PasteImageButton");
+   CheckInteraction(image);
+   CheckInteraction(paste);
+   Click("PasteImageButton");
    Check(!Get<Border>("Shade").IsVisible&&input.IsKeyboardFocused&&input.Text.Length==900&&picker.SelectedValue==longRow.Chat&&
-    Inside(Get<StackPanel>("ImageDraft"))&&result.Text.Contains("合成截圖"),"drawer paste retains current draft and focuses input");
+    Inside(Get<StackPanel>("ImageDraft"))&&result.Text.Contains("合成截圖"),"composer paste retains current draft and focuses input");
+   CheckInteraction(Get<Button>("RemoveImageButton"));
+   CheckInteraction(input);
+   CheckInteraction(Get<Button>("SendButton"));
+   shell.Simulate("回覆中");
+   CheckInteraction(Get<Button>("StopButton"));
+   shell.Simulate("就緒");
    shell.Notice("背景更新");win.UpdateLayout();
    Check(Get<TextBlock>("RoomFeedback").Text.Contains("合成截圖"),"persistent synthetic paste result");
    Click("RemoveImageButton");
