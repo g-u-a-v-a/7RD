@@ -127,7 +127,11 @@ namespace WhaleDesk {
     "Monday never silently replaces");
   }
   internal static void Run(){
+#if SYNTHETIC_ONLY
+   Console.WriteLine("SKIP MondayImport (protected seeds)");
+#else
    MondayImport();
+#endif
    Feedback();
    Storage.Root=Path.Combine(SecureFiles.Home,"wiring-"+Guid.NewGuid().ToString("N"));
    var main=new Conversation{Id=Guid.Empty.ToString("N")};
