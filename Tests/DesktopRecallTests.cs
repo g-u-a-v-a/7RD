@@ -68,7 +68,66 @@ namespace WhaleDesk {
    Check(w.Status.Text.Contains("擷取 0 筆") && w.Rows.Items.Count==2,"repeat extraction feedback");
    w.Close();
   }
+  static void MondayImport(){
+   Storage.Root=Path.Combine(SecureFiles.Home,"monday-"+Guid.NewGuid().ToString("N"));
+   var main=new Conversation{Id=Guid.Empty.ToString("N")};
+   var side=new Conversation();
+   var chats=new[]{main,side};
+   var w=new RecallWindow(main,chats);Show(w);
+   var db=DesktopRecall.Open();
+   Check(w.ImportMonday.IsVisible && db.DesktopHistory().Length==0,"Monday no startup import");
+   int ignored;
+   using(ChannelScope.DirectMessage())Check(Denied(()=>db.ImportMonday(Guid.Empty,out ignored)),"Monday DM denied");
+   using(ChannelScope.PrivateQuestion())Check(Denied(()=>db.ImportMonday(Guid.Empty,out ignored)),"Monday private denied");
+   var sw=new RecallWindow(side,chats);
+   Check(sw.ImportMonday.Visibility==Visibility.Collapsed && Denied(()=>db.ImportMonday(Guid.Parse(side.Id),out ignored)),"Monday main only");
+   sw.Close();
+   Click(w.ImportMonday);
+   Check(w.Status.Text.Contains("匯入 11 筆候選") && w.Rows.Items.Count==11,"Monday 11 imported via button");
+   var items=db.DesktopHistory();
+   Check(items.Length==11 && items.All(r=>r.State==RecallState.Candidate && r.Origin=="Monday 種子" &&
+    r.Room==Guid.Empty && r.Scope==ContextScope.DesktopShared) && items.Select(r=>r.ImportId).Distinct().Count()==11,"Monday provenance and candidates");
+   Check(SecureFiles.HashText(String.Join("\n",items.Select(r=>r.Text)))==
+    "2763337ede2979cd1047cd40ad11558ccfabe712b0e0dc7388da5a3dba025111","Monday exact ordered content");
+   bool suppressed;
+   Check(DesktopRecall.Context(main,"demo",out suppressed)=="" && DesktopRecall.Context(side,"demo",out suppressed)=="","Monday no pending prompt");
+   var path=Path.Combine(DesktopRecall.DirectoryPath,ChatRoomStore.RecallKey);
+   var bytes=File.ReadAllBytes(path);
+   Click(w.ImportMonday);
+   Check(w.Status.Text.Contains("已匯入過，略過 11 筆") && File.ReadAllBytes(path).SequenceEqual(bytes),"Monday duplicate no rewrite");
+   var language=items.Single(x=>x.Topic=="語言");
+   Pick(w,language.Text,RecallState.Candidate);
+   Check(w.SourceText.Text=="Monday 種子\n"+language.Text && !RecallRules.Safe(language.Text),"Monday exact preference only");
+   w.Edit.Text=language.Text+"測試";Click(w.Confirm);
+   Check(db.DesktopHistory().All(x=>x.State==RecallState.Candidate),"Monday altered exception denied");
+   Click(w.ImportMonday);Pick(w,language.Text,RecallState.Candidate);Click(w.Confirm);
+   Check(DesktopRecall.Context(main,"demo",out suppressed)==language.Text &&
+    DesktopRecall.Context(side,"demo",out suppressed)==language.Text,"Monday confirmed enters desktop");
+   Pick(w,items[0].Text,RecallState.Candidate);Click(w.Reject);
+   foreach(var item in items.Skip(2))db.DecideRecall(item.Version,true);
+   var c=new RoomContextBuilder(db,"demo",null,new RecallReader(db)).Build(Guid.Empty,8192);
+   Check(c.MemoryBudget==450 && c.MemoryTokens>0 && c.MemoryTokens<=450 && c.Memories.Count<10 &&
+    c.Memories.All(x=>x.Text!=items[0].Text) && DesktopRecall.Context(main,"demo",out suppressed)==String.Join("\n",c.Memories.Select(m=>m.Text)),
+    "Monday 450 budget excludes rejected");
+   w.Close();
+   db=DesktopRecall.Open();
+   Check(db.ImportMonday(Guid.Empty,out ignored)==0 && ignored==11 && db.DesktopHistory().Length==11,"Monday reopen no replay after review");
+   Storage.Root=Path.Combine(SecureFiles.Home,"monday-conflict-"+Guid.NewGuid().ToString("N"));
+   db=DesktopRecall.Open();
+   var old=db.WriteNote(Guid.Empty,"稱呼",RecallKind.Setting,"合成舊稱呼");
+   db.BeforePublish=k=>{throw new IOException();};
+   bool failed=false;
+   try{db.ImportMonday(Guid.Empty,out ignored);}catch(IOException){failed=true;}
+   db.BeforePublish=null;
+   Check(failed && db.DesktopHistory().Single().Text==old.Text,"Monday atomic failure");
+   db.ImportMonday(Guid.Empty,out ignored);
+   var next=db.DesktopHistory().Single(x=>x.ImportId==items[0].ImportId);
+   Check(db.ConflictFor(Guid.Empty,next.Version).Version==old.Version &&
+    Denied(()=>db.DecideRecall(next.Version,true)) && DesktopRecall.Context(main,"demo",out suppressed)==old.Text,
+    "Monday never silently replaces");
+  }
   internal static void Run(){
+   MondayImport();
    Feedback();
    Storage.Root=Path.Combine(SecureFiles.Home,"wiring-"+Guid.NewGuid().ToString("N"));
    var main=new Conversation{Id=Guid.Empty.ToString("N")};
