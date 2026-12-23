@@ -68,7 +68,7 @@ namespace WhaleDesk {
      connected=current!=null?current.Active:connection==DiscordBot.SpeechSession&&DiscordBot.GatewayConnected;
     }catch{}
     var state=InvalidatedAt.HasValue?"已失效（"+ProactiveDiagnostics.Label(LastIssue)+"，"+
-     InvalidatedAt.Value.ToString("MM/dd HH:mm:ss")+"），請重新啟用":destination!=null?"已啟用":"未啟用";
+     InvalidatedAt.Value.ToString("MM/dd HH:mm:ss")+"），請重新啟用":destination!=null?(destination.Suspended?"暫停，等待恢復":"已啟用"):"未啟用";
     return "Discord Bot "+(connected?"已連線":"未連線")+"　·　本次發言授權"+state;
    }}
   }
@@ -101,11 +101,11 @@ namespace WhaleDesk {
     var current=connection();
     if(current==null)return TraceReason.connection_lost;
     if(destination!=current)return TraceReason.connection_replaced;
-    if(!destination.Active)return TraceReason.connection_lost;
+    if(!destination.Active&&!destination.Suspended)return TraceReason.connection_lost;
     return destination.BindingIssue();
    }catch{return TraceReason.verification_failed;}
   }
-  bool DiscordCurrent(){return ConnectionIssue()==TraceReason.none;}
+  bool DiscordCurrent(){return ConnectionIssue()==TraceReason.none&&destination.Active;}
   void Disconnect(TraceReason reason){
    var previous=destination;
    lost.Dispose();destination=null;
@@ -146,7 +146,7 @@ namespace WhaleDesk {
     if(!enabled||pending!=null||flight!=null||checking!=null||!DiscordCurrent()||
        destination.Address!=target||!ledger.Last.Enabled)return false;
     bound=destination;
-    check=checking=CancellationTokenSource.CreateLinkedTokenSource(stop,bound.Lifetime);
+    check=checking=CancellationTokenSource.CreateLinkedTokenSource(stop,bound.Lifetime,bound.TransportToken);
     Status="正在唯讀核對 Bot，尚未使用名額";
     DeliveryStatus=null;
    }
@@ -203,7 +203,7 @@ namespace WhaleDesk {
      var request=view.Request();
      permit=SafetyPolicy.Review(request,(r,ct)=>Task.FromResult(pending==view&&
       view.Request().Fingerprint==r.Fingerprint&&DiscordCurrent()),stop).GetAwaiter().GetResult();
-     operation=CancellationTokenSource.CreateLinkedTokenSource(stop,bound.Lifetime);
+     operation=CancellationTokenSource.CreateLinkedTokenSource(stop,bound.Lifetime,bound.TransportToken);
      operation.CancelAfter(TimeSpan.FromSeconds(25));
      flight=operation;DeliveryStatus=null;
      Status="已批准，正在核對私訊與忙線狀態";

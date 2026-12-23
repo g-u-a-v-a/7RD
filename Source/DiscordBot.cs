@@ -66,7 +66,40 @@ namespace WhaleDesk {
    // Deliberately retain neither the old ID nor a reference to a chat.
    if(!String.IsNullOrEmpty(legacyChatId))storageWarning="舊桌面綁定已拒絕，私訊僅使用自己的記憶。";
   }
-  readonly Guid session=Guid.NewGuid();
+  Guid session=Guid.NewGuid();
+  internal sealed class GatewayState {
+   internal string Id;
+   internal long? Sequence;
+   internal Uri Endpoint=new Uri("wss://gateway.discord.gg/?v=10&encoding=json");
+   internal CancellationTokenSource Lifetime;
+   internal bool Resumable {get{return Id!=null&&Sequence.HasValue&&Lifetime!=null&&!Lifetime.IsCancellationRequested;}}
+   internal void Begin(string id,long? seq,string url,CancellationToken ct){
+    Uri endpoint;
+    if(String.IsNullOrWhiteSpace(id)||!seq.HasValue||seq<0||!Uri.TryCreate(url,UriKind.Absolute,out endpoint)||
+       endpoint.Scheme!="wss"||endpoint.Port!=443||endpoint.UserInfo!=""||
+       !(endpoint.Host=="gateway.discord.gg"||endpoint.Host.StartsWith("gateway-",StringComparison.Ordinal)&&endpoint.Host.EndsWith(".discord.gg",StringComparison.Ordinal)))
+     throw new IOException();
+    Endpoint=new Uri("wss://"+endpoint.Host+"/?v=10&encoding=json");
+    Id=id;Sequence=seq;Lifetime=CancellationTokenSource.CreateLinkedTokenSource(ct);
+   }
+   internal object Handshake(string key,string owner){
+    if(Resumable)return new{op=6,d=new{token=key,session_id=Id,seq=Sequence}};
+    return new{op=2,d=new{token=key,intents=owner==""?0:4096,properties=new{os="windows",browser="Sunday",device="Sunday"}}};
+   }
+   internal void Control(GatewayAttempt attempt,int op,bool ready){
+    bool identified=ready||Resumable;
+    if(op==9)Reset();
+    attempt.CheckOpcode(op,identified);
+   }
+   internal void Reset(){
+    Id=null;Sequence=null;Endpoint=new Uri("wss://gateway.discord.gg/?v=10&encoding=json");
+    if(Lifetime!=null){Lifetime.Cancel();Lifetime.Dispose();Lifetime=null;}
+   }
+  }
+  readonly GatewayState gateway=new GatewayState();
+  void Invalidate(){
+   connected=false;delivery=null;speech=null;gateway.Reset();session=Guid.NewGuid();
+  }
   volatile DiscordDelivery delivery;
   volatile DiscordSpeechSession speech;
   volatile bool connected;
@@ -239,7 +272,7 @@ namespace WhaleDesk {
    initialized=true;
   }
   class Fatal:Exception {}
-  class SocketClosed:IOException {}
+  class SocketClosed:IOException {internal int Code;}
   internal sealed class GatewayAttempt:IDisposable {
    static long serial;
    internal readonly long Number=Interlocked.Increment(ref serial);
@@ -300,7 +333,7 @@ namespace WhaleDesk {
      if(part.MessageType==WebSocketMessageType.Close){
       int code=(int)part.CloseStatus.GetValueOrDefault();
       if(code==4004||code>=4010&&code<=4014)throw new Fatal();
-      throw new SocketClosed();
+      throw new SocketClosed{Code=code};
      }
      if(data.Length+part.Count>1024*1024)throw new IOException();
      data.Write(buffer,0,part.Count);
@@ -314,14 +347,16 @@ namespace WhaleDesk {
     try{
     setup.CancelAfter(20000);
     SafetyPolicy.Demand("web",ActionOrigin.UserInterface);
-    await ws.ConnectAsync(new Uri("wss://gateway.discord.gg/?v=10&encoding=json"),setup.Token);
+    bool resume=gateway.Resumable;
+    await ws.ConnectAsync(gateway.Endpoint,setup.Token);
     var hello=await Receive(ws,setup.Token);
     if(hello.op!=10){online.End=TraceReason.protocol_error;throw new IOException();}
     int interval=Convert.ToInt32(Parse<Dictionary<string,object>>(hello.d)["heartbeat_interval"]);
     var beat=Task.Delay(new Random().Next(interval),ct);
     SafetyPolicy.Demand("web",ActionOrigin.UserInterface);
-    await Send(ws,new{op=2,d=new{token=key,intents=owner==""?0:4096,properties=new{os="windows",browser="Sunday",device="Sunday"}}},setup.Token);
-    long? seq=null;
+    await Send(ws,gateway.Handshake(key,owner),setup.Token);
+    long? seq=gateway.Sequence;
+    var replay=new List<Incoming>();
     bool waiting=false,ready=false;
     var read=Receive(ws,ct);
     var deadline=Task.Delay(25000,ct);
@@ -341,14 +376,18 @@ namespace WhaleDesk {
      if(packet.s.HasValue)seq=packet.s;
      if(packet.op==11)waiting=false;
      if(packet.op==1)await Send(ws,new{op=1,d=seq},ct);
-     online.CheckOpcode(packet.op,ready);
+     gateway.Control(online,packet.op,ready);
      if(packet.op==0&&packet.t=="READY"){
-      var user=Parse<User>(Parse<Dictionary<string,object>>(packet.d)["user"]);
+      if(ready||resume){Invalidate();replay.Clear();resume=false;}
+      var data=Parse<Dictionary<string,object>>(packet.d);
+      var user=Parse<User>(data["user"]);
+      gateway.Begin(data["session_id"] as string,packet.s,data["resume_gateway_url"] as string,ct);
       Ready(user,key,owner,ct);
       if(ValidId(owner)&&user.id!=owner){
-       speech=new DiscordSpeechSession(user.id,owner,key,online.Token,
-        ()=>current==this&&ws.State==WebSocketState.Open&&expectedBot==user.id,
-        saveLogin?DiscordStore.Desktop():null,null,()=>null,online.Number);
+       speech=new DiscordSpeechSession(user.id,owner,key,gateway.Lifetime.Token,
+        ()=>current==this&&connected&&expectedBot==user.id,
+        saveLogin?DiscordStore.Desktop():null,null,()=>null,online.Number,()=>current==this&&!ct.IsCancellationRequested);
+       speech.Link(online.Token);
       }
       if(tasksEnabled&&ValidId(owner))
        delivery=new DiscordDelivery(session,owner,text=>DirectMessage(key,owner,text,online.Token));
@@ -357,9 +396,27 @@ namespace WhaleDesk {
       deadline=Task.Delay(Timeout.Infinite,ct);
       status="已連線 · "+user.username+(String.IsNullOrEmpty(user.discriminator)||user.discriminator=="0"?"":"#"+user.discriminator)+" · "+user.id+(owner==""?" · 僅上線，私訊未啟用":" · 僅限指定帳號私訊");
      }
-     if(owner!=""&&ready&&packet.op==0&&packet.t=="MESSAGE_CREATE"){
-      var m=Parse<Incoming>(packet.d);
-      if(m.Allowed(owner)&&!recent.Contains(m.id)){
+     if(packet.op==0&&packet.t=="RESUMED"){
+      if(!resume||ready||!gateway.Resumable||!initialized)throw new Fatal();
+      if(speech!=null)speech.Link(online.Token);
+      if(tasksEnabled&&ValidId(owner))
+       delivery=new DiscordDelivery(session,owner,text=>DirectMessage(key,owner,text,online.Token));
+      connected=ready=true;online.Ready(true);
+      status="已連線 · 已恢復原工作階段";
+      deadline=Task.Delay(Timeout.Infinite,ct);
+     }
+     if(owner!=""&&(ready||resume)&&packet.op==0&&packet.t=="MESSAGE_CREATE"){
+      var incoming=Parse<Incoming>(packet.d);
+      if(incoming.Allowed(owner)){
+       if(replay.Count<128)replay.Add(incoming);
+       else warning="訊息過多，請稍後重傳。";
+      }
+     }
+     // Commit replay only after Discord confirms this session. An interrupted
+     // replay reconnects from the last committed sequence.
+     if(ready){
+      foreach(var m in replay){
+       if(!recent.Contains(m.id)){
        recent.Enqueue(m.id);
        if(recent.Count>128)recent.Dequeue();
        string text=m.content.Trim();
@@ -370,14 +427,23 @@ namespace WhaleDesk {
        }
        if(!queue.TryAdd(m))warning="訊息過多，請稍後重傳。";
       }
+      }
+      replay.Clear();
+      gateway.Sequence=seq;
      }
      read=Receive(ws,ct);
     }
-    }catch(SocketClosed){online.End=TraceReason.socket_closed;throw;}
+    }catch(SocketClosed close){
+     if(close.Code==4007||close.Code==4009)Invalidate();
+     online.End=TraceReason.socket_closed;throw;}
     catch(Fatal){if(online.End!=TraceReason.invalid_session)online.End=TraceReason.rejected;throw;}
     catch(UnauthorizedAccessException){online.End=TraceReason.permission_denied;throw;}
     catch(OperationCanceledException){online.End=TraceReason.setup_timeout;throw;}
-    finally{connected=false;speech=null;delivery=null;}
+    finally{
+     connected=false;delivery=null;
+     if(!gateway.Resumable||online.End==TraceReason.ready_timeout||online.End==TraceReason.rejected||
+        online.End==TraceReason.permission_denied||online.End==TraceReason.protocol_error)Invalidate();
+    }
    }
   }
 
@@ -394,6 +460,7 @@ namespace WhaleDesk {
       ct.ThrowIfCancellationRequested();
       attempt.Retry();
       if(status.StartsWith("已連線"))attempts=0;
+      if(attempts>=3&&gateway.Resumable)Invalidate();
       attempts=Math.Min(attempts,5);
       status="連線中斷，"+(6<<attempts)+" 秒後重試。";
 
@@ -401,7 +468,7 @@ namespace WhaleDesk {
      await Task.Delay(6000<<attempts,ct);
     }
    }catch(OperationCanceledException){status="已停止連線。";}
-   finally{cancel.Cancel();}
+   finally{Invalidate();cancel.Cancel();}
    try{await worker;}catch(OperationCanceledException){}
   }
 

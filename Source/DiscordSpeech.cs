@@ -22,7 +22,12 @@ namespace WhaleDesk {
  internal sealed class DiscordSpeechSession {
   internal readonly SpeechAddress Address;
   internal readonly CancellationToken Lifetime;
-  readonly Func<bool> online;
+  readonly Func<bool> online,resumable;
+  sealed class Transport {internal CancellationToken Token;}
+  volatile Transport transport;
+  internal void Link(CancellationToken token){transport=new Transport{Token=token};}
+  internal CancellationToken TransportToken {get{return transport.Token;}}
+  internal bool Suspended {get{return !Lifetime.IsCancellationRequested&&resumable!=null&&resumable()&&!Active;}}
   readonly string key;
   readonly DiscordStore saved;
   string verifiedChannel;
@@ -40,14 +45,15 @@ namespace WhaleDesk {
   readonly HttpMessageHandler fixture;
   const string api="https://discord.com/api/v10/";
   internal DiscordSpeechSession(string bot,string owner,string secret,CancellationToken lifetime,Func<bool> connected,
-                               DiscordStore profile=null,HttpMessageHandler testHandler=null,Func<string> chat=null,long number=0){
+                               DiscordStore profile=null,HttpMessageHandler testHandler=null,Func<string> chat=null,long number=0,Func<bool> canResume=null){
+   resumable=canResume;Link(lifetime);
    Number=number;
    readBinding=chat;binding=chat!=null?chat():profile==null?null:profile.BindingProfile().ChatId;
    Address=new SpeechAddress(bot,owner);
    if(String.IsNullOrWhiteSpace(secret)||connected==null)throw new ArgumentException();
    key=secret;online=connected;Lifetime=lifetime;saved=profile;fixture=testHandler;
   }
-  internal bool Active {get{return !Lifetime.IsCancellationRequested&&online();}}
+  internal bool Active {get{return !Lifetime.IsCancellationRequested&&!TransportToken.IsCancellationRequested&&online();}}
   internal void Validate(CancellationToken ct){
    ct.ThrowIfCancellationRequested();
    if(!BindingCurrent())throw new SpeechBlocked("對話綁定已變更");
