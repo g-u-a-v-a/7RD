@@ -30,6 +30,14 @@ class ModelFirstChatTests {
    await Send(host,"幫我處理這個事情");Check(Chat(host).Messages.Last().Source=="tool"&&!Chat(host).Messages.Last().Text.Contains("已送出"),"unverified completion claim is rejected for free-form requests too");server.PlainSuccess=false;
    var history=new Conversation();history.Messages.Add(new Message{Role="user",Text="開啟測試"});history.Messages.Add(new Message{Role="assistant",Text="已送出假的啟動請求。"});history.Messages.Add(new Message{Role="user",Text="再開一次"});Check(!Storage.Json().Serialize(ContextBuilder.Build(history,settings)).Contains("已送出假的啟動請求"),"old unverified action claims are not fed back as execution evidence");
    server.Fail=true;File.Delete(Path.Combine(SecureFiles.Home,"launched.txt"));await Send(host,"開啟TestCompanion");Check(!File.Exists(Path.Combine(SecureFiles.Home,"launched.txt")),"unavailable model cannot fall back to a direct launch shortcut");
+   typeof(ChatWindow).GetField("ready",hidden).SetValue(host.Chat,false);
+   var prompt=(TextBox)host.Chat.Window.FindName("Input");
+   var send=(Button)host.Chat.Window.FindName("SendButton");
+   prompt.Text="一般問題";Check(!send.IsEnabled,"offline chat stays gated");
+   prompt.Text="現在幾點？";Check(send.IsEnabled,"offline time query enabled");
+   int calls=server.Bodies.Count;
+   await Send(host,prompt.Text);
+   Check(Chat(host).Messages.Last().Text.StartsWith("本機時間：")&&calls==server.Bodies.Count,"offline desktop clock bypasses inference");
   }catch(Exception e){report.Add("FAIL: "+e);Environment.ExitCode=1;}finally{server.Dispose();if(host!=null){host.Quitting=true;host.Chat.Cancel();host.Pet.Stop();host.Dispose();host.Chat.Window.Close();host.Pet.Close();}File.WriteAllLines(Path.Combine(SecureFiles.Home,"model-first-chat-tests.txt"),report);application.Shutdown();}}));application.Run();
  }
 }

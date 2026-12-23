@@ -184,7 +184,7 @@ namespace WhaleDesk {
    Find<Button>("HideButton").Click+=(s,e)=>Window.Hide();Window.Closing+=(s,e)=>{if(!host.Quitting){e.Cancel=true;Window.Hide();}};
    Find<Button>("DiaryQuestionButton").Click+=(s,e)=>OpenQuestion();
    Window.IsVisibleChanged+=(s,e)=>{if(!Window.IsVisible)CloseQuestion();};
-   input.TextChanged+=(s,e)=>{Interlocked.Exchange(ref lastDraft,DateTime.UtcNow.Ticks);BackgroundInference.Interrupt();};
+   input.TextChanged+=(s,e)=>{RefreshSendButton();Interlocked.Exchange(ref lastDraft,DateTime.UtcNow.Ticks);BackgroundInference.Interrupt();};
    send.Click+=async(s,e)=>await Send();stop.Click+=(s,e)=>Cancel();input.PreviewKeyDown+=async(s,e)=>{if(e.Key==Key.Enter&&(Keyboard.Modifiers&ModifierKeys.Control)!=0){e.Handled=true;await Send();}};
    toolsButton=Find<Button>("ToolsButton");toolsButton.Click+=(s,e)=>ShowTools(null);
    reconnect=Find<Button>("ReconnectButton");reconnect.Click+=async(s,e)=>await PrepareConnection();send.IsEnabled=false;
@@ -226,10 +226,10 @@ namespace WhaleDesk {
    else{if(m.Apps!=null)foreach(var app in m.Apps.Take(20)){messages.Children.Add(new TextBlock{Text=app.Name+"\n"+app.Path,Foreground=Brushes.White,TextWrapping=TextWrapping.Wrap});messages.Children.Add(ResultButton("選擇這個程式",()=>SendSelection(String.IsNullOrEmpty(app.Arguments)?app.Path:app.Name)));}if(m.Files!=null)foreach(var hit in m.Files.Take(20)){messages.Children.Add(new TextBlock{Text=hit.Name+"\n"+hit.Path,Foreground=Brushes.White,TextWrapping=TextWrapping.Wrap});messages.Children.Add(ResultButton("選擇這個檔案",()=>SendSelection(hit.Path)));}}
    messages.Children.Add(ResultButton(h.Kind=="app"?"選擇程式":"選擇檔案",()=>{var picker=new Microsoft.Win32.OpenFileDialog{Title="選擇「"+h.Query+"」的位置",Filter=h.Kind=="app"?"程式或捷徑|*.exe;*.lnk":"檔案|*.*",CheckFileExists=true};if(picker.ShowDialog(Window)==true)SendSelection(picker.FileName);}));messages.Children.Add(ResultButton("取消這次尋找",()=>SendSelection("取消")));
   }
-  void BusyControls(bool value){Find<Button>("ImageButton").IsEnabled=!value&&!preparingImage;Find<Button>("PasteImageButton").IsEnabled=!value&&!preparingImage;Find<Button>("RemoveImageButton").IsEnabled=!value&&!preparingImage;send.IsEnabled=!value&&!preparingImage&&ready;stop.IsEnabled=value;newButton.IsEnabled=!value;settingsButton.IsEnabled=!value;toolsButton.IsEnabled=!value;sessions.IsEnabled=!value;Find<FrameworkElement>("RoomControls").IsEnabled=!value;reconnect.IsEnabled=!value;}
+  void BusyControls(bool value){Find<Button>("ImageButton").IsEnabled=!value&&!preparingImage;Find<Button>("PasteImageButton").IsEnabled=!value&&!preparingImage;Find<Button>("RemoveImageButton").IsEnabled=!value&&!preparingImage;send.IsEnabled=!value&&!preparingImage&&CanSendText();stop.IsEnabled=value;newButton.IsEnabled=!value;settingsButton.IsEnabled=!value;toolsButton.IsEnabled=!value;sessions.IsEnabled=!value;Find<FrameworkElement>("RoomControls").IsEnabled=!value;reconnect.IsEnabled=!value;}
   void StartupLog(string message){diagnostics.WriteLog(Storage.Root,message);}
   readonly ConnectionDiagnostics diagnostics=new ConnectionDiagnostics();
-  async Task Check(){try{var state=await startup.CheckStatus(host.Settings,CancellationToken.None);ready=state==LocalStatus.Ready;connection.Text=StartupRuntime.Label(state,host.Settings.Model);}catch{ready=false;connection.Text="○ 尚未連線 · 可按重新連線啟動模型";}diagnostics.Record(connection.Text,DateTime.Now);send.IsEnabled=ready&&!busy;}
+  async Task Check(){try{var state=await startup.CheckStatus(host.Settings,CancellationToken.None);ready=state==LocalStatus.Ready;connection.Text=StartupRuntime.Label(state,host.Settings.Model);}catch{ready=false;connection.Text="○ 尚未連線 · 可按重新連線啟動模型";}diagnostics.Record(connection.Text,DateTime.Now);RefreshSendButton();}
   async Task PrepareConnection(){if(busy)return;CloseQuestion();busy=true;ready=false;BusyControls(true);host.Pet.BeginWorking();cancellation=new CancellationTokenSource(TimeSpan.FromMinutes(5));watch=Stopwatch.StartNew();phase="正在準備本機模型";elapsed.Start();connection.Text="◌ "+phase;string result="";bool cancelled=false;StartupLog("BEGIN");
    try{await host.Memory.Foreground();await startup.Prepare(host.Settings,message=>{phase=message;connection.Text="◌ "+message;progress.Text=message+" · 可按停止";StartupLog(message);},cancellation.Token);ready=true;connection.Text="● 本機已連線  ·  "+host.Settings.Model;result="模型已就緒 · "+watch.Elapsed.TotalSeconds.ToString("0.0")+" 秒 · 可以開始聊天";StartupLog("READY "+(ManualDiagnostics.KnownModel(host.Settings.Model)??"custom")+" "+watch.Elapsed.TotalSeconds.ToString("0.0")+"s");ExperienceMemory.Current.TryObserve("model_startup",host.Settings.Model,host.Settings,"observed","已載入清單與本機 API 均確認指定模型可用。",result);}
    catch(OperationCanceledException){cancelled=true;connection.Text="○ 準備已停止 · 可按重新連線";result="已停止等待；LM Studio 可能仍在完成載入，重新連線時會先檢查狀態。";StartupLog("CANCELLED");}
@@ -237,9 +237,11 @@ namespace WhaleDesk {
    finally{if(!cancelled)diagnostics.Record(connection.Text,DateTime.Now);elapsed.Stop();watch.Stop();host.Memory.Idle();busy=false;if(!host.Quitting){host.Pet.Finish(ready,cancelled);BusyControls(false);progress.Text=result;input.Focus();}cancellation.Dispose();cancellation=null;}
   }
   public void Cancel(){CloseQuestion();if(cancellation!=null)cancellation.Cancel();}
+  void RefreshSendButton(){send.IsEnabled=!busy&&!preparingImage&&CanSendText();}
+  bool CanSendText(){return ready||(String.IsNullOrEmpty(draftImage)&&LocalTimeTool.Matches(input.Text));}
   async Task Send(){
    CloseQuestion();
-   if(busy||preparingImage||(String.IsNullOrWhiteSpace(input.Text)&&String.IsNullOrEmpty(draftImage)))return;if(!ready){Notice("模型尚未就緒，請按上方「重新連線」。");return;}string text=String.IsNullOrWhiteSpace(input.Text)?"請描述這張圖片，指出與我可能需要處理的問題有關的內容。":input.Text.Trim();if(text.Length>1000){Notice("請將單則訊息縮短至 1,000 字以內。");return;}
+   if(busy||preparingImage||(String.IsNullOrWhiteSpace(input.Text)&&String.IsNullOrEmpty(draftImage)))return;if(!CanSendText()){Notice("模型尚未就緒，請按上方「重新連線」。");return;}string text=String.IsNullOrWhiteSpace(input.Text)?"請描述這張圖片，指出與我可能需要處理的問題有關的內容。":input.Text.Trim();if(text.Length>1000){Notice("請將單則訊息縮短至 1,000 字以內。");return;}
    DiscordCompletion completion;
    taskNotifications.TryGetValue(current.PendingTaskId??"",out completion);
    taskNotifications.Clear();

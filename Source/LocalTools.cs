@@ -54,6 +54,28 @@ namespace WhaleDesk {
  public class ToolCall {public string Id="";public string Name="";public string Arguments="";}
  public class ModelReply {public string Finish="";public List<ToolCall> Calls=new List<ToolCall>();}
  public class MissingActionCallException:IOException {public MissingActionCallException():base("模型沒有產生有效的工具呼叫，這一步沒有執行；文字回覆不能當作啟動或儲存成功。"){} }
+ // Both entry points call this read-only tool directly. No model clock, history or location lookup.
+ internal static class LocalTimeTool {
+  internal const string Name="get_local_time";
+  static readonly Regex Request=new Regex(
+   @"\A(?:[!！]?(?:時間|日期|幾點了?|time|date)|(?:what(?:'s| is) (?:the )?(?:current |local )?(?:time|date)|what time is it)(?: now)?|"+
+   @"(?:sunday[,，]?|星期日[,，])?(?:你好[,，]?)?(?:請問|請|麻煩你?|你知道)?(?:可以|能不能|能)?(?:幫我|給我|告訴我|跟我說|報告|報一下|報|查詢|查一下|查|看一下|顯示|知道)?(?:查詢|查一下|查|看一下)?"+
+   @"(?:現在|目前|當前|今天|今日|此刻)?(?:是|的)?(?:本機|本地|電腦|系統|這台電腦)?(?:的)?(?:現在|目前|今天)?(?:是)?"+
+   @"(?:幾點(?:幾分(?:幾秒)?)?了?|幾月幾[日號](?:星期幾)?|幾[日號]|星期幾|禮拜幾|週幾|(?:日期(?:和|與|及|、)?時間|時間(?:和|與|及|、)?日期|日期|時間)(?:是?(?:多少|什麼|幾點(?:幾分(?:幾秒)?)?|幾月幾號|幾號))?)(?:呢|嗎|吧)?)\z",
+   RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+  internal static bool Matches(string text){
+   if(String.IsNullOrWhiteSpace(text)||text.Length>96)return false;
+   var q=text.Trim().TrimEnd('？','?','！','!','。','.').TrimEnd();
+   if(!Regex.IsMatch(q,@"[a-zA-Z]")||q.StartsWith("Sunday",StringComparison.OrdinalIgnoreCase))
+    q=Regex.Replace(q,@"[ \t　]+","");
+   return Request.IsMatch(q);
+  }
+  internal static string Read(){return Format(DateTimeOffset.Now);}
+  internal static string Format(DateTimeOffset now){
+   return "本機時間："+now.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture)+
+    "（星期"+"日一二三四五六"[(int)now.DayOfWeek]+"）"+now.ToString("HH:mm:ss 'UTC'zzz",System.Globalization.CultureInfo.InvariantCulture);
+  }
+ }
  public static class ActionEvidence {
   public static bool NeedsTool(Conversation conversation){var user=conversation.Messages.LastOrDefault();if(user==null||user.Role!="user")return false;string text=user.Text??"",target,alias;
    return (!String.IsNullOrEmpty(LaunchFlow.Context(conversation))&&Regex.IsMatch(text,@"^(?:再檢查啟動|查看啟動|已確認系統|我已確認|我已經確認|開好了嗎|我已按.*開始)"))||(!String.IsNullOrEmpty(conversation.PendingTaskId)&&Regex.IsMatch(text,@"^(執行計畫|確認執行|開始執行|繼續任務|停止任務|任務進度|重新規劃)"))||QuickCommand.Parse(text)!=null||AppAliasStatement.Parse(text,out target,out alias)||Regex.IsMatch(text,@"^(?:開啟檔案|顯示檔案位置)\s+[A-Za-z]:[\\/]")||(OperationHelp.Pending(conversation.Messages)!=null&&Regex.IsMatch(text.Trim(),@"^(?:確認|確認並記住|確認並記住及開啟|就是這個|對|是的|取消|算了|不用了|在桌面|[A-Za-z]:[\\/].*)[。！!\s]*$"));

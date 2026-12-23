@@ -145,7 +145,7 @@ namespace WhaleDesk {
    }
    return games+"\n其他程式需在桌面確認。"+
     (tasksEnabled?"\n!任務、!任務 ID、!停止 執行ID":"")+
-    "\n!狀態、!清除"+(persist!=null?"、!記住 內容、!記憶、!忘記":"（目前未啟用私訊長期記憶）");
+    "\n!時間、!日期、!狀態、!清除"+(persist!=null?"、!記住 內容、!記憶、!忘記":"（目前未啟用私訊長期記憶）");
   }
   string ChatPrompt(){
    return ContextBuilder.AssistantIdentity+
@@ -159,7 +159,7 @@ namespace WhaleDesk {
   }
   public static bool Control(string text){
    text=DiscordTasks.Normalize(text);
-   return text=="!任務"||text.StartsWith("!任務 ",StringComparison.Ordinal)||text=="!遊戲"||
+   return LocalTimeTool.Matches(text)||text=="!任務"||text.StartsWith("!任務 ",StringComparison.Ordinal)||text=="!遊戲"||
     text.StartsWith("!停止",StringComparison.Ordinal)||Help(text)||text=="!狀態"||text.Equals("!status",StringComparison.OrdinalIgnoreCase);
   }
   static string startupError="";
@@ -446,6 +446,7 @@ namespace WhaleDesk {
   async Task<string> AnswerPrivate(Settings local,string text,CancellationToken ct){
    ct.ThrowIfCancellationRequested();
    text=DiscordTasks.Normalize(text);
+   if(LocalTimeTool.Matches(text))return LocalTimeTool.Read();
    if(Help(text))return "我是 Sunday，你的桌面助手。\n"+Instructions();
    try{
     if(text=="!任務"||text.StartsWith("!任務 ",StringComparison.Ordinal))
