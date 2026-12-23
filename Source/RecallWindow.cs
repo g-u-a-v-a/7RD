@@ -16,7 +16,7 @@ namespace WhaleDesk {
   internal readonly TextBlock Status=new TextBlock{TextWrapping=TextWrapping.Wrap,Padding=new Thickness(9,6,9,6),
    Margin=new Thickness(0,3,0,6),FontWeight=FontWeights.SemiBold};
   internal readonly TextBox SourceText=Field(true),Edit=Field(false),Conflict=Field(true);
-  internal readonly Button Confirm,Reject,Promote,Revoke,Extract,Import;
+  internal readonly Button Confirm,Reject,Promote,Revoke,Extract,Import,ImportMonday;
   Recall selected,prior;
   static TextBox Field(bool readOnly){
    return new TextBox{TextWrapping=TextWrapping.Wrap,IsReadOnly=readOnly,MaxLength=180,
@@ -27,6 +27,7 @@ namespace WhaleDesk {
   }
   // Never display raw exceptions: serializers can include the source text.
   static string FailureReason(Exception error){
+   if(error is System.Security.Cryptography.CryptographicException)return "無法解密，請確認 Windows 帳戶與資料是否相符。";
    if(error is UnauthorizedAccessException)return "沒有讀寫資料的權限。";
    if(error is InvalidDataException || error is ArgumentException || error is FormatException)
     return "資料無法讀取或格式不正確，請檢查來源與記憶檔。";
@@ -90,13 +91,21 @@ namespace WhaleDesk {
     if(count>0)parts.Add("請在各來源室審核。");
     return parts.Count==0?"無可匯入的舊記憶。":String.Join(" ",parts);
    },"匯入");
-   Import.Visibility=chat.IsMain?Visibility.Visible:Visibility.Collapsed;
+   ImportMonday=ActionButton(tools,"匯入 Monday 種子記憶",()=>{
+    int repeated;
+    int count=store.ImportMonday(room,out repeated);
+    string result=count>0?"匯入 "+count+" 筆候選，待確認。":"";
+    if(repeated>0)result+="已匯入過，略過 "+repeated+" 筆。";
+    return MondaySeeds.Origin+" · "+result;
+   },"匯入");
+   ImportMonday.Visibility=Import.Visibility=chat.IsMain?Visibility.Visible:Visibility.Collapsed;
    top.Children.Add(Status);
-   if(chat.IsMain)top.Children.Add(new TextBlock{Text="匯入涵蓋所有室。舊檔保留，匯入項目暫停用於聊天，確認後才生效。來源室不明者在此審核。",TextWrapping=TextWrapping.Wrap});
+   if(chat.IsMain)top.Children.Add(new TextBlock{Text="S1 匯入涵蓋所有室，保留舊檔，匯入後暫停使用。Monday 種子在主室審核，確認後桌面共用。",TextWrapping=TextWrapping.Wrap});
    var actions=new WrapPanel();DockPanel.SetDock(actions,Dock.Bottom);root.Children.Add(actions);
    Confirm=ActionButton(actions,"確認生效",()=>{
     string text=Edit.Text.Trim();
-    if(!RecallRules.Safe(text))throw new ArgumentException();
+    if(!RecallRules.Safe(text) && !(text==selected.Text && MondaySeeds.ApprovedLanguage(selected)))
+     throw new ArgumentException();
     if(selected.State==RecallState.Confirmed){
      if(text==selected.Text)return "內容未變更。";
      store.EditActive(selected.Version,text);

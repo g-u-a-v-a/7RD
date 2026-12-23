@@ -72,7 +72,7 @@ namespace WhaleDesk {
    Guid message;
    return r!=null && (r.DesktopMessage==null || (Guid.TryParseExact(r.DesktopMessage,"N",out message) && message!=Guid.Empty && r.First==0)) &&
     (r.ImportId==null || (r.ImportId.Length==64 && !String.IsNullOrEmpty(r.Origin) && r.First==0)) &&
-    RecallRules.Safe(r.Text) && RecallRules.Safe(r.Topic) && r.Topic.Length<=32 &&
+    (RecallRules.Safe(r.Text) || MondaySeeds.ApprovedLanguage(r)) && RecallRules.Safe(r.Topic) && r.Topic.Length<=32 &&
     r.First>=0 && r.Last==r.First && (r.First>0 || r.Method==RecallMethod.Manual || !String.IsNullOrEmpty(r.DesktopMessage)) &&
     r.CreatedUtc>0 && r.CreatedUtc<=r.UpdatedUtc && r.UpdatedUtc<=DateTime.MaxValue.Ticks &&
     (r.Scope==ContextScope.Room || r.Scope==ContextScope.DesktopShared) &&
