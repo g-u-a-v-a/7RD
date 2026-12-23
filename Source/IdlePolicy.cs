@@ -16,6 +16,57 @@ namespace WhaleDesk {
   public double? Gpu;
  }
  internal enum InputPolicy { RequireIdle, Proactive }
+ // Each window represents three independent observations. A single spike
+ // cannot block a light workload, and invalid readings never become zeroes.
+ internal interface IPressure {string Pressure{get;}}
+ internal sealed class SustainedProbe:IDiaryProbe,IPressure {
+  readonly IDiaryProbe source;
+  readonly Func<CancellationToken,DiaryGpu.Engines> sample;
+  public string Pressure {get;private set;}
+  internal static IDiaryProbe For(IDiaryProbe source){
+   if(!(source is DiaryIdleProbe))return source;
+   return new SustainedProbe(source,ct=>{
+    uint pid=DiaryIdleProbe.ForegroundProcess();
+    var e=DiaryGpu.Sample(ct,pid);
+    if(pid!=DiaryIdleProbe.ForegroundProcess())e.Foreground3D=0;
+    return e;
+   });
+  }
+  internal SustainedProbe(IDiaryProbe source,Func<CancellationToken,DiaryGpu.Engines> gpu){this.source=source;sample=gpu;}
+  public DiaryActivity Activity(){return source.Activity();}
+  static double Median(double[] values){
+   foreach(double v in values)if(!(v>=0&&v<=100))throw new InvalidOperationException();
+   Array.Sort(values);return values[1];
+  }
+  public DiaryResources Resources(CancellationToken ct){
+   var cpu=new double[3];
+   var r=new DiaryResources{AvailableGiB=Double.MaxValue,AvailablePercent=100};
+   for(int i=0;i<3;i++){
+    ct.ThrowIfCancellationRequested();
+    var reading=source.Resources(ct);
+    if(!(reading.AvailablePercent>=0&&reading.AvailablePercent<=100&&reading.AvailableGiB>=0)||Double.IsInfinity(reading.AvailableGiB))throw new InvalidOperationException();
+    cpu[i]=reading.Cpu;
+    r.AvailableGiB=Math.Min(r.AvailableGiB,reading.AvailableGiB);
+    r.AvailablePercent=Math.Min(r.AvailablePercent,reading.AvailablePercent);
+   }
+   r.Cpu=Median(cpu);return r;
+  }
+  public double Gpu(CancellationToken ct){
+   var load=new double[3];var memory=new double[3];var game=new double[3];
+   uint pid=0;
+   for(int i=0;i<3;i++){
+    ct.ThrowIfCancellationRequested();
+    var e=sample(ct);
+    if(e.Foreground==0)throw new InvalidOperationException();
+    load[i]=e.Peak;memory[i]=e.Vram;
+    if(i==0)pid=e.Foreground;
+    game[i]=pid==e.Foreground?e.Foreground3D:0;
+   }
+   double vram=Median(memory),render=Median(game);
+   Pressure=vram>=90?"顯示記憶體壓力過高":render>=40?"視窗化遊戲或前景 3D 持續忙線":null;
+   return Median(load);
+  }
+ }
  internal static class IdlePolicy {
   internal static bool RecentChat(long elapsedTicks){return elapsedTicks<3*TimeSpan.TicksPerMinute;}
   internal static bool RecentDraft(long elapsedTicks){return elapsedTicks<5*TimeSpan.TicksPerMinute;}
@@ -39,8 +90,11 @@ namespace WhaleDesk {
     double value=probe.Gpu(ct);
     if(!Percent(value))throw new InvalidOperationException();
     d.Gpu=value;
-    state.GpuBusy=value>=60||(value>35&&(state.GpuBusy||!state.GpuKnown));
+    var round=probe as RoundProbe;
+    var window=(round==null?probe:round.Source) as IPressure;
+    state.GpuBusy=value>=60||(value>35&&(state.GpuBusy||(!state.GpuKnown&&window==null)));
     state.GpuKnown=true;
+    if(window!=null&&window.Pressure!=null)return window.Pressure;
     if(state.GpuBusy)return "GPU 忙線，等待降至 35%";
     stage="前景活動";ct.ThrowIfCancellationRequested();
     d.Activity=probe.Activity();

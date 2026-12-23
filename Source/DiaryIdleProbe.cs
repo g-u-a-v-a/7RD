@@ -53,6 +53,12 @@ namespace WhaleDesk {
   }
   [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref Input input);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window,out uint process);
+  internal static uint ForegroundProcess(){
+   uint pid;
+   if(GetWindowThreadProcessId(GetForegroundWindow(),out pid)==0||pid==0)throw new IOException();
+   return pid;
+  }
   [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window,out Rect rect);
   [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr window,uint flags);

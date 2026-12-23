@@ -6,11 +6,11 @@ using System.Net.Http;
 namespace WhaleDesk {
  internal sealed partial class SpeechGate {
   // A click affects only this fresh probe, never the diary or clock's normal idle policy.
-  sealed class ClickProbe:IDiaryProbe {
+  sealed class ClickProbe:IDiaryProbe,IPressure {
    readonly IDiaryProbe inner;
    readonly uint? click;
    internal ClickProbe(IDiaryProbe sensor){
-    inner=sensor;
+    inner=SustainedProbe.For(sensor);
     var initial=inner.Activity();
     var busy=initial.ForApproval().Busy();
     if(busy!=null)throw new SpeechBlocked("忙線，未送出 · "+busy);
@@ -25,6 +25,7 @@ namespace WhaleDesk {
    }
    public DiaryResources Resources(CancellationToken ct){return inner.Resources(ct);}
    public double Gpu(CancellationToken ct){return inner.Gpu(ct);}
+   public string Pressure {get{var p=inner as IPressure;return p==null?null:p.Pressure;}}
   }
   ProactiveClock ledger;
   IDiaryProbe sensors;
