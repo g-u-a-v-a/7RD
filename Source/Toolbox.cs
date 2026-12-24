@@ -26,9 +26,12 @@ namespace WhaleDesk {
    request=modelRequest;memory=autoMemory;tools=engine;settings=config;record=onResult;Title="7RD // SUNDAY · 本機工具";Width=900;Height=780;MinWidth=700;MinHeight=620;Owner=owner;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=new SolidColorBrush(Color.FromRgb(22,25,43));Foreground=Ink;FontFamily=owner.FontFamily;FontSize=14;
    var root=new DockPanel{Margin=new Thickness(20)};Content=root;
    var header=new DockPanel{Margin=new Thickness(0,0,0,14)};DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
-   var enable=new CheckBox{Content="啟用本機工具",IsChecked=settings.LocalToolsEnabled,VerticalAlignment=VerticalAlignment.Center,Foreground=Ink};DockPanel.SetDock(enable,Dock.Right);header.Children.Add(enable);var title=new TextBlock{Text="本機工具",FontSize=25,FontWeight=FontWeights.Bold,Foreground=Ink};
-   DockPanel.SetDock(title,Dock.Left);header.Children.Add(title);
-   info=new StatusText{Text="開程式與找檔案都在這台電腦執行。",TextWrapping=TextWrapping.Wrap,Foreground=new SolidColorBrush(Color.FromRgb(225,202,165)),Margin=new Thickness(0,12,0,0)};var status=StatusArea(info);root.Children.Add(status);
+   NightPage.Theme(header);
+   header.SetResourceReference(Panel.BackgroundProperty,"Canvas");
+   SetBinding(BackgroundProperty,new System.Windows.Data.Binding("Background"){Source=header});
+   var enable=new CheckBox{Content="啟用本機工具",IsChecked=settings.LocalToolsEnabled,VerticalAlignment=VerticalAlignment.Center,Foreground=Ink};enable.SetResourceReference(StyleProperty,"ToolCheck");enable.SetResourceReference(ForegroundProperty,"Ink");DockPanel.SetDock(enable,Dock.Right);header.Children.Add(enable);var title=new TextBlock{Text="本機工具",FontSize=25,FontWeight=FontWeights.Bold,Foreground=Ink};
+   title.SetResourceReference(TextBlock.ForegroundProperty,"Ink");DockPanel.SetDock(title,Dock.Left);header.Children.Add(title);
+   info=new StatusText{Text="開程式與找檔案都在這台電腦執行。",TextWrapping=TextWrapping.Wrap,Foreground=new SolidColorBrush(Color.FromRgb(225,202,165)),Margin=new Thickness(0,12,0,0)};var status=StatusArea(info);NightPage.Theme(status);info.SetResourceReference(StyleProperty,"Feedback");info.SetResourceReference(TextBlock.ForegroundProperty,"Accent");root.Children.Add(status);
 
    var navigation=new ToolNavigation(new Dictionary<string,Action<Panel>>{
     {"開啟程式",BuildApps},{"搜尋檔案",BuildFiles},{"新檔案",BuildRecent},{"搜尋範圍",BuildRoots},
@@ -76,8 +79,8 @@ namespace WhaleDesk {
   }
   Button Btn(string label,Action action){var b=new Button{Content=label,Padding=new Thickness(12,7,12,7),Margin=new Thickness(0,0,8,0)};b.Click+=(s,e)=>{try{action();}catch(Exception ex){ExperienceMemory.Current.TryObserve("tools",label,settings,"failed","工具面板操作未完成。",ex.Message);info.Text=ex.Message;}};return b;}
   Button AsyncBtn(string label,Func<Task> action){var b=new Button{Content=label,Padding=new Thickness(12,7,12,7),Margin=new Thickness(0,0,8,0)};b.Click+=async(s,e)=>{try{await action();}catch(Exception ex){info.Text=ex.Message;}};return b;}
-  TextBox Box(){return new TextBox{Padding=new Thickness(8),MinWidth=200,Margin=new Thickness(0,0,8,10)};}
-  ListBox List(){return new ListBox{Background=new SolidColorBrush(Color.FromRgb(241,247,247)),BorderThickness=new Thickness(0),Padding=new Thickness(5),HorizontalContentAlignment=HorizontalAlignment.Stretch};}
+  TextBox Box(){return new TextBox{Padding=new Thickness(8),Margin=new Thickness(0,0,8,10)};}
+  ListBox List(){return new ListBox{Height=245,BorderThickness=new Thickness(0),Padding=new Thickness(5),HorizontalContentAlignment=HorizontalAlignment.Stretch};}
   void BuildApps(Panel p){
    appList=new AppPicker(tools.FindApps,LaunchApp,LoadApps,async()=>{
     var picker=new OpenFileDialog{Title="選擇要加入的Sunday程式",Filter="Windows 程式 (*.exe)|*.exe",CheckFileExists=true};
@@ -104,31 +107,47 @@ namespace WhaleDesk {
    }catch(Exception e){info.Text="無法整理程式，請重新整理："+e.Message;}
   }
   void BuildAppAliases(Panel p){
-   var top=new StackPanel();DockPanel.SetDock(top,Dock.Top);p.Children.Add(top);
-   top.Children.Add(new TextBlock{Text="讓 Sunday 記住你對程式的稱呼。聊天可輸入「ZzzSignalSearchExport 就是絕區零抽卡紀錄」。成功存檔才會顯示已記住；重開後仍可用。",Foreground=Brushes.LightGray,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});
-   top.Children.Add(new TextBlock{Text="目標程式",Foreground=Brushes.White,Margin=new Thickness(0,0,0,4)});var selected=new ComboBox{ItemTemplate=AppPicker.AliasTemplate(),Margin=new Thickness(0,0,0,8),Padding=new Thickness(6)};top.Children.Add(selected);var target=new TextBlock{Text="請先選擇目標程式",TextWrapping=TextWrapping.Wrap,Foreground=Brushes.Wheat,Margin=new Thickness(0,0,0,8)};top.Children.Add(target);
+   var page=new ToolPage(p,"程式別名");
+   var top=page.Section("目標與別名");
+   top.Children.Add(new TextBlock{Text="讓 Sunday 記住你對程式的稱呼。聊天可輸入「ZzzSignalSearchExport 就是絕區零抽卡紀錄」。成功存檔才會顯示已記住；重開後仍可用。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});
+   top.Children.Add(new TextBlock{Text="目標程式",Margin=new Thickness(0,0,0,4)});var selected=new ComboBox{ItemTemplate=AppPicker.AliasTemplate(),Margin=new Thickness(0,0,0,8),Padding=new Thickness(6)};top.Children.Add(selected);var target=new TextBlock{Text="請先選擇目標程式",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)};target.SetResourceReference(TextBlock.ForegroundProperty,"Accent");top.Children.Add(target);
    selected.SelectionChanged+=(s,e)=>{var app=selected.SelectedItem as AppEntry;target.Text=app==null?"請選擇目標程式":AppPicker.Summary(app);target.ToolTip=app==null?null:AppPicker.Details(app);target.TextWrapping=TextWrapping.NoWrap;target.TextTrimming=TextTrimming.CharacterEllipsis;};
-   top.Children.Add(new TextBlock{Text="要記住的名稱",Foreground=Brushes.White,Margin=new Thickness(0,0,0,4)});var name=Box();name.ToolTip="輸入要記住的名稱，例如：絕區零抽卡紀錄";top.Children.Add(name);var list=List();var item=new FrameworkElementFactory(typeof(TextBlock));item.SetBinding(TextBlock.TextProperty,new System.Windows.Data.MultiBinding{StringFormat="{0} → {1}\n{2} {3}",Bindings={new System.Windows.Data.Binding("Alias"),new System.Windows.Data.Binding("Name"),new System.Windows.Data.Binding("Path"),new System.Windows.Data.Binding("Arguments")}});item.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);list.ItemTemplate=new DataTemplate{VisualTree=item};ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
+   top.Children.Add(new TextBlock{Text="要記住的名稱",Margin=new Thickness(0,0,0,4)});var name=Box();name.ToolTip="輸入要記住的名稱，例如：絕區零抽卡紀錄";top.Children.Add(name);var list=List();
    Func<Task> reload=async()=>{await tools.RefreshApps();if(closing)return;selected.ItemsSource=tools.FindApps("");list.ItemsSource=AppAliasStore.Read();};
    var buttons=new WrapPanel{Margin=new Thickness(0,0,0,10)};top.Children.Add(buttons);
    buttons.Children.Add(Btn("儲存別名",()=>{var app=selected.SelectedItem as AppEntry;if(app==null){info.Text="請先選擇目標程式。";return;}var result=tools.RememberAppAlias(app.Id,name.Text.Trim(),"user-interface");info.Text=AppPicker.Summary(app)+" · "+result.Text;list.ItemsSource=AppAliasStore.Read();}));
-   buttons.Children.Add(Btn("刪除所選別名",()=>{var row=list.SelectedItem as AppAlias;if(row==null){info.Text="請先選擇要刪除的別名。";return;}tools.ForgetAppAlias(row.Alias);list.ItemsSource=AppAliasStore.Read();info.Text="已刪除別名「"+row.Alias+"」 · "+row.Name+" · "+row.Path+" "+row.Arguments+"，程式與捷徑仍保留。";}));buttons.Children.Add(AsyncBtn("重新整理",reload));p.Children.Add(list);
+   AliasList(page,list);
+   page.Danger("刪除別名").Children.Add(Btn("刪除所選別名",()=>{var row=list.SelectedItem as AppAlias;if(row==null){info.Text="請先選擇要刪除的別名。";return;}tools.ForgetAppAlias(row.Alias);list.ItemsSource=AppAliasStore.Read();info.Text="已刪除別名「"+row.Alias+"」 · "+row.Name+" · "+row.Path+" "+row.Arguments+"，程式與捷徑仍保留。";}));buttons.Children.Add(AsyncBtn("重新整理",reload));
    reloadAliases=reload;
   }
-  void BuildFileLocations(Panel panel){var top=new StackPanel();DockPanel.SetDock(top,Dock.Top);panel.Children.Add(top);top.Children.Add(new TextBlock{Text="你在求助對話中確認的檔案位置。只允許這些檔案，不會自動加入整個資料夾。刪除對應會撤回額外的單一檔案存取；若原本就在搜尋範圍內，仍可搜尋。",Foreground=Brushes.White,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});var list=List();var template=new FrameworkElementFactory(typeof(TextBlock));template.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding());template.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);list.ItemTemplate=new DataTemplate{VisualTree=template};Action refresh=()=>list.ItemsSource=FileLocationStore.Read();var buttons=new WrapPanel();top.Children.Add(buttons);buttons.Children.Add(Btn("重新整理",refresh));buttons.Children.Add(Btn("移除所選位置",()=>{var value=list.SelectedItem as FileLocation;if(value==null)return;FileLocationStore.Forget(value.Name);refresh();info.Text="已移除記住的位置，原始檔案保留。";}));panel.Children.Add(list);try{refresh();}catch(Exception e){info.Text=e.Message;}}
-  void BuildFiles(Panel p){var top=new DockPanel();DockPanel.SetDock(top,Dock.Top);p.Children.Add(top);
-   search=Btn("搜尋",async()=>await Search());DockPanel.SetDock(search,Dock.Right);top.Children.Add(search);stop=Btn("停止",()=>{if(cancellation!=null)cancellation.Cancel();});stop.IsEnabled=false;DockPanel.SetDock(stop,Dock.Right);top.Children.Add(stop);
-   fileQuery=Box();fileQuery.ToolTip="檔名關鍵字或 *.pdf；空白分隔表示同時符合";top.Children.Add(fileQuery);fileQuery.KeyDown+=async(s,e)=>{if(e.Key==System.Windows.Input.Key.Enter)await Search();};
-   var hint=new TextBlock{Text="依檔名搜尋；可輸入 報告、*.pdf 或 會議 *.docx",Foreground=Brushes.LightGray,Margin=new Thickness(0,0,0,10),TextWrapping=TextWrapping.Wrap};DockPanel.SetDock(hint,Dock.Top);p.Children.Add(hint);
-   var bottom=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,12,0,0)};DockPanel.SetDock(bottom,Dock.Bottom);p.Children.Add(bottom);
-   bottom.Children.Add(Btn("預覽圖片",()=>{var f=fileList.SelectedItem as FileHit;if(f!=null)FilePreview.Show(f,tools,this);}));bottom.Children.Add(Btn("開啟檔案",()=>UseFile(false)));bottom.Children.Add(Btn("顯示位置",()=>UseFile(true)));bottom.Children.Add(Btn("複製路徑",()=>{var f=fileList.SelectedItem as FileHit;if(f==null){info.Text="請先選擇檔案。";return;}Clipboard.SetText(f.Path);info.Text="已複製路徑。";}));
-   fileList=List();fileList.ItemTemplate=FilePreview.Template(tools);ScrollViewer.SetHorizontalScrollBarVisibility(fileList,ScrollBarVisibility.Disabled);p.Children.Add(fileList);
+  internal static void AliasList(ToolPage page,ListBox list){
+   var item=new FrameworkElementFactory(typeof(TextBlock));
+   var aliasText=new System.Windows.Data.MultiBinding{Mode=System.Windows.Data.BindingMode.OneWay,StringFormat="{0} → {1}\n{2} {3}",Bindings={new System.Windows.Data.Binding("Alias"),new System.Windows.Data.Binding("Name"),new System.Windows.Data.Binding("Path"),new System.Windows.Data.Binding("Arguments")}};
+   item.SetBinding(TextBlock.TextProperty,aliasText);ToolPage.Summary(item);list.ItemTemplate=new DataTemplate{VisualTree=item};
+   ToolPage.List(page.Section("已儲存的別名"),list,"尚未儲存別名。",null,aliasText);
   }
-  void BuildRecent(Panel p){var heading=new TextBlock{Text="背景偵測新增與更名的檔案。首次建立索引時，既有檔案不標為新檔。",TextWrapping=TextWrapping.Wrap,Foreground=Brushes.LightGray,Margin=new Thickness(0,0,0,10)};DockPanel.SetDock(heading,Dock.Top);p.Children.Add(heading);
-   var bar=new WrapPanel{Margin=new Thickness(0,10,0,0)};DockPanel.SetDock(bar,Dock.Bottom);p.Children.Add(bar);
+  void BuildFileLocations(Panel panel){
+   var page=new ToolPage(panel,"檔案位置");var top=page.Section("單檔存取");
+   top.Children.Add(new TextBlock{Text="你在求助對話中確認的檔案位置。只允許這些檔案，不會自動加入整個資料夾。刪除對應會撤回額外的單一檔案存取；若原本就在搜尋範圍內，仍可搜尋。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});var list=List();Action refresh=()=>list.ItemsSource=FileLocationStore.Read();var buttons=new WrapPanel();top.Children.Add(buttons);buttons.Children.Add(Btn("重新整理",refresh));
+   ToolPage.List(page.Section("已記住的位置"),list,"尚未記住檔案位置。");
+   page.Danger("撤回單檔存取").Children.Add(Btn("移除所選位置",()=>{var value=list.SelectedItem as FileLocation;if(value==null)return;FileLocationStore.Forget(value.Name);refresh();info.Text="已移除記住的位置，原始檔案保留。";}));try{refresh();}catch(Exception e){info.Text=e.Message;}}
+  void BuildFiles(Panel p){
+   var page=new ToolPage(p,"搜尋檔案");var main=page.Section("檔名與條件");
+   fileQuery=Box();main.Children.Add(fileQuery);var top=new WrapPanel();main.Children.Add(top);
+   search=Btn("搜尋",async()=>await Search());top.Children.Add(search);stop=Btn("停止",()=>{if(cancellation!=null)cancellation.Cancel();});stop.IsEnabled=false;top.Children.Add(stop);
+   fileQuery.ToolTip="檔名關鍵字或 *.pdf；空白分隔表示同時符合";fileQuery.KeyDown+=async(s,e)=>{if(e.Key==System.Windows.Input.Key.Enter)await Search();};
+   var hint=new TextBlock{Text="依檔名搜尋；可輸入 報告、*.pdf 或 會議 *.docx",Margin=new Thickness(0,0,0,10),TextWrapping=TextWrapping.Wrap};main.Children.Add(hint);
+   var results=page.Section("搜尋結果");var bottom=new WrapPanel();
+   bottom.Children.Add(Btn("預覽圖片",()=>{var f=fileList.SelectedItem as FileHit;if(f!=null)FilePreview.Show(f,tools,this);}));bottom.Children.Add(Btn("開啟檔案",()=>UseFile(false)));bottom.Children.Add(Btn("顯示位置",()=>UseFile(true)));bottom.Children.Add(Btn("複製路徑",()=>{var f=fileList.SelectedItem as FileHit;if(f==null){info.Text="請先選擇檔案。";return;}Clipboard.SetText(f.Path);info.Text="已複製路徑。";}));
+   fileList=List();fileList.ItemTemplate=FilePreview.Template(tools);ScrollViewer.SetHorizontalScrollBarVisibility(fileList,ScrollBarVisibility.Disabled);ToolPage.List(results,fileList,"尚無結果，請輸入檔名搜尋。","Path");results.Children.Add(bottom);
+  }
+  void BuildRecent(Panel p){
+   var page=new ToolPage(p,"新檔案");var main=page.Section("最近新增與更名");
+   var heading=new TextBlock{Text="背景偵測新增與更名的檔案。首次建立索引時，既有檔案不標為新檔。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,10)};main.Children.Add(heading);
+   var bar=new WrapPanel{Margin=new Thickness(0,10,0,0)};page.Section("所選檔案與清單").Children.Add(bar);
    Action refresh=()=>{var result=tools.Index.Recent("all");recentList.ItemsSource=result.Files;info.Text=result.Text;};
    bar.Children.Add(Btn("重新整理",()=>refresh()));bar.Children.Add(Btn("預覽圖片",()=>{var f=recentList.SelectedItem as FileHit;if(f!=null)FilePreview.Show(f,tools,this);}));bar.Children.Add(Btn("顯示位置",()=>{var f=recentList.SelectedItem as FileHit;if(f!=null){if(request!=null){Close();request("顯示檔案位置 "+f.Path);}else info.Text=tools.OpenFile(f.Path,true);}}));bar.Children.Add(Btn("標記所選為已看過",()=>{var f=recentList.SelectedItem as FileHit;if(f!=null){tools.Index.MarkSeen(new[]{f});refresh();}}));
-   recentList=List();recentList.ItemTemplate=FilePreview.Template(tools);ScrollViewer.SetHorizontalScrollBarVisibility(recentList,ScrollBarVisibility.Disabled);p.Children.Add(recentList);
+   recentList=List();recentList.ItemTemplate=FilePreview.Template(tools);ScrollViewer.SetHorizontalScrollBarVisibility(recentList,ScrollBarVisibility.Disabled);ToolPage.List(main,recentList,"目前沒有新檔案。","Path");
    refreshRecent=refresh;
   }
   void BuildMemory(Panel p){p.Children.Add(new MemoryPanel(this,memory,settings,schedule));}
@@ -136,11 +155,14 @@ namespace WhaleDesk {
   async Task Search(){if(cancellation!=null)return;string query=fileQuery.Text;if(request!=null){Close();request("找檔案 "+query);return;}search.IsEnabled=false;stop.IsEnabled=true;cancellation=new CancellationTokenSource();info.Text="正在搜尋檔名…";
    try{var result=await tools.Search(query,"all",cancellation.Token);if(closing)return;fileList.ItemsSource=result.Files;info.Text=result.Text;record("找檔案 "+query,result);}catch(OperationCanceledException){info.Text="搜尋已停止。";}catch(Exception e){ExperienceMemory.Current.TryObserve("search_files","all:"+query,settings,"failed","搜尋操作未完成。",e.Message);info.Text="搜尋失敗："+e.Message;}finally{cancellation.Dispose();cancellation=null;search.IsEnabled=true;stop.IsEnabled=false;}
   }
-  void BuildRoots(Panel p){var text=new TextBlock{Text="只搜尋下面資料夾中的檔名。可加入專案資料夾；移除範圍不會刪除檔案。",TextWrapping=TextWrapping.Wrap,Foreground=Brushes.LightGray,Margin=new Thickness(0,0,0,12)};DockPanel.SetDock(text,Dock.Top);p.Children.Add(text);
-   var bottom=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,12,0,0)};DockPanel.SetDock(bottom,Dock.Bottom);p.Children.Add(bottom);
+  void BuildRoots(Panel p){
+   var page=new ToolPage(p,"搜尋範圍");var main=page.Section("索引資料夾");
+   var text=new TextBlock{Text="只搜尋下面資料夾中的檔名。可加入專案資料夾；移除範圍不會刪除檔案。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)};main.Children.Add(text);
+   var bottom=new WrapPanel();main.Children.Add(bottom);
    bottom.Children.Add(Btn("加入資料夾",()=>{using(var picker=new Forms.FolderBrowserDialog{Description="選擇可搜尋的本機資料夾",ShowNewFolderButton=false}){if(picker.ShowDialog()==Forms.DialogResult.OK){tools.AddFolder(picker.SelectedPath);rootList.ItemsSource=tools.Folders();info.Text="已加入搜尋範圍。";}}}));
-   bottom.Children.Add(Btn("移除範圍",()=>{string selected=rootList.SelectedItem as string;if(selected!=null){tools.RemoveFolder(selected);rootList.ItemsSource=tools.Folders();info.Text="已移除搜尋範圍；檔案未變更。";}}));
-   rootList=List();rootList.ItemsSource=tools.Folders();p.Children.Add(rootList);
+   var folders=page.Section("目前範圍");
+   page.Danger("移除搜尋範圍").Children.Add(Btn("移除範圍",()=>{string selected=rootList.SelectedItem as string;if(selected!=null){tools.RemoveFolder(selected);rootList.ItemsSource=tools.Folders();info.Text="已移除搜尋範圍；檔案未變更。";}}));
+   rootList=List();rootList.ItemsSource=tools.Folders();ToolPage.List(folders,rootList,"尚未加入資料夾。");
   }
  }
  // Only the active panel is mounted, preserving the old Loaded/Unloaded lifecycle.

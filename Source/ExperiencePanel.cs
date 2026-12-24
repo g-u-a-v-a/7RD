@@ -10,16 +10,22 @@ namespace WhaleDesk {
  public class ExperiencePanel:DockPanel {
   readonly ExperienceMemory store;readonly Window owner;ListBox list;TextBox detail,lesson,evidence;TextBlock status;CheckBox enabled;ComboBox filter;
   public ExperiencePanel(Window parent,ExperienceMemory memory){owner=parent;store=memory;
-   var header=new StackPanel();DockPanel.SetDock(header,Dock.Top);Children.Add(header);header.Children.Add(Text("操作經驗",21));header.Children.Add(Text("記錄失敗與結果，供下次參考。可能原因仍待確認；已驗證只代表列出的驗證範圍，不會修改模型權重。",12));
-   var row=new DockPanel{Margin=new Thickness(0,10,0,8)};header.Children.Add(row);filter=new ComboBox{ItemsSource=new[]{"全部","待確認","已驗證","已停用"},SelectedIndex=0,Width=105,Margin=new Thickness(10,0,0,0)};DockPanel.SetDock(filter,Dock.Right);row.Children.Add(filter);enabled=new CheckBox{Content="自動記錄並參考操作經驗",Foreground=Brushes.White,VerticalAlignment=VerticalAlignment.Center};row.Children.Add(enabled);
-   status=Text("",11);DockPanel.SetDock(status,Dock.Bottom);Children.Add(status);var panel=new StackPanel{Margin=new Thickness(0,0,8,0)};Children.Add(new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
-   list=new ListBox{Height=140,HorizontalContentAlignment=HorizontalAlignment.Stretch,Background=new SolidColorBrush(Color.FromRgb(241,247,247))};var template=new DataTemplate();var label=new FrameworkElementFactory(typeof(TextBlock));label.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("Display"));label.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);label.SetValue(TextBlock.MarginProperty,new Thickness(4));template.VisualTree=label;list.ItemTemplate=template;panel.Children.Add(list);
+   status=new Toolbox.StatusText{FontSize=13};
+   var page=new ToolPage(this,"操作經驗",status);
+   var header=page.Section("記錄設定與篩選");header.Children.Add(Text("記錄失敗與結果，供下次參考。可能原因仍待確認；已驗證只代表列出的驗證範圍，不會修改模型權重。",12));
+   var row=new DockPanel{Margin=new Thickness(0,10,0,8)};header.Children.Add(row);filter=new ComboBox{ItemsSource=new[]{"全部","待確認","已驗證","已停用"},SelectedIndex=0,Width=105,Margin=new Thickness(10,0,0,0)};DockPanel.SetDock(filter,Dock.Right);row.Children.Add(filter);enabled=new CheckBox{Content="自動記錄並參考操作經驗",VerticalAlignment=VerticalAlignment.Center};row.Children.Add(enabled);
+   var panel=page.Section("經驗清單");
+   list=new ListBox{Height=140};
+   ToolPage.List(panel,list,"目前篩選條件下沒有經驗。","Display");
+   panel=page.Section("內容與驗證");
    detail=Box(120,0);detail.IsReadOnly=true;detail.FontSize=11;panel.Children.Add(detail);panel.Children.Add(Text("下次可參考的方法（最多 200 字）",12));lesson=Box(60,200);panel.Children.Add(lesson);panel.Children.Add(Text("實際驗證結果（確認經驗時必填，至少 8 字）",12));evidence=Box(55,350);panel.Children.Add(evidence);
    var buttons=new WrapPanel{Margin=new Thickness(0,8,0,8)};panel.Children.Add(buttons);
-   buttons.Children.Add(Button("儲存為待確認",()=>WithCase(c=>store.SaveCandidate(c.Id,lesson.Text))));buttons.Children.Add(Button("我已驗證此方法",()=>WithCase(c=>store.Confirm(c.Id,lesson.Text,evidence.Text))));buttons.Children.Add(Button("停用所選",()=>WithCase(c=>store.Reject(c.Id))));buttons.Children.Add(Button("刪除所選",()=>WithCase(c=>store.Delete(c.Id))));buttons.Children.Add(Button("匯出經驗",Export));buttons.Children.Add(Button("重新整理",Refresh));
+   buttons.Children.Add(Button("儲存為待確認",()=>WithCase(c=>store.SaveCandidate(c.Id,lesson.Text))));buttons.Children.Add(Button("我已驗證此方法",()=>WithCase(c=>store.Confirm(c.Id,lesson.Text,evidence.Text))));
+   var danger=page.Danger("停用或刪除經驗");
+   danger.Children.Add(Button("停用所選",()=>WithCase(c=>store.Reject(c.Id))));danger.Children.Add(Button("刪除所選",()=>WithCase(c=>store.Delete(c.Id))));page.Danger("匯出經驗至檔案").Children.Add(Button("匯出經驗",Export));buttons.Children.Add(Button("重新整理",Refresh));
    enabled.Click+=(s,e)=>Run(()=>{store.SetEnabled(enabled.IsChecked==true);Refresh();});filter.SelectionChanged+=(s,e)=>Refresh();list.SelectionChanged+=(s,e)=>Select();Refresh();
   }
-  TextBlock Text(string value,double size){return new TextBlock{Text=value,FontSize=size,Foreground=Brushes.White,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,6)};}
+  TextBlock Text(string value,double size){return new TextBlock{Text=value,FontSize=size,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,3,0,6)};}
   TextBox Box(double height,int max){return new TextBox{Height=height,MaxLength=max,TextWrapping=TextWrapping.Wrap,AcceptsReturn=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(7),Margin=new Thickness(0,4,0,6)};}
   Button Button(string label,Action action){var b=new Button{Content=label,Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,0,7,7)};b.Click+=(s,e)=>Run(action);return b;}
   void Run(Action action){try{action();}catch(Exception e){status.Text=e.Message;}}

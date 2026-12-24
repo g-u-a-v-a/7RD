@@ -155,4 +155,51 @@
     </Trigger></Style.Triggers>
    </Style></Setter.Value></Setter>
   </Style>
+  <Style x:Key="ToolCheck" TargetType="CheckBox">
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+   <Setter Property="FocusVisualStyle" Value="{StaticResource Ring}"/>
+   <Setter Property="ContentTemplate"><Setter.Value><DataTemplate>
+    <TextBlock Text="{Binding}" TextWrapping="Wrap"/>
+   </DataTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="ToolItem" TargetType="ListBoxItem">
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+   <Setter Property="FocusVisualStyle" Value="{StaticResource Ring}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+    <Border x:Name="Row" Padding="8,5" CornerRadius="6" BorderThickness="2" Background="{DynamicResource Canvas}">
+     <ContentPresenter/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource Raised}"/></Trigger>
+     <Trigger Property="IsSelected" Value="True">
+      <Setter TargetName="Row" Property="Background" Value="{DynamicResource Raised}"/>
+      <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+     </Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="ToolPicker" TargetType="ComboBox" BasedOn="{StaticResource ModelPicker}">
+   <Setter Property="FocusVisualStyle" Value="{StaticResource Ring}"/>
+   <Setter Property="MinHeight" Value="34"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+    <Grid>
+     <ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}">
+      <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
+       <Border CornerRadius="6" Background="{DynamicResource Canvas}" BorderBrush="{DynamicResource Stroke}" BorderThickness="1">
+        <TextBlock Text="▾" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0" Foreground="{DynamicResource Accent}"/>
+       </Border>
+      </ControlTemplate></ToggleButton.Template>
+     </ToggleButton>
+     <ContentPresenter Margin="8,4,30,4" VerticalAlignment="Center" IsHitTestVisible="False"
+      Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
+     <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True">
+      <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Stroke}" BorderThickness="1"
+       Width="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
+       <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><ItemsPresenter/></ScrollViewer>
+      </Border>
+     </Popup>
+    </Grid>
+   </ControlTemplate></Setter.Value></Setter>
+   <Setter Property="Padding" Value="8,4"/>
+  </Style>
 </ResourceDictionary>

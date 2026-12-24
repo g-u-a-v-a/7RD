@@ -20,8 +20,8 @@ namespace WhaleDesk {
   public static DataTemplate Template(LocalTools tools){
    var row=new FrameworkElementFactory(typeof(DockPanel));row.SetValue(FrameworkElement.MarginProperty,new Thickness(4,6,4,6));
    var image=new FrameworkElementFactory(typeof(Image));image.SetValue(FrameworkElement.WidthProperty,88.0);image.SetValue(FrameworkElement.HeightProperty,68.0);image.SetValue(FrameworkElement.MarginProperty,new Thickness(0,0,12,0));image.SetValue(DockPanel.DockProperty,Dock.Left);image.SetBinding(Image.SourceProperty,new Binding("."){Converter=new FilePreview(tools)});row.AppendChild(image);
-   var stack=new FrameworkElementFactory(typeof(StackPanel));var name=new FrameworkElementFactory(typeof(TextBlock));name.SetValue(TextBlock.FontWeightProperty,FontWeights.Bold);name.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);name.SetBinding(TextBlock.TextProperty,new Binding("DisplayName"));stack.AppendChild(name);
-   var path=new FrameworkElementFactory(typeof(TextBlock));path.SetValue(TextBlock.FontSizeProperty,11.0);path.SetValue(TextBlock.ForegroundProperty,Brushes.DimGray);path.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);path.SetBinding(TextBlock.TextProperty,new Binding("Path"));stack.AppendChild(path);row.AppendChild(stack);return new DataTemplate{VisualTree=row};
+   var stack=new FrameworkElementFactory(typeof(StackPanel));var name=new FrameworkElementFactory(typeof(TextBlock));name.SetValue(TextBlock.FontWeightProperty,FontWeights.Bold);ToolPage.Summary(name);name.SetBinding(TextBlock.TextProperty,new Binding("DisplayName"));stack.AppendChild(name);
+   var path=new FrameworkElementFactory(typeof(TextBlock));path.SetValue(TextBlock.FontSizeProperty,11.0);path.SetResourceReference(TextBlock.ForegroundProperty,"Muted");ToolPage.Summary(path);path.SetBinding(TextBlock.TextProperty,new Binding("Path"));stack.AppendChild(path);row.AppendChild(stack);return new DataTemplate{VisualTree=row};
   }
  }
 }
