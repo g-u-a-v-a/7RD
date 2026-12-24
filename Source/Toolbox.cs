@@ -15,7 +15,8 @@ using Forms=System.Windows.Forms;
 namespace WhaleDesk {
  public class Toolbox:Window {
   readonly Action<string> request;readonly AutoMemoryService memory;readonly LocalTools tools;readonly Settings settings;readonly Action<string,ToolOutcome> record;
-  ListBox appList,fileList,rootList,recentList;TextBox appQuery,fileQuery;StatusText info;Button search,stop;Action refreshRecent;Func<Task> reloadAliases;CancellationTokenSource cancellation;bool closing;SystemMonitor monitor;
+  readonly CancellationTokenSource appLifetime=new CancellationTokenSource();
+  AppPicker appList;ListBox fileList,rootList,recentList;TextBox fileQuery;StatusText info;Button search,stop;Action refreshRecent;Func<Task> reloadAliases;CancellationTokenSource cancellation;bool closing;SystemMonitor monitor;
   static Brush Ink=new SolidColorBrush(Color.FromRgb(243,237,229));
   public Toolbox(Window owner,LocalTools engine,Settings config,Action<string,ToolOutcome> onResult,Message show=null,AutoMemoryService autoMemory=null,Action<string> modelRequest=null)
    :this(owner,engine,config,onResult,show,autoMemory,modelRequest,null){}
@@ -55,7 +56,7 @@ namespace WhaleDesk {
    };
    enable.Click+=(s,e)=>{try{settings.LocalToolsEnabled=enable.IsChecked==true;Storage.SaveSettings(settings);info.Text=settings.LocalToolsEnabled?"程式啟動與檔案開啟已開啟。":"程式啟動與檔案開啟已關閉；索引、記憶與監控仍可使用。";}catch(Exception ex){info.Text=ex.Message;}};
    Loaded+=async(s,e)=>{if(appList!=null)await LoadApps();if(show!=null&&show.Files!=null){if(fileList!=null)fileList.ItemsSource=show.Files;navigation.Select("搜尋檔案");info.Text=show.Text;}};
-   Closing+=(s,e)=>{closing=true;if(cancellation!=null)cancellation.Cancel();if(monitor!=null)monitor.DisposeCounters();};
+   Closing+=(s,e)=>{closing=true;appLifetime.Cancel();if(cancellation!=null)cancellation.Cancel();if(monitor!=null)monitor.DisposeCounters();};
   }
   internal sealed class StatusText:TextBlock {
    internal ScrollViewer Viewer;
@@ -77,23 +78,41 @@ namespace WhaleDesk {
   Button AsyncBtn(string label,Func<Task> action){var b=new Button{Content=label,Padding=new Thickness(12,7,12,7),Margin=new Thickness(0,0,8,0)};b.Click+=async(s,e)=>{try{await action();}catch(Exception ex){info.Text=ex.Message;}};return b;}
   TextBox Box(){return new TextBox{Padding=new Thickness(8),MinWidth=200,Margin=new Thickness(0,0,8,10)};}
   ListBox List(){return new ListBox{Background=new SolidColorBrush(Color.FromRgb(241,247,247)),BorderThickness=new Thickness(0),Padding=new Thickness(5),HorizontalContentAlignment=HorizontalAlignment.Stretch};}
-  void BuildApps(Panel p){var top=new DockPanel();DockPanel.SetDock(top,Dock.Top);p.Children.Add(top);var refresh=Btn("重新整理",async()=>await LoadApps());DockPanel.SetDock(refresh,Dock.Right);top.Children.Add(refresh);appQuery=Box();appQuery.ToolTip="依名稱篩選程式";top.Children.Add(appQuery);
-   var bottom=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,12,0,0)};DockPanel.SetDock(bottom,Dock.Bottom);p.Children.Add(bottom);
-   bottom.Children.Add(Btn("開啟所選程式",()=>{var app=appList.SelectedItem as AppEntry;if(app==null){info.Text="請先選擇程式。";return;}if(request!=null){Close();request("開啟 "+app.Name);return;}var result=tools.BeginLaunch(app.Id,ActionOrigin.UserInterface);info.Text=result.Text;record("開啟 "+app.Name,result);}));
-   bottom.Children.Add(AsyncBtn("加入 .exe",async()=>{var picker=new OpenFileDialog{Title="選擇要加入的Sunday程式",Filter="Windows 程式 (*.exe)|*.exe",CheckFileExists=true};if(picker.ShowDialog(this)==true){tools.AddApp(picker.FileName);await LoadApps();}}));
-   appList=List();appList.DisplayMemberPath="Name";p.Children.Add(appList);appQuery.TextChanged+=(s,e)=>appList.ItemsSource=tools.FindApps(appQuery.Text);
+  void BuildApps(Panel p){
+   appList=new AppPicker(tools.FindApps,LaunchApp,LoadApps,async()=>{
+    var picker=new OpenFileDialog{Title="選擇要加入的Sunday程式",Filter="Windows 程式 (*.exe)|*.exe",CheckFileExists=true};
+    if(picker.ShowDialog(this)==true){tools.AddApp(picker.FileName);await LoadApps();}
+   });
+   p.Children.Add(appList);
   }
-  async Task LoadApps(){try{info.Text="正在整理開始功能表與桌面捷徑…";await tools.RefreshApps();if(closing)return;appList.ItemsSource=tools.FindApps(appQuery.Text);info.Text="已找到 "+tools.FindApps("").Count+" 個程式；可在「程式別名」設定中文名稱。";}catch(Exception e){info.Text="無法整理程式："+e.Message;}}
+  async Task<ToolOutcome> LaunchApp(string id,string name){
+   var result=await tools.LaunchSelected(id,ActionOrigin.UserInterface,name,appLifetime.Token);
+   await tools.VerifyLaunch(result,appLifetime.Token);
+   if(!closing){
+    try{record("開啟 "+name,result);}
+    catch(Exception){result.Text+="\n聊天紀錄未能更新，請先核對啟動狀態。";}
+   }
+   return result;
+  }
+  async Task LoadApps(){
+   try{
+    info.Text="正在整理開始功能表與桌面捷徑…";
+    await tools.RefreshApps();
+    if(closing)return;
+    appList.Refresh();
+    info.Text="已找到 "+tools.FindApps("").Count+" 個程式，可在「程式別名」設定中文名稱。";
+   }catch(Exception e){info.Text="無法整理程式，請重新整理："+e.Message;}
+  }
   void BuildAppAliases(Panel p){
    var top=new StackPanel();DockPanel.SetDock(top,Dock.Top);p.Children.Add(top);
    top.Children.Add(new TextBlock{Text="讓 Sunday 記住你對程式的稱呼。聊天可輸入「ZzzSignalSearchExport 就是絕區零抽卡紀錄」。成功存檔才會顯示已記住；重開後仍可用。",Foreground=Brushes.LightGray,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});
-   top.Children.Add(new TextBlock{Text="目標程式",Foreground=Brushes.White,Margin=new Thickness(0,0,0,4)});var selected=new ComboBox{DisplayMemberPath="Name",Margin=new Thickness(0,0,0,8),Padding=new Thickness(6)};top.Children.Add(selected);var target=new TextBlock{Text="請先選擇目標程式",TextWrapping=TextWrapping.Wrap,Foreground=Brushes.Wheat,Margin=new Thickness(0,0,0,8)};top.Children.Add(target);
-   selected.SelectionChanged+=(s,e)=>{var app=selected.SelectedItem as AppEntry;target.Text=app==null?"請選擇目標程式":app.Path+(String.IsNullOrEmpty(app.Arguments)?"":"\n"+app.Arguments);};
-   top.Children.Add(new TextBlock{Text="要記住的名稱",Foreground=Brushes.White,Margin=new Thickness(0,0,0,4)});var name=Box();name.ToolTip="輸入要記住的名稱，例如：絕區零抽卡紀錄";top.Children.Add(name);var list=List();var item=new FrameworkElementFactory(typeof(TextBlock));item.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding());item.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);list.ItemTemplate=new DataTemplate{VisualTree=item};ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
+   top.Children.Add(new TextBlock{Text="目標程式",Foreground=Brushes.White,Margin=new Thickness(0,0,0,4)});var selected=new ComboBox{ItemTemplate=AppPicker.AliasTemplate(),Margin=new Thickness(0,0,0,8),Padding=new Thickness(6)};top.Children.Add(selected);var target=new TextBlock{Text="請先選擇目標程式",TextWrapping=TextWrapping.Wrap,Foreground=Brushes.Wheat,Margin=new Thickness(0,0,0,8)};top.Children.Add(target);
+   selected.SelectionChanged+=(s,e)=>{var app=selected.SelectedItem as AppEntry;target.Text=app==null?"請選擇目標程式":AppPicker.Summary(app);target.ToolTip=app==null?null:AppPicker.Details(app);target.TextWrapping=TextWrapping.NoWrap;target.TextTrimming=TextTrimming.CharacterEllipsis;};
+   top.Children.Add(new TextBlock{Text="要記住的名稱",Foreground=Brushes.White,Margin=new Thickness(0,0,0,4)});var name=Box();name.ToolTip="輸入要記住的名稱，例如：絕區零抽卡紀錄";top.Children.Add(name);var list=List();var item=new FrameworkElementFactory(typeof(TextBlock));item.SetBinding(TextBlock.TextProperty,new System.Windows.Data.MultiBinding{StringFormat="{0} → {1}\n{2} {3}",Bindings={new System.Windows.Data.Binding("Alias"),new System.Windows.Data.Binding("Name"),new System.Windows.Data.Binding("Path"),new System.Windows.Data.Binding("Arguments")}});item.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);list.ItemTemplate=new DataTemplate{VisualTree=item};ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
    Func<Task> reload=async()=>{await tools.RefreshApps();if(closing)return;selected.ItemsSource=tools.FindApps("");list.ItemsSource=AppAliasStore.Read();};
    var buttons=new WrapPanel{Margin=new Thickness(0,0,0,10)};top.Children.Add(buttons);
-   buttons.Children.Add(Btn("儲存別名",()=>{var app=selected.SelectedItem as AppEntry;if(app==null){info.Text="請先選擇目標程式。";return;}var result=tools.RememberAppAlias(app.Id,name.Text.Trim(),"user-interface");info.Text=result.Text;list.ItemsSource=AppAliasStore.Read();}));
-   buttons.Children.Add(Btn("刪除所選別名",()=>{var row=list.SelectedItem as AppAlias;if(row==null){info.Text="請先選擇要刪除的別名。";return;}tools.ForgetAppAlias(row.Alias);list.ItemsSource=AppAliasStore.Read();info.Text="已刪除別名；程式與捷徑仍保留。";}));buttons.Children.Add(AsyncBtn("重新整理",reload));p.Children.Add(list);
+   buttons.Children.Add(Btn("儲存別名",()=>{var app=selected.SelectedItem as AppEntry;if(app==null){info.Text="請先選擇目標程式。";return;}var result=tools.RememberAppAlias(app.Id,name.Text.Trim(),"user-interface");info.Text=AppPicker.Summary(app)+" · "+result.Text;list.ItemsSource=AppAliasStore.Read();}));
+   buttons.Children.Add(Btn("刪除所選別名",()=>{var row=list.SelectedItem as AppAlias;if(row==null){info.Text="請先選擇要刪除的別名。";return;}tools.ForgetAppAlias(row.Alias);list.ItemsSource=AppAliasStore.Read();info.Text="已刪除別名「"+row.Alias+"」 · "+row.Name+" · "+row.Path+" "+row.Arguments+"，程式與捷徑仍保留。";}));buttons.Children.Add(AsyncBtn("重新整理",reload));p.Children.Add(list);
    reloadAliases=reload;
   }
   void BuildFileLocations(Panel panel){var top=new StackPanel();DockPanel.SetDock(top,Dock.Top);panel.Children.Add(top);top.Children.Add(new TextBlock{Text="你在求助對話中確認的檔案位置。只允許這些檔案，不會自動加入整個資料夾。刪除對應會撤回額外的單一檔案存取；若原本就在搜尋範圍內，仍可搜尋。",Foreground=Brushes.White,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)});var list=List();var template=new FrameworkElementFactory(typeof(TextBlock));template.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding());template.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);list.ItemTemplate=new DataTemplate{VisualTree=template};Action refresh=()=>list.ItemsSource=FileLocationStore.Read();var buttons=new WrapPanel();top.Children.Add(buttons);buttons.Children.Add(Btn("重新整理",refresh));buttons.Children.Add(Btn("移除所選位置",()=>{var value=list.SelectedItem as FileLocation;if(value==null)return;FileLocationStore.Forget(value.Name);refresh();info.Text="已移除記住的位置，原始檔案保留。";}));panel.Children.Add(list);try{refresh();}catch(Exception e){info.Text=e.Message;}}
