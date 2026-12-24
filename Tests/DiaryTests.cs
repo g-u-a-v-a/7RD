@@ -95,6 +95,13 @@ class DiaryTests {
   Check(Denied(()=>DiaryStore.SetEnabled(true))&&Denied(()=>Add("x"))&&File.ReadAllText(Path.Combine(root,"enabled.dpapi"))=="bad","damaged setting");
  }
  static void Click(Button button){button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}
+ static IEnumerable<T> FindControls<T>(DependencyObject parent) where T:DependencyObject{
+  for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++){
+   var child=VisualTreeHelper.GetChild(parent,i);
+   if(child is T)yield return (T)child;
+   foreach(var item in FindControls<T>(child))yield return item;
+  }
+ }
  static void PanelTest(){
   using(var service=new AutoMemoryService(new Settings(),null,false)){
    var window=new Window{Width=600,Height=740,ShowActivated=false,ShowInTaskbar=false,Opacity=0};
@@ -103,22 +110,24 @@ class DiaryTests {
    var tabs=memory.Children.OfType<TabControl>().Single();
    var tab=tabs.Items.OfType<TabItem>().Single(x=>(string)x.Header=="本機日記");
    tabs.SelectedItem=tab;
-   var panel=(DiaryPanel)((ScrollViewer)tab.Content).Content;
+   var panel=(DiaryPanel)tab.Content;
    window.Show();
    try{
     window.UpdateLayout();
     Check(panel.IsLoaded&&panel.ActualWidth>0&&panel.ActualHeight>0,"WPF memory tab layout");
-    var check=panel.Children.OfType<CheckBox>().Single();
-    var input=panel.Children.OfType<StackPanel>().Single();
+    var check=FindControls<CheckBox>(panel).Single();
+    var input=FindControls<ComboBox>(panel).Single();
+    Func<string,TextBox> field=name=>FindControls<TextBox>(panel).Single(x=>System.Windows.Automation.AutomationProperties.GetName(x)==name);
+    Func<string,Button> command=name=>FindControls<Button>(panel).Single(x=>name==x.Content as string);
     Check(!input.IsEnabled&&check.IsChecked==false,"WPF default");
     check.IsChecked=true;check.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    var box=input.Children.OfType<TextBox>().Single();
+    var box=field("今天的私人日記");
     box.Text="WPF-fixture";
-    Click(input.Children.OfType<Button>().First());
-    Click(panel.Children.OfType<WrapPanel>().Single().Children.OfType<Button>().First());
-    Check(box.Text==""&&panel.Children.OfType<TextBox>().Single().Text.Contains("WPF-fixture"),"WPF save and query");
-    Fixture();Click(input.Children.OfType<Button>().Skip(1).First());
-    Check(input.Children.OfType<ComboBox>().Single().Items.Count==1,"WPF task picker");
+    Click(command("儲存文字"));
+    Click(command("查詢"));
+    Check(box.Text==""&&field("當日日記").Text.Contains("WPF-fixture"),"WPF save and query");
+    Fixture();Click(command("載入已完成任務"));
+    Check(input.Items.Count==1,"WPF task picker");
    }finally{window.Close();}
   }
  }

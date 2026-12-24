@@ -14,7 +14,7 @@ namespace WhaleDesk {
  }
 
  internal static class NightPage {
-  internal static DockPanel Create(Window window){
+  internal static void Theme(FrameworkElement window){
    using(var stream=typeof(NightPage).Assembly.GetManifestResourceStream("NightPage.xaml"))
     window.Resources=(ResourceDictionary)XamlReader.Load(stream);
    var colors=window.Resources.Keys.OfType<string>().Where(k=>window.Resources[k] is Brush)
@@ -28,8 +28,11 @@ namespace WhaleDesk {
    };
    theme();
    System.ComponentModel.PropertyChangedEventHandler changed=(s,e)=>{if(e.PropertyName=="HighContrast")theme();};
-   window.Loaded+=delegate{SystemParameters.StaticPropertyChanged+=changed;};
-   window.Closed+=delegate{SystemParameters.StaticPropertyChanged-=changed;};
+   window.Loaded+=delegate{theme();SystemParameters.StaticPropertyChanged+=changed;};
+   window.Unloaded+=delegate{SystemParameters.StaticPropertyChanged-=changed;};
+  }
+  internal static DockPanel Create(Window window){
+   Theme(window);
    window.SetResourceReference(Control.BackgroundProperty,"Canvas");
    window.SetResourceReference(Control.ForegroundProperty,"Ink");
    window.FontFamily=new FontFamily("Microsoft JhengHei UI, Microsoft JhengHei, Segoe UI");
@@ -60,6 +63,8 @@ namespace WhaleDesk {
   internal readonly TextBlock Status,Empty;
   internal readonly TextBox SourceText=Field("來源與原句"),Edit=Field("記憶內容"),Conflict=Field("既有記憶",34);
   internal readonly Button Confirm,Reject,Promote,Revoke,Extract,Import,ImportMonday,History;
+  readonly StackPanel summaries=new StackPanel();
+  readonly ScrollViewer summaryReader;
   readonly Grid body=new Grid();
   readonly StackPanel detail=new StackPanel{Margin=new Thickness(6)};
   readonly ScrollViewer reader=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
@@ -142,7 +147,7 @@ namespace WhaleDesk {
    var top=new StackPanel();DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
    var heading=new DockPanel();top.Children.Add(heading);
    History=NightPage.Button(heading,"歷史");
-   History.ToolTip="切換待確認與生效清單、已拒絕及已撤銷或被取代的歷史版本";
+   History.ToolTip="查看記憶歷史版本與本室摘要（唯讀）";
    DockPanel.SetDock(History,Dock.Right);
    History.Click+=delegate{
     if(busy || stale)return;
@@ -200,6 +205,11 @@ namespace WhaleDesk {
    Revoke=ActionButton(actions,"撤銷生效",()=>{store.RevokeRecall(selected.Version);return "已撤銷。";},null,"Destructive");
    Reject=ActionButton(actions,"拒絕候選",()=>{store.DecideRecall(selected.Version,false);return "已拒絕候選。";},null,"Destructive");
    Reject.Margin=Revoke.Margin=new Thickness(14,5,5,5);
+   summaryReader=JournalLayout.Scroll(summaries);
+   summaryReader.SetResourceReference(FocusVisualStyleProperty,"Ring");
+   AutomationProperties.SetName(summaryReader,"本室摘要歷史");
+   summaryReader.MaxHeight=144;
+   DockPanel.SetDock(summaryReader,Dock.Bottom);root.Children.Add(summaryReader);
    root.Children.Add(body);
    body.ColumnDefinitions.Add(new ColumnDefinition());
    body.ColumnDefinitions.Add(new ColumnDefinition());
@@ -279,6 +289,26 @@ namespace WhaleDesk {
    AutomationProperties.SetName(item,Title+" "+label+" v"+r.Version+" "+r.Topic+" "+r.Text);
    return item;
   }
+  void ShowSummaries(){
+   summaries.Children.Clear();
+   summaryReader.Visibility=history?Visibility.Visible:Visibility.Collapsed;
+   if(!history)return;
+   summaryReader.ScrollToTop();
+   NightPage.Label(summaries,"本室摘要 · 唯讀 · 不加入聊天","Accent","Section");
+   try{
+    // Desktop conversations need not have a matching room in the summary catalog.
+    var rows=store.ListRooms(false).Any(x=>x.Id==room)?store.Summaries(room):new RoomSummary[0];
+    if(rows.Length==0)NightPage.Label(summaries,"本室目前沒有摘要。可返回清單查看記憶候選。");
+    foreach(var row in rows.OrderBy(x=>x.State).ThenByDescending(x=>x.Version)){
+     string state=row.State==SummaryState.Candidate?"候選 · 待確認":row.State==SummaryState.Confirmed?"已確認":
+      row.State==SummaryState.Rejected?"已拒絕":"已取代";
+     var card=JournalLayout.Card(summaries,state+" · v"+row.Version+" · 訊息 #"+row.First+"–"+row.Last);
+     NightPage.Label(card,(row.Method==SummaryMethod.Manual?"人工":"本機模型")+" · "+
+      new DateTime(row.UpdatedUtcTicks,DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm"));
+     NightPage.Label(card,row.Text,"Ink");
+    }
+   }catch(Exception){NightPage.Label(summaries,"摘要讀取失敗，請重新開啟歷史重試。","Warning");}
+  }
   void Reload(int previous,bool promoted,bool advance=false){
    int position=Rows.SelectedIndex;
    bool reviewing=selected!=null && selected.State==RecallState.Candidate;
@@ -286,6 +316,7 @@ namespace WhaleDesk {
    var items=journal.Where(x=>x.Room==room &&
     history==(x.State==RecallState.Rejected || x.State==RecallState.Superseded))
     .OrderBy(x=>x.State).ThenBy(x=>x.Scope==ContextScope.Room?0:1).ThenByDescending(x=>x.Version).ToArray();
+   ShowSummaries();
    History.Content=history?"返回清單":"歷史";
    Rows.Items.Clear();ClearSelection();
    var active=journal.Where(x=>x.State==RecallState.Confirmed).OrderByDescending(x=>x.Scope==ContextScope.Room).ToLookup(x=>x.Topic);
@@ -300,7 +331,7 @@ namespace WhaleDesk {
     }
    }
    bool empty=items.Length==0;
-   Empty.Text=history?"尚無已拒絕、已撤銷或被取代的版本。":"沒有待確認候選。可擷取本室最近 64 則訊息，再逐筆確認。";
+   Empty.Text=history?"尚無已拒絕、已撤銷或被取代的記憶版本。":"沒有待確認候選。可擷取本室最近 64 則訊息，再逐筆確認。";
    Empty.Visibility=empty?Visibility.Visible:Visibility.Collapsed;
    reader.Visibility=actions.Visibility=empty?Visibility.Hidden:Visibility.Visible;
    if(empty)return;

@@ -107,7 +107,7 @@ namespace WhaleDesk {
    recentList=List();recentList.ItemTemplate=FilePreview.Template(tools);ScrollViewer.SetHorizontalScrollBarVisibility(recentList,ScrollBarVisibility.Disabled);p.Children.Add(recentList);
    var tab=(TabItem)tabs.Items[tabs.Items.Count-1];tabs.SelectionChanged+=(s,e)=>{if(e.OriginalSource==tabs&&tab.IsSelected)refresh();};
   }
-  void BuildMemory(){var p=Tab("記憶");if(memory!=null)p.Children.Add(new MemoryPanel(this,memory,settings,schedule));}
+  void BuildMemory(){var p=Tab("記憶");p.Children.Add(new MemoryPanel(this,memory,settings,schedule));}
   void UseFile(bool reveal){var f=fileList.SelectedItem as FileHit;if(f==null){info.Text="請先選擇檔案。";return;}if(request!=null){Close();request((reveal?"顯示檔案位置 ":"開啟檔案 ")+f.Path);return;}string result=tools.OpenFile(f.Path,reveal);info.Text=result;record((reveal?"顯示位置 ":"開啟檔案 ")+f.Name,new ToolOutcome{Success=true,Text=result+"\n"+f.Path});}
   async Task Search(){if(cancellation!=null)return;string query=fileQuery.Text;if(request!=null){Close();request("找檔案 "+query);return;}search.IsEnabled=false;stop.IsEnabled=true;cancellation=new CancellationTokenSource();info.Text="正在搜尋檔名…";
    try{var result=await tools.Search(query,"all",cancellation.Token);if(closing)return;fileList.ItemsSource=result.Files;info.Text=result.Text;record("找檔案 "+query,result);}catch(OperationCanceledException){info.Text="搜尋已停止。";}catch(Exception e){ExperienceMemory.Current.TryObserve("search_files","all:"+query,settings,"failed","搜尋操作未完成。",e.Message);info.Text="搜尋失敗："+e.Message;}finally{cancellation.Dispose();cancellation=null;search.IsEnabled=true;stop.IsEnabled=false;}
