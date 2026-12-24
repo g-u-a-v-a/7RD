@@ -38,6 +38,28 @@
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <Style x:Key="ToolRow" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border x:Name="Frame" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+            BorderThickness="1" CornerRadius="7" Padding="10,4">
+     <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Left"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True">
+      <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource Focus}"/>
+      <Setter TargetName="Frame" Property="Background" Value="{DynamicResource Raised}"/>
+     </Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True">
+      <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource Focus}"/>
+      <Setter TargetName="Frame" Property="BorderThickness" Value="2"/>
+      <Setter TargetName="Frame" Property="Padding" Value="9,3"/>
+     </Trigger>
+     <Trigger Property="IsEnabled" Value="False">
+      <Setter TargetName="Frame" Property="Opacity" Value="0.55"/>
+     </Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
    <Style.Triggers><Trigger Property="IsEnabled" Value="True">
     <Setter Property="Foreground" Value="{DynamicResource Canvas}"/>
