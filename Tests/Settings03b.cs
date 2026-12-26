@@ -91,9 +91,11 @@ namespace WhaleDesk {
    Check(w.Address.IsKeyboardFocusWithin&&w.Address.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next))&&w.Model.IsKeyboardFocusWithin,"keyboard traversal");
    w.Model.IsDropDownOpen=true;Layout(w);
    Check(w.Model.IsDropDownOpen&&w.Model.ItemContainerGenerator.ContainerFromIndex(0)!=null,"model popup");
-   w.Model.SelectedIndex=1;w.Model.IsDropDownOpen=false;Layout(w);
+   w.Model.SelectedItem=LlamaServer.Alias;w.Model.IsDropDownOpen=false;Layout(w);
    Check(w.Status.Text.Contains("未儲存"),"model selection dirty");
-   w.Model.SelectedIndex=0;Layout(w);
+   Check(w.Address.Text==LlamaServer.Endpoint,"4B endpoint");
+   w.Model.SelectedItem=ModelStartup.ExecutorIdentifier;Layout(w);
+   Check(w.Address.Text==Endpoint,"9B endpoint restored");
    Check(w.Status.Text.Contains("尚未變更"),"selection reverted");
    w.Model.Text="custom";Layout(w);
    Check(w.Status.Text.Contains("未儲存"),"editable model dirty");
@@ -132,7 +134,7 @@ namespace WhaleDesk {
    Check(w.Model.Text==ModelStartup.ExecutorIdentifier&&w.Check.IsEnabled,"stale catalog discarded");
    api.Catalog=address=>Task.FromResult(new List<string>{"one","two"});
    Click(w.Check);Layout(w);
-   Check(calls==""&&w.Model.Text=="one"&&w.Status.Text.Contains("未儲存"),"catalog fallback does not save");
+   Check(calls==""&&w.Model.Text==ModelStartup.ExecutorIdentifier,"catalog keeps built-in selection without saving");
    api.Catalog=address=>{throw new Exception(Secret);};Click(w.Check);
    Check(!w.CatalogStatus.Text.Contains("fixture")&&w.CatalogStatus.Text.Contains("無法"),"catalog error masked");
    w.Resources["Canvas"]=SystemColors.WindowBrush;w.Resources["Ink"]=SystemColors.WindowTextBrush;Layout(w);

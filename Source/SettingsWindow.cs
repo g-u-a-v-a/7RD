@@ -18,6 +18,7 @@ namespace WhaleDesk {
   internal Action<string,string,bool> Save;
   internal Action<bool> Login;
   internal Func<bool,Task<bool>> Connect;
+  internal Func<string> ConnectionDetail;
   internal Action Stop,Mobile;
  }
 
@@ -93,20 +94,20 @@ namespace WhaleDesk {
   internal SettingsWindow(SettingsServices api,string endpoint,string model,bool auto,bool login,bool loginUnknown=false):base("本機設定"){
    services=api;
    var local=Card(LeftPane,"連線與模型");
-   Field(local,Address,"服務位址","LM Studio 本機 HTTP 位址，僅填主機與連接埠。");
+   Field(local,Address,"服務位址","本機 HTTP 位址，僅填主機與連接埠。");
    Address.Text=endpoint;
    Field(local,Model,"模型識別名稱","用於本機對話。可選清單中的模型或自行輸入。");
    Model.SetResourceReference(StyleProperty,"ModelPicker");
-   Model.ItemsSource=new[]{ModelStartup.ExecutorIdentifier,ModelStartup.Identifier};Model.Text=model;
+   Model.ItemsSource=new[]{LlamaServer.Alias,ModelStartup.ExecutorIdentifier,ModelStartup.Identifier};Model.Text=model;
    var tools=new WrapPanel{Margin=new Thickness(0,8,0,0)};local.Children.Add(tools);
    Check=NightPage.Button(tools,"檢查連線");
    Details=NightPage.Button(tools,"連線診斷");
-   CatalogStatus=NightPage.Label(local,"檢查連線會更新模型清單，原選項不存在時改選第一項。兩項檢查都不儲存。");
+   CatalogStatus=NightPage.Label(local,"檢查連線會更新模型清單，保留內建選項。兩項檢查都不儲存。");
    if(api.Mobile!=null)NightPage.Button(tools,"手機連線與配對").Click+=delegate{api.Mobile();};
    var preferences=Card(RightPane,"啟動偏好");
    Auto.IsChecked=auto;Login.IsChecked=login;
    Toggle(Auto,"啟動時自動載入模型並連線");preferences.Children.Add(Auto);
-   NightPage.Label(preferences,"開啟 Sunday 或儲存設定時套用。支援 Qwen 9B Q4、35B Q3，沿用已載入模型，不卸載其他模型。");
+   NightPage.Label(preferences,"開啟 Sunday 或儲存設定時套用。支援 llama-server 4B、LM Studio 9B / 35B，沿用已載入模型，不卸載其他模型。");
    Toggle(Login,"登入 Windows 時啟動 Sunday");preferences.Children.Add(Login);
    NightPage.Label(preferences,"只影響目前 Windows 帳戶。登入後先顯示桌面精靈。");
    LoginWarning=NightPage.Label(preferences,"無法讀取原登入啟動狀態，儲存前請確認勾選值。","Warning","Section");
@@ -123,6 +124,11 @@ namespace WhaleDesk {
    savedAddress=Address.Text;savedModel=Model.Text;savedAuto=auto;savedLogin=login;
    Address.TextChanged+=delegate{
     checks.Invalidate();Feedback(CatalogStatus,"位址已變更，請重新檢查連線。","Muted");Changed();
+   };
+   Model.SelectionChanged+=delegate{
+    string selected=Model.SelectedItem as string;
+    if(selected==LlamaServer.Alias)Address.Text=LlamaServer.Endpoint;
+    else if((selected==ModelStartup.ExecutorIdentifier||selected==ModelStartup.Identifier)&&Address.Text.TrimEnd('/')==LlamaServer.Endpoint)Address.Text="http://127.0.0.1:1234";
    };
    Model.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((s,e)=>Changed()));
 
@@ -157,7 +163,8 @@ namespace WhaleDesk {
    Feedback(CatalogStatus,"連線中 · 正在讀取模型清單…","Accent");
    try{
     await checks.Run(()=>services.Catalog(endpoint),list=>{
-     string selected=Model.Text;Model.ItemsSource=list;Model.Text=list.Contains(selected)?selected:list.FirstOrDefault();
+     string selected=Model.Text;var choices=list.Concat(new[]{LlamaServer.Alias,ModelStartup.ExecutorIdentifier,ModelStartup.Identifier}).Distinct().ToList();
+     Model.ItemsSource=choices;Model.Text=choices.Contains(selected)?selected:list.FirstOrDefault();
      string count=list.Count+" 個模型可選。";
      Feedback(CatalogStatus,"已連線 · "+count+"尚未確認載入狀態，請開啟連線診斷。","Success");
      services.Record("設定測試已連線 · "+count);
@@ -174,6 +181,9 @@ namespace WhaleDesk {
    catch{Feedback(Status,"設定錯誤 · 請使用本機位址，例如 http://127.0.0.1:1234。尚未儲存。","Danger");Address.Focus();return;}
    if(String.IsNullOrWhiteSpace(Model.Text)){
     Feedback(Status,"設定錯誤 · 請填入模型名稱。尚未儲存。","Danger");Model.Focus();return;
+   }
+   if((Model.Text.Trim()==LlamaServer.Alias)!=(endpoint==LlamaServer.Endpoint)){
+    Feedback(Status,"4B 請使用 "+LlamaServer.Endpoint+"，LM Studio 請填入原本的服務位址。尚未儲存。","Danger");return;
    }
    bool auto=Auto.IsChecked==true,load=force||auto;
    try{services.Save(endpoint,Model.Text.Trim(),auto);}
@@ -193,7 +203,8 @@ namespace WhaleDesk {
    catch(Exception){ready=false;}
    finally{
     connecting=false;LeftPane.IsEnabled=RightPane.IsEnabled=Save.IsEnabled=true;Stop.Visibility=Visibility.Collapsed;
-    Feedback(Status,ready?"設定已儲存 · 模型已就緒":"設定已儲存 · 連線未完成，請開啟連線診斷。",ready?"Success":"Warning");
+    string detail=!ready&&Model.Text==LlamaServer.Alias&&services.ConnectionDetail!=null?services.ConnectionDetail():"連線未完成，請開啟連線診斷。";
+    Feedback(Status,ready?"設定已儲存 · 模型已就緒":"設定已儲存 · "+detail,ready?"Success":"Warning");
    }
   }
  }

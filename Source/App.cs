@@ -69,7 +69,7 @@ namespace WhaleDesk {
    string cli=null;
    try{
     string candidate=findCli();
-    if(candidate==null)return "Codex CLI\n略過非本機固定磁碟路徑\n\nLM Studio\n"+last+Warnings();
+    if(candidate==null)return "Codex CLI\n略過非本機固定磁碟路徑\n\n本機模型\n"+last+Warnings();
     string path=Path.GetFullPath(candidate);
     cli=path;
     string version=FileVersionInfo.GetVersionInfo(path).FileVersion;
@@ -77,7 +77,7 @@ namespace WhaleDesk {
     cli+="\n架構  "+Architecture(path);
    }catch(FileNotFoundException){cli="找不到 Codex CLI";}
    catch(Exception){cli=(cli==null?"":cli+"\n")+"無法讀取檔案資訊";}
-   return "Codex CLI\n"+cli+"\n\nLM Studio\n"+last+Warnings();
+   return "Codex CLI\n"+cli+"\n\n本機模型\n"+last+Warnings();
   }
  }
  public class Entry {
@@ -126,7 +126,7 @@ namespace WhaleDesk {
   public void ShowChat(){if(!Pet.IsVisible)Pet.Show();if(!Chat.Window.IsVisible){var area=SystemParameters.WorkArea;Chat.Window.Left=Math.Max(area.Left,Math.Min(Pet.Left-Chat.Window.Width-12,area.Right-Chat.Window.Width));Chat.Window.Top=Math.Max(area.Top,Math.Min(Pet.Top-Chat.Window.Height-10,area.Bottom-Chat.Window.Height));Chat.Window.Show();}Chat.Window.Activate();Chat.FocusInput();}
   public void ToggleChat(){foreach(Window child in Chat.Window.OwnedWindows)if(child.IsVisible){child.Activate();return;}if(Chat.Window.IsVisible)Chat.Window.Hide();else ShowChat();}
   public void Quit(){Quitting=true;Chat.StopMobile();Tasks.Dispose();Chat.Cancel();Pet.Stop();Application.Current.Shutdown();}
-  public void Dispose(){Chat.StopMobile();if(Schedule!=null)Schedule.Dispose();DiscordBot.Stop();Tasks.Dispose();Memory.Dispose();Tools.Dispose();if(source!=null&&registered)UnregisterHotKey(source.Handle,1);if(source!=null&&stopRegistered)UnregisterHotKey(source.Handle,2);if(tray!=null)tray.Dispose();}
+  public void Dispose(){Chat.StopMobile();LlamaServer.StopOwned();if(Schedule!=null)Schedule.Dispose();DiscordBot.Stop();Tasks.Dispose();Memory.Dispose();Tools.Dispose();if(source!=null&&registered)UnregisterHotKey(source.Handle,1);if(source!=null&&stopRegistered)UnregisterHotKey(source.Handle,2);if(tray!=null)tray.Dispose();}
  }
  internal static class PetPreferences {
   internal static double Height(Func<object> read){
@@ -309,7 +309,7 @@ namespace WhaleDesk {
   async Task Check(){Notice("正在檢查本機連線…");try{var state=await startup.CheckStatus(host.Settings,CancellationToken.None);ready=state==LocalStatus.Ready;connection.Text=StartupRuntime.Label(state,host.Settings.Model);}catch{ready=false;connection.Text="○ 尚未連線 · 可按重新連線啟動模型";}connectionFailed=false;reconnect.Visibility=ShowIf(!ready&&!busy);diagnostics.Record(connection.Text,DateTime.Now);Notice(ready?"本機模型已就緒。":"模型尚未就緒，請按「重新連線」或開啟設定檢查連線。");RefreshSendButton();}
   async Task PrepareConnection(){if(busy)return;CloseQuestion();busy=true;connectionFailed=false;ready=false;BusyControls(true);host.Pet.BeginWorking();cancellation=new CancellationTokenSource(TimeSpan.FromMinutes(5));watch=Stopwatch.StartNew();phase="正在準備本機模型";Notice(phase+" · 可按停止");elapsed.Start();connection.Text="◌ "+phase;string result="";bool cancelled=false;StartupLog("BEGIN");
    try{await host.Memory.Foreground();await startup.Prepare(host.Settings,message=>{phase=message;connection.Text="◌ "+message;progress.Text=message+" · 可按停止";StartupLog(message);},cancellation.Token);ready=true;connection.Text="● 本機已連線  ·  "+host.Settings.Model;result="模型已就緒 · "+watch.Elapsed.TotalSeconds.ToString("0.0")+" 秒 · 可以開始聊天";StartupLog("READY "+(ManualDiagnostics.KnownModel(host.Settings.Model)??"custom")+" "+watch.Elapsed.TotalSeconds.ToString("0.0")+"s");ExperienceMemory.Current.TryObserve("model_startup",host.Settings.Model,host.Settings,"observed","已載入清單與本機 API 均確認指定模型可用。",result);}
-   catch(OperationCanceledException){cancelled=true;connection.Text="○ 準備已停止 · 可按重新連線";result="已停止等待；LM Studio 可能仍在完成載入，重新連線時會先檢查狀態。";StartupLog("CANCELLED");}
+   catch(OperationCanceledException){cancelled=true;connection.Text="○ 準備已停止 · 可按重新連線";result="已停止等待；本機服務可能仍在完成載入，重新連線時會先檢查狀態。";StartupLog("CANCELLED");}
    catch(Exception ex){connection.Text="○ 模型尚未就緒 · 可按重新連線";result="連線未完成，請在設定檢查連線後重試。"+ex.Message;StartupLog(ManualDiagnostics.StartupFailure(ex));ExperienceMemory.Current.TryObserve("model_startup",host.Settings.Model,host.Settings,"failed","未通過啟動與 API 檢查。",ex.Message);}
    finally{if(!cancelled)diagnostics.Record(connection.Text,DateTime.Now);elapsed.Stop();watch.Stop();host.Memory.Idle();busy=false;if(!host.Quitting){host.Pet.Finish(ready,cancelled);BusyControls(false);progress.Text=result;if(!drawer)input.Focus();}cancellation.Dispose();cancellation=null;}
   }
@@ -358,10 +358,12 @@ namespace WhaleDesk {
     Report=()=>Task.Run(()=>diagnostics.Open(()=>CodexConnection.FindCli(true))),
     Summary=ManualDiagnostics.Summary,Copy=Clipboard.SetText,
     Save=(endpoint,model,auto)=>{
+     if(settings.Model==LlamaServer.Alias&&model!=LlamaServer.Alias)LlamaServer.StopOwned();
      settings.Endpoint=endpoint;settings.Model=model;settings.AutoStartModel=auto;
      Storage.SaveSettings(settings);
     },
     Login=WindowsStartup.SetEnabled,
+    ConnectionDetail=()=>progress.Text,
     Connect=async load=>{
      if(load)await PrepareConnection();else await Check();
      return ready;

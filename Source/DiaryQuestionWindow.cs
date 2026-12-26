@@ -171,7 +171,7 @@ namespace WhaleDesk {
    }catch(Exception ex){
     if(turn==request&&!closed){
      var failure=ex as DiaryError;
-     Reset(failure!=null&&failure.Kind==DiaryFailure.Unloaded?"請先在 LM Studio 載入指定的 Qwen，未送出內容。":
+     Reset(failure!=null&&failure.Kind==DiaryFailure.Unloaded?"請先載入指定的本機 Qwen，未送出內容。":
       "已取消、模型不可用或內容未通過檢查。未保存問答。");
     }
    }finally{

@@ -13,10 +13,14 @@ namespace WhaleDesk {
  public class Settings {
   public bool MobileEnabled {get;set;}
   public string MobileServeHost {get;set;}
-  public string Endpoint {get;set;} public string Model {get;set;} public bool AutoStartModel {get;set;}
+  // Older profiles may specify only a model or only an LM Studio address.
+  string endpoint,model;
+  public string Endpoint {get{return endpoint??(Model==LlamaServer.Alias?LlamaServer.Endpoint:"http://127.0.0.1:1234");}set{endpoint=value;}}
+  public string Model {get{return model??(endpoint==null||endpoint.TrimEnd('/')==LlamaServer.Endpoint?LlamaServer.Alias:ModelStartup.ExecutorIdentifier);}set{model=value;}}
+  public bool AutoStartModel {get;set;}
   public double PetX {get;set;} public double PetY {get;set;}
   public bool LocalToolsEnabled {get;set;} public List<string> SearchFolders {get;set;} public List<string> ExtraApps {get;set;}
-  public Settings(){Endpoint="http://127.0.0.1:1234";Model="qwen3.5-9b-q4";AutoStartModel=true;PetX=-1;PetY=-1;LocalToolsEnabled=true;SearchFolders=LocalTools.DefaultFolders();ExtraApps=new List<string>();}
+  public Settings(){AutoStartModel=true;PetX=-1;PetY=-1;LocalToolsEnabled=true;SearchFolders=LocalTools.DefaultFolders();ExtraApps=new List<string>();}
  }
  public class Message {internal DiscordCompletion Completion;public string ImageId{get;set;}public string AutonomousTaskId{get;set;}public string RuntimeTaskId{get;set;}public LaunchEvidence LaunchEvidence{get;set;}public OperationHelp Help{get;set;}public string Id{get;set;} public Message(){Id=Guid.NewGuid().ToString("N");} public string Role{get;set;} public string Text{get;set;} public bool Incomplete{get;set;} public string Source{get;set;} public string LaunchedAppId{get;set;}public int LaunchProcessId{get;set;} public List<KnowledgeHit> Knowledge{get;set;}public string TaskId{get;set;} public List<FileHit> Files{get;set;} public List<AppEntry> Apps{get;set;} }
  public class Conversation {public string PendingLaunchMessageId{get;set;}public string PendingTaskId{get;set;}public ChatTaskOptions TaskOptions{get;set;}
@@ -111,14 +115,18 @@ namespace WhaleDesk {
   async Task<ModelReply> ReplyMessages(Settings settings,List<object> context,object[] tools,Action<string,string> delta,CancellationToken token,int maxTokens,bool directAnswer,object schema=null,bool requireTool=false,bool allowRedirect=true){
    Interlocked.Increment(ref activeRequests);
    try{
-   using(var h=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=allowRedirect})){
+   string model=settings.Model,endpoint=Base(settings.Endpoint);
+   bool llama=model==LlamaServer.Alias;
+   if(llama)await LlamaServer.Ensure(endpoint,settings.AutoStartModel,token);
+   using(var h=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=!llama&&allowRedirect})){
     h.Timeout=Timeout.InfiniteTimeSpan;
-    var body=new Dictionary<string,object>{{"model",settings.Model},{"messages",context},{"temperature",0.3},{"max_tokens",maxTokens},{"stream",true}};
+    var body=new Dictionary<string,object>{{"model",model},{"messages",context},{"temperature",0.3},{"max_tokens",maxTokens},{"stream",true}};
     if(schema!=null)body["response_format"]=new{type="json_schema",json_schema=new{name="sunday_plan",strict=true,schema=schema}};
     // Skip Qwen reasoning for ordinary replies. Required actions and tool follow-ups keep their planning mode.
-    if(directAnswer&&settings.Model.StartsWith("qwen3.5",StringComparison.OrdinalIgnoreCase))body["reasoning_effort"]="none";
+    if(directAnswer&&model.StartsWith("qwen3.5",StringComparison.OrdinalIgnoreCase))body["reasoning_effort"]="none";
+    if(llama)body["chat_template_kwargs"]=new{enable_thinking=!directAnswer};
     if(tools!=null){body["tools"]=tools;body["tool_choice"]=requireTool?"required":"auto";body["parallel_tool_calls"]=false;}
-    using(var req=new HttpRequestMessage(HttpMethod.Post,Base(settings.Endpoint)+"/v1/chat/completions")){
+    using(var req=new HttpRequestMessage(HttpMethod.Post,endpoint+"/v1/chat/completions")){
      req.Content=new StringContent(Storage.Json().Serialize(body),Encoding.UTF8,"application/json");
      using(var response=await h.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,token)){
       if(!response.IsSuccessStatusCode){string detail=await response.Content.ReadAsStringAsync();throw new Exception("本機模型回報 "+(int)response.StatusCode+"："+detail.Substring(0,Math.Min(500,detail.Length)));}
@@ -127,6 +135,7 @@ namespace WhaleDesk {
        while((line=await reader.ReadLineAsync())!=null){token.ThrowIfCancellationRequested();if(!line.StartsWith("data:"))continue;
         string raw=line.Substring(5).Trim();if(raw=="[DONE]"){done=true;break;}if(raw.Length==0)continue;
         var packet=Storage.Json().Deserialize<Dictionary<string,object>>(raw);
+        if(llama&&packet.ContainsKey("model")&&(string)packet["model"]!=model)throw new IOException("llama-server 回傳的模型名稱不符，已停止接收。");
         if(packet.ContainsKey("error"))throw new Exception("模型串流回報錯誤："+Storage.Json().Serialize(packet["error"]));
         if(!packet.ContainsKey("choices"))continue;var choices=(IList)packet["choices"];if(choices.Count==0)continue;
         var choice=(Dictionary<string,object>)choices[0];if(choice.ContainsKey("finish_reason")&&choice["finish_reason"]!=null)finish=Convert.ToString(choice["finish_reason"]);
@@ -148,8 +157,8 @@ namespace WhaleDesk {
      }
     }
    }
-   }catch(TaskCanceledException ex){token.ThrowIfCancellationRequested();throw new TimeoutException("LM Studio 本機回覆逾時，未自動重試。",ex);}
-   catch(HttpRequestException ex){token.ThrowIfCancellationRequested();throw new IOException("無法連線 LM Studio（"+Base(settings.Endpoint)+"）。請確認 LM Studio 的本機 API 服務已啟動，再按「重新連線」。",ex);}
+   }catch(TaskCanceledException ex){token.ThrowIfCancellationRequested();throw new TimeoutException("本機模型回覆逾時，未自動重試。",ex);}
+   catch(HttpRequestException ex){token.ThrowIfCancellationRequested();throw new IOException("無法連線 "+(settings.Model==LlamaServer.Alias?"llama-server":"LM Studio")+"（"+Base(settings.Endpoint)+"）。請確認本機 API 服務已啟動，再按「重新連線」。",ex);}
    finally{Interlocked.Decrement(ref activeRequests);}
   }
  }

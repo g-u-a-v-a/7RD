@@ -78,6 +78,7 @@ namespace WhaleDesk {
   internal static async Task<LoadState> Read(string endpoint,string selected,int timeoutMs=3000){
    try{
     if(String.IsNullOrWhiteSpace(selected))return LoadState.Unknown;
+    if(selected==LlamaServer.Alias)return await LlamaServer.Inspect(endpoint,System.Threading.CancellationToken.None).ConfigureAwait(false)!=null?LoadState.Loaded:LoadState.Unavailable;
     string url=LocalClient.Base(endpoint)+"/api/v1/models";
     using(var client=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,UseCookies=false})){
      client.Timeout=TimeSpan.FromMilliseconds(timeoutMs);
@@ -109,14 +110,14 @@ namespace WhaleDesk {
   }
   // Construct the shareable text from trusted fields only. Never redact a full report after the fact.
   internal static string KnownModel(string model){
-   return model==ModelStartup.Identifier||model==ModelStartup.ExecutorIdentifier?model:null;
+   return model==LlamaServer.Alias||model==ModelStartup.Identifier||model==ModelStartup.ExecutorIdentifier?model:null;
   }
   internal static string CatalogFailure(string endpoint,Exception error){
    // Reuse the local address validator without displaying any user-supplied URL.
    try{LocalClient.Base(endpoint);}
    catch(Exception){return "請使用本機位址，例如 http://127.0.0.1:1234";}
    if(error is TimeoutException||error is OperationCanceledException)return "取得模型清單逾時，請稍後再試。";
-   if(error is HttpRequestException||error is System.IO.IOException)return "無法取得模型清單，請確認 LM Studio 服務與連接埠。";
+   if(error is HttpRequestException||error is System.IO.IOException)return LocalClient.Base(endpoint)==LlamaServer.Endpoint?"無法取得模型清單，請確認 llama-server 服務與連接埠。":"無法取得模型清單，請確認 LM Studio 服務與連接埠。";
    if(error is ArgumentException||error is InvalidOperationException||error is InvalidCastException||error is KeyNotFoundException)
     return "模型清單格式異常，請確認服務位址與版本。";
    return "無法取得模型清單，請稍後再試。";
@@ -142,7 +143,7 @@ namespace WhaleDesk {
   }
   internal static string Summary(string model,LoadState state){
    string name=KnownModel(model)??"（自訂或未設定，已隱藏）";
-   return Versions()+"\nLM Studio  "+name+"\n載入狀態  "+Label(state);
+   return Versions()+"\n本機服務  "+name+"\n載入狀態  "+Label(state);
   }
   internal static DockPanel Content(string summary,string local,Action<string> write,DiagnosticHistory history){
    var panel=new DockPanel{Margin=new Thickness(0,5,0,0)};
@@ -178,7 +179,7 @@ namespace WhaleDesk {
   bool checking,closed;
   internal DiagnosticsWindow(SettingsServices api,string address,string selected,DiagnosticHistory session):base("連線診斷"){
    services=api;endpoint=address;model=selected;history=session;
-   var probe=Card(LeftPane,"LM Studio · 模型載入狀態");
+   var probe=Card(LeftPane,"本機服務 · 模型載入狀態");
    State=NightPage.Label(probe,"","Accent","Feedback");
    Advice=NightPage.Label(probe,"","Ink");
    NightPage.Label(probe,"只查詢目前輸入的模型，不載入、不儲存。","Muted","Section");
@@ -203,7 +204,7 @@ namespace WhaleDesk {
     case LoadState.Missing:
      Result("找不到模型","清單沒有此識別名稱。請確認模型已安裝，並核對名稱。");break;
     case LoadState.Unavailable:
-     Result("無法連線或取得清單","請確認 LM Studio 本機服務已啟動、位址與連接埠正確，並支援模型查詢。");break;
+     Result("無法連線或取得清單","請確認本機服務已啟動、位址與連接埠正確，並支援模型查詢。");break;
     case LoadState.Timeout:
      Result("檢查失敗 · 查詢逾時","本機服務未及時回應。請確認 LM Studio 正在執行，稍後重新檢查。");break;
     default:

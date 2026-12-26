@@ -36,7 +36,19 @@ class StartupTests {
  static async Task Run(){var settings=new Settings{Model=ModelStartup.Identifier};var cold=new FakeStartup();var stages=new List<string>();await new ModelStartup(cold).Prepare(settings,stages.Add,CancellationToken.None);
   Check(cold.Loaded&&cold.Api&&stages.Last()=="模型已就緒，可以聊天","Cold start loads model then starts API and reports ready");
   var load=cold.Calls.Single(c=>c[0]=="load");Check(load.SequenceEqual(new[]{"load","qwen3.5-35b-a3b","--identifier",ModelStartup.Identifier,"--context-length","4096","--parallel","1","--gpu","0.35","--yes"}),"Catalog-verified Q3 file and key, alias, 4096 context, parallel 1, GPU 0.35");
-  var small=new FakeStartup{Id=ModelStartup.ExecutorIdentifier,Path=ModelStartup.ExecutorPath,CatalogPath=ModelStartup.ExecutorPath,CatalogKey="qwen3.5-9b"};var nine=new Settings{Model=ModelStartup.ExecutorIdentifier};await new ModelStartup(small).Prepare(nine,s=>{},CancellationToken.None);Check(small.Calls.Single(c=>c[0]=="load").SequenceEqual(new[]{"load","qwen3.5-9b","--identifier",ModelStartup.ExecutorIdentifier,"--context-length","8192","--parallel","1","--gpu","0.75","--yes"}),"9B profile verifies Q4 file and loads 8192 context at GPU 0.75");Check(new Settings().Model==ModelStartup.ExecutorIdentifier,"New installs default to local 9B executor");
+  var small=new FakeStartup{Id=ModelStartup.ExecutorIdentifier,Path=ModelStartup.ExecutorPath,CatalogPath=ModelStartup.ExecutorPath,CatalogKey="qwen3.5-9b"};var nine=new Settings{Model=ModelStartup.ExecutorIdentifier};await new ModelStartup(small).Prepare(nine,s=>{},CancellationToken.None);Check(small.Calls.Single(c=>c[0]=="load").SequenceEqual(new[]{"load","qwen3.5-9b","--identifier",ModelStartup.ExecutorIdentifier,"--context-length","8192","--parallel","1","--gpu","0.75","--yes"}),"9B profile verifies Q4 file and loads 8192 context at GPU 0.75");Check(new Settings().Model==LlamaServer.Alias&&new Settings().Endpoint==LlamaServer.Endpoint,"New installs default to llama-server 4B");
+  Check(nine.Endpoint=="http://127.0.0.1:1234"&&new Settings{Endpoint=nine.Endpoint}.Model==nine.Model,"legacy partial settings select LM Studio 9B");
+  string root=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,Guid.NewGuid().ToString("N"));
+  bool missingBackend=false;
+  try{LlamaServer.FindBackend(root);}catch(FileNotFoundException e){missingBackend=e.Message.Contains(root);}
+  Check(missingBackend,"missing Vulkan backend gives actionable path");
+  foreach(string version in new[]{"2.9.0","2.89.0","2.100.0","2.105.0"}){
+   string folder=Directory.CreateDirectory(Path.Combine(root,"llama.cpp-win-x86_64-vulkan-avx2-"+version)).FullName;
+   if(version!="2.105.0")File.WriteAllText(Path.Combine(folder,"llama-server.exe"),"");
+  }
+  Check(LlamaServer.FindBackend(root).Contains("2.100.0"),"numeric backend order skips incomplete updates");
+  var mismatch4=new FakeStartup();
+  Check(await Fails(mismatch4,new Settings{Model=LlamaServer.Alias,Endpoint=nine.Endpoint})&&mismatch4.Calls.Count==0,"4B cannot fall through to LMS");
   foreach(var profile in new[]{settings,nine}){
    string expected=profile==nine?ModelStartup.ExecutorPath:ModelStartup.ModelPath;
    string equivalent=expected.Replace('/','\\').ToUpperInvariant();
@@ -56,6 +68,8 @@ class StartupTests {
   var wrongNine=new FakeStartup{Loaded=true,Id=ModelStartup.ExecutorIdentifier,Path=ModelStartup.ModelPath};Check(await Fails(wrongNine,nine)&&!wrongNine.Did("load"),"9B alias cannot point to 35B or another model");
   var missingNine=new FakeStartup();Check(await Fails(missingNine,nine)&&!missingNine.Did("load"),"9B startup never guesses 35B catalog entry");
   Check(cold.Calls.Any(c=>c.SequenceEqual(new[]{"server","start","--bind","127.0.0.1","--port","1234"})),"API startup binds localhost only");
+  wrongNine.Api=true;
+  Check(!await new ModelStartup(wrongNine).IsReady(nine,CancellationToken.None),"read-only probe rejects 35B behind 9B identifier");
   var warm=new FakeStartup{Loaded=true,Api=true,Server=true};await new ModelStartup(warm).Prepare(settings,s=>{},CancellationToken.None);Check(warm.Calls.Count==1&&!warm.Did("load")&&!warm.Did("server start"),"Warm start reuses loaded model and running API without mutations");
   var jit=new FakeStartup{Api=true,Server=true};await new ModelStartup(jit).Prepare(settings,s=>{},CancellationToken.None);Check(jit.Did("load"),"API disk/JIT listing alone does not count as model loaded");
   var noApi=new FakeStartup{Loaded=true};await new ModelStartup(noApi).Prepare(settings,s=>{},CancellationToken.None);Check(!noApi.Did("load")&&noApi.Did("server start"),"Loaded model with stopped API starts only API");

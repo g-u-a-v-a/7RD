@@ -242,7 +242,7 @@ namespace WhaleDesk {
    }
 
    lock(SecureFiles.Gate)current=bot;
-   var local=new Settings{Endpoint=settings.Endpoint,Model=settings.Model};
+   var local=new Settings{Endpoint=settings.Endpoint,Model=settings.Model,AutoStartModel=settings.AutoStartModel};
    Task.Run(()=>bot.Run(local,key,owner));
   }
 
@@ -545,6 +545,7 @@ namespace WhaleDesk {
     try{
      if(text=="!狀態"||text.Equals("!status",StringComparison.OrdinalIgnoreCase)){
       var state=await StartupRuntime.Probe(local.Endpoint,local.Model,timeout.Token);
+      if(local.Model==LlamaServer.Alias)return state==LocalStatus.Ready?"Sunday 已連線。llama-server 已就緒。":"llama-server 尚未就緒，請檢查本機服務。";
       if(state==LocalStatus.Ready)return "Sunday 已連線。LM Studio 已列出指定的 Qwen。";
       if(state==LocalStatus.Offline)return "LM Studio 尚未連線，請檢查本機服務。";
       if(state==LocalStatus.TimedOut)return "LM Studio 回應逾時，請稍後再試。";
