@@ -9,7 +9,7 @@ $arguments+=('/resource:'+(Join-Path $PSScriptRoot 'Source\ChatRooms.xaml')+',Ch
 $arguments+=('/resource:'+(Join-Path $PSScriptRoot 'Source\MondaySeeds.dpapi')+',MondaySeeds.dpapi')
 $arguments+=('/win32icon:'+(Join-Path $PSScriptRoot 'WhaleDesk.ico'))
 foreach($r in $refs){$arguments+=('/reference:'+$r)}
-foreach($file in @('MobileApi.cs','MobileHttp.cs','MobileDesktop.cs')){
+foreach($file in @('MobileApi.cs','MobileHttp.cs','MobileDesktop.cs','MobilePanel.cs')){
  $arguments+=(Join-Path $PSScriptRoot ('Source\'+$file))
 }
 foreach($file in @('index.html','app.js','app.css','sw.js','manifest.webmanifest','icon.svg')){

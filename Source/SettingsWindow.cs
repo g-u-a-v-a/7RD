@@ -18,7 +18,7 @@ namespace WhaleDesk {
   internal Action<string,string,bool> Save;
   internal Action<bool> Login;
   internal Func<bool,Task<bool>> Connect;
-  internal Action Stop;
+  internal Action Stop,Mobile;
  }
 
  internal abstract class ConnectionPage : Window {
@@ -102,6 +102,7 @@ namespace WhaleDesk {
    Check=NightPage.Button(tools,"檢查連線");
    Details=NightPage.Button(tools,"連線診斷");
    CatalogStatus=NightPage.Label(local,"檢查連線會更新模型清單，原選項不存在時改選第一項。兩項檢查都不儲存。");
+   if(api.Mobile!=null)NightPage.Button(tools,"手機連線與配對").Click+=delegate{api.Mobile();};
    var preferences=Card(RightPane,"啟動偏好");
    Auto.IsChecked=auto;Login.IsChecked=login;
    Toggle(Auto,"啟動時自動載入模型並連線");preferences.Children.Add(Auto);

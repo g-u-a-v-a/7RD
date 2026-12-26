@@ -351,6 +351,7 @@ namespace WhaleDesk {
   void SettingsDialog(){
    var settings=host.Settings;
    var services=new SettingsServices{
+    Mobile=ShowMobile,
     Catalog=client.Models,
     Record=message=>diagnostics.Record(message,DateTime.Now),
     Probe=(endpoint,model)=>ManualDiagnostics.Read(endpoint,model),

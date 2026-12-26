@@ -13,7 +13,7 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
 namespace WhaleDesk {
- internal sealed class Mobile01:IMobileChat,ISundayModel,ISundayTools,ISundayRunStore {
+ internal sealed partial class Mobile01:IMobileChat,ISundayModel,ISundayTools,ISundayRunStore {
   readonly DesktopSessions sessions=new DesktopSessions();
   readonly Conversation main,side=new Conversation(),twin=new Conversation(),hidden=new Conversation(),plain=new Conversation{Title="首句秘密"};
   readonly SundayRuntime runtime;
@@ -455,10 +455,11 @@ namespace WhaleDesk {
     }
    }
   }
-  static void Main(string[] args){
+  [STAThread] static void Main(string[] args){
    SecureFiles.Home=AppDomain.CurrentDomain.BaseDirectory;
    Storage.Root=Path.Combine(SecureFiles.Home,"fixture");
    Directory.CreateDirectory(Storage.Root);
+   if(args.Length==2){Desktop(args[0],args[1]);return;}
    if(args.Single()=="preview"){
     string code;
     var chat=new Mobile01();
@@ -470,6 +471,7 @@ namespace WhaleDesk {
      string command;
      while(!String.IsNullOrEmpty(command=Console.ReadLine())){
       if(command=="offline"||command=="online")chat.offline=command=="offline";
+      if(command=="revoke")server.Reset(new MobileApi(chat));
       if(command=="empty")chat.empty=true;
       if(command=="candidates"||command=="clear"||command=="race")chat.CandidatesScenario(command);
       if(command=="failed"){Seed(chat.plain,"失敗");chat.empty=false;}
@@ -480,7 +482,7 @@ namespace WhaleDesk {
      }
     }
    }else{
-    try{Test().GetAwaiter().GetResult();}
+    try{Test().GetAwaiter().GetResult();Desktop("test","Off");}
     catch(Exception e){Console.Error.WriteLine(e.GetType().Name+" "+e.Message);Environment.ExitCode=1;return;}
     Console.WriteLine(count+" passed");
    }

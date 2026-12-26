@@ -77,6 +77,15 @@ async function verify(origin, code, command) {
   const type=value=>{nodes.message.value=value; nodes.message.oninput();};
   const messages=()=>nodes.history.children.map(row=>row.children?.[1]);
   let env=await screen();
+  const live=env.fetch;
+  env.fetch=async()=>{throw new TypeError('disabled');};
+  nodes.code.value='00000000';
+  await nodes.pair.onsubmit(submit);
+  assert.equal(nodes.pair.hidden,false);
+  assert.equal(nodes.send.disabled,true);
+  assert.match(nodes.notice.textContent,/連線中斷/);
+  console.log('PASS disabled API leaves pairing available');
+  env.fetch=live;
   nodes.code.value=code;
   await nodes.pair.onsubmit(submit);
   assert.equal(nodes.thread.hidden,false);
@@ -259,6 +268,13 @@ async function verify(origin, code, command) {
   await select(1);
   assert.equal(nodes.message.value,'');
   console.log('PASS success clears only sent draft');
+  await command('revoke');
+  await nodes.refresh.onclick();
+  assert.equal(nodes.pair.hidden,false);
+  assert.equal(nodes.history.children.length,0);
+  assert.equal(localStorage.getItem('sunday-device'),undefined);
+  assert.match(nodes.notice.textContent,/配對已失效/);
+  console.log('PASS revoked device clears credentials and history');
 }
 
 async function main(){

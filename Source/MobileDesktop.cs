@@ -231,26 +231,24 @@ namespace WhaleDesk {
  }
 
  public partial class ChatWindow:IMobileChat {
-  MobileHttp mobile;
+  MobileController mobile;
+  MobilePanel mobilePanel;
   internal void StopMobile(){
-   if(mobile==null)return;
-   mobile.Dispose();
-   mobile=null;
+   if(mobile!=null)mobile.Dispose();
   }
   internal void AddMobileSwitch(Forms.ContextMenuStrip menu){
-   var toggle=new Forms.ToolStripMenuItem();
-   menu.Items.Insert(menu.Items.Count-1,toggle);
-   menu.Opening+=delegate{toggle.Text=mobile==null?"啟用本次手機連線…":"關閉手機連線並撤銷配對";};
-   toggle.Click+=delegate{
-    if(mobile!=null){StopMobile();return;}
-    if(MessageBox.Show("只在本機開放。配對的瀏覽器可查看所有可選聊天室的名稱、訊息歷史、目前任務、系統狀態與候選摘要，批准或拒絕記憶（含桌面共用），發問與取得含記憶脈絡的回覆。要啟用至本次結束嗎？",
-     "7RD · 手機連線",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
-    string code;
-    var service=new MobileApi(this,out code);
-    try{mobile=new MobileHttp(service,17871);}
-    catch{service.Dispose();MessageBox.Show("無法開啟本機連線。");return;}
-    MessageBox.Show(mobile.Origin+"\n配對碼　"+code+"\n兩分鐘內有效，最多五次。請勿分享。\n重新配對請先在系統匣關閉連線。","7RD · 本機配對");
-   };
+   mobile=new MobileController(this,host.Settings,17871,Storage.SaveSettings);
+   var item=new Forms.ToolStripMenuItem();
+   menu.Items.Insert(menu.Items.Count-1,item);
+   menu.Opening+=delegate{item.Text="手機連線與配對 · "+(mobile.Active?"已啟用":mobile.Error==null?"已關閉":"啟用失敗");};
+   item.Click+=delegate{ShowMobile();};
+  }
+  void ShowMobile(){
+   if(host.Quitting)return;
+   if(mobilePanel!=null){mobilePanel.Activate();return;}
+   mobilePanel=new MobilePanel(mobile);
+   mobilePanel.Closed+=delegate{mobilePanel=null;};
+   mobilePanel.Show();
   }
   bool MobileBusy(){
    var state=ScheduleActivity();

@@ -14,7 +14,13 @@ namespace WhaleDesk {
  internal sealed class MobileHttp:IDisposable {
   readonly TcpListener listener;
   readonly SemaphoreSlim slots=new SemaphoreSlim(12);
-  readonly MobileApi api;
+  volatile MobileApi api;
+  internal MobileApi Session {get{return api;}}
+  internal void Reset(MobileApi next){
+   api.Dispose();
+   api=next;
+  }
+  readonly string serveHost;
   readonly string host;
   internal string Origin {get{return "http://"+host;}}
   static readonly Dictionary<string,string> assets=new Dictionary<string,string>{
@@ -22,7 +28,12 @@ namespace WhaleDesk {
    {"/sw.js","application/javascript"},{"/app.css","text/css"},
    {"/manifest.webmanifest","application/manifest+json"},{"/icon.svg","image/svg+xml"}
   };
-  internal MobileHttp(MobileApi service,int port){
+  internal MobileHttp(MobileApi service,int port,string httpsHost=null){
+   if(!String.IsNullOrEmpty(httpsHost)){
+    const string label=@"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+    if(!Regex.IsMatch(httpsHost,@"\A"+label+@"\."+label+@"\.ts\.net\z"))throw new ArgumentException();
+    serveHost=httpsHost;
+   }
    api=service;
    listener=new TcpListener(IPAddress.Loopback,port){ExclusiveAddressUse=true};
    listener.Start(12);
@@ -91,7 +102,11 @@ namespace WhaleDesk {
      if(!Regex.IsMatch(name,@"\A[A-Za-z0-9-]+\z")||headers.ContainsKey(name))throw new MobileError(400,"header");
      headers.Add(name,lines[i].Substring(split+1).Trim());
     }
-    if(Header(headers,"Host")!=host||(headers.ContainsKey("Origin")&&Header(headers,"Origin")!=Origin)||
+    string requested=Header(headers,"Host");
+    bool proxy=serveHost!=null&&requested==serveHost;
+    string expected=proxy?"https://"+serveHost:Origin;
+    if((!proxy&&requested!=host)||(headers.ContainsKey("Origin")&&Header(headers,"Origin")!=expected)||
+       (proxy&&request[0]=="POST"&&!headers.ContainsKey("Origin"))||
        (headers.ContainsKey("Sec-Fetch-Site")&&Header(headers,"Sec-Fetch-Site")!="none"&&Header(headers,"Sec-Fetch-Site")!="same-origin"))
      throw new MobileError(403,"origin");
     int size=0;

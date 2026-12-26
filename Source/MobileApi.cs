@@ -28,7 +28,21 @@ namespace WhaleDesk {
   readonly IMobileChat chat;
   readonly Func<DateTime> now;
   readonly CancellationTokenSource stop=new CancellationTokenSource();
-  readonly DateTime deadline;
+  DateTime deadline,paired;
+  DateTime? last;
+  internal sealed class Device {
+   public string Name {get{return "手機瀏覽器";}}
+   public DateTime Paired,Expires;
+   public DateTime? Last;
+  }
+  internal Device Current {
+   get{lock(gate)return tokenHash==null||now()>=expires?null:new Device{Paired=paired,Last=last,Expires=expires};}
+  }
+  internal bool Expired {get{lock(gate)return tokenHash!=null&&now()>=expires;}}
+  internal bool Pending {
+   get{lock(gate)return codeHash!=null&&attempts>0&&now()<deadline;}
+  }
+  internal void CancelCode(){lock(gate)codeHash=null;}
   DateTime expires;
   byte[] codeHash,tokenHash;
   int attempts=5;
@@ -43,12 +57,22 @@ namespace WhaleDesk {
    using(var rng=RandomNumberGenerator.Create())rng.GetBytes(bytes);
    return bytes;
   }
-  internal MobileApi(IMobileChat service,out string code,Func<DateTime> clock=null){
+  internal MobileApi(IMobileChat service,Func<DateTime> clock=null){
    chat=service;
    now=clock??(()=>DateTime.UtcNow);
-   deadline=now().AddMinutes(2);
-   code=(BitConverter.ToUInt32(RandomBytes(4),0)%100000000).ToString("D8");
-   codeHash=Hash(code);
+  }
+  internal MobileApi(IMobileChat service,out string code,Func<DateTime> clock=null):this(service,clock){
+   code=Issue();
+  }
+  internal string Issue(){
+   lock(gate){
+    if(tokenHash!=null||stop.IsCancellationRequested)return null;
+    deadline=now().AddMinutes(2);
+    attempts=5;
+    string code=(BitConverter.ToUInt32(RandomBytes(4),0)%100000000).ToString("D8");
+    codeHash=Hash(code);
+    return code;
+   }
   }
   static byte[] Hash(string value){
    using(var sha=SHA256.Create())return sha.ComputeHash(Encoding.UTF8.GetBytes(value));
@@ -73,7 +97,7 @@ namespace WhaleDesk {
     codeHash=null;
     var token=Convert.ToBase64String(RandomBytes(32));
     tokenHash=Hash(token);
-    expires=now().AddDays(30);
+    paired=now();expires=paired.AddDays(30);
     return new{token};
    }
   }
@@ -81,6 +105,7 @@ namespace WhaleDesk {
    lock(gate){
     if(now()>=expires||!auth.StartsWith("Bearer ",StringComparison.Ordinal)||!Matches(tokenHash,auth.Substring(7)))
      throw new MobileError(401,"unauthorized");
+    last=now();
    }
   }
 

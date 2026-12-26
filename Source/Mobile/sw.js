@@ -1,4 +1,4 @@
-const cacheName = 'sunday-shell-04';
+const cacheName = 'sunday-shell-05';
 const shell = ['/', '/app.js', '/app.css', '/icon.svg', '/manifest.webmanifest'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(shell)));
