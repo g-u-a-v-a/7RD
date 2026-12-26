@@ -57,6 +57,37 @@ namespace WhaleDesk {
    }
    return Task.FromResult(new MobileView(sessions,false).Tasks(id));
   }
+  ChatRoomStore db;
+  readonly object reviewGate=new object();
+  public Task<object> Candidates(string id,bool approve,CancellationToken stop){
+   lock(reviewGate){
+    RequireOnline();
+    if(busy)throw new MobileError(409,"busy");
+    return Task.FromResult(new MobileView(sessions,false).Candidates(db,id,approve,stop));
+   }
+  }
+  void Suggest(Conversation room,string text){
+   var source=new Conversation{Id=room.Id};
+   source.Messages.Add(new Message{Role="user",Text=text});
+   db.ExtractDesktop(source);
+  }
+  void CandidatesScenario(string mode){
+   lock(reviewGate){
+    if(mode=="race"){
+     var row=db.DesktopHistory().LastOrDefault(x=>x.State==RecallState.Candidate&&x.Room!=Guid.Parse(hidden.Id));
+     if(row!=null)db.DecideRecall(row.Version,false);
+     return;
+    }
+    db=new ChatRoomStore(Path.Combine(Storage.Root,Guid.NewGuid().ToString("N")));
+    if(mode=="clear")return;
+    Suggest(hidden,"我偏好封存測試");
+    Suggest(main,"我偏好條列回答");
+    Suggest(side,"我偏好烏龍茶");
+    db.Append(Guid.Empty,RoomSource.DesktopUser,"合成原文不可投影",false);
+    db.GenerateSummary(Guid.Empty,1,1,_=>@"請參考 C:\fixture\private.txt");
+    db.GenerateSummary(Guid.Empty,1,1,_=>"合成航程紀錄"+new string('星',120)+"最後一段");
+   }
+  }
   static void Seed(Conversation c,string status){
    const string secret=@"C:\fixture\secret.txt";
    if(c.PendingTaskId==null){
@@ -192,6 +223,86 @@ namespace WhaleDesk {
     }
    }
   }
+  static Dictionary<string,object>[] Rows(string data){
+   return ((System.Collections.ArrayList)json.Deserialize<Dictionary<string,object>>(data)["candidates"])
+    .Cast<Dictionary<string,object>>().ToArray();
+  }
+  async Task CheckCandidates(){
+   const string list="/api/candidates",one="/api/candidate";
+   var folder=Path.Combine(Storage.Root,"uninitialized");
+   Directory.CreateDirectory(folder);
+   bool blocked=false;
+   try{new ChatRoomStore(folder,initialize:false);}catch(FileNotFoundException){blocked=true;}
+   Check(blocked&&!Directory.EnumerateFiles(folder).Any(),"no mobile catalog initialization");
+   new ChatRoomStore(folder);
+   Check(new ChatRoomStore(folder,initialize:false).ListRooms(false).Single().IsMain,"mobile opens existing catalog");
+   CandidatesScenario("clear");
+   Check(Rows(await Request(list,200)).Length==0,"empty candidates");
+   CandidatesScenario("candidates");
+   foreach(var enter in new Func<IDisposable>[] {()=>ChannelScope.PrivateQuestion(),()=>ChannelScope.DirectMessage()}){
+    using(enter()){
+     bool denied=false;
+     try{await Candidates(null,false,CancellationToken.None);}catch(InvalidOperationException){denied=true;}
+     Check(denied,"candidate restricted scope denied");
+    }
+   }
+   var data=await Request(list,200);
+   var rows=Rows(data);
+   Check(rows.Length==4&&rows.All(r=>r.Keys.OrderBy(k=>k).SequenceEqual("created id kind reviewable room scope status summary".Split(' '))&&
+    r["status"].Equals("待確認"))&&!data.Contains("封存")&&!data.Contains("原文"),"pending only, archive and field allowlist");
+   Check(data.Contains("…")&&!data.Contains("最後一段")&&!data.Contains("fixture")&&data.Contains("內容已遮蔽")&&
+    rows.Skip(2).All(r=>!(bool)r["reviewable"]&&r["id"]==null),"clipped and masked read-only summaries");
+   string id=(string)rows[0]["id"];
+   string approve=json.Serialize(new{id,action="approve",confirm="yes"});
+   string reject=json.Serialize(new{id=rows[1]["id"],action="reject",confirm="yes"});
+   foreach(var action in new[]{"approve","reject"}){
+    await Request(one,400,json.Serialize(new{id,action}));
+    await Request(one,400,json.Serialize(new{id,action,confirm="no"}));
+    await Request(one,400,json.Serialize(new{id,action,confirm="yes",edit="x"}));
+   }
+   await Request(one,400,approve.Replace("approve","edit"));
+   Check(await Request(list,200)==data,"explicit confirmation both ways, no edit");
+   offline=true;
+   await Request(one,503,approve);
+   offline=false;
+   busy=true;
+   await Request(one,409,reject);
+   busy=false;
+   db.BeforePublish=k=>{throw new IOException();};
+   await Request(one,503,approve);
+   db.BeforePublish=null;
+   Check(await Request(list,200)==data,"offline, busy and persistence failures preserve candidates");
+   Check((await Request(one,200,approve)).Contains("approved")&&(await Request(one,200,reject)).Contains("rejected"),"approve and reject");
+   string error=await Request(one,404,approve.Replace(id,"unknown"));
+   Check(error=="{\"error\":\"candidate\"}"&&await Request(one,404,approve)==error&&
+    await Request(one,404,reject)==error&&await Request(one,404,approve.Replace("approve","reject"))==error,
+    "unknown, repeat and opposite choice indistinguishable");
+   var history=db.DesktopHistory();
+   Check(history.Length==3&&history[1].State==RecallState.Rejected&&history[2].State==RecallState.Confirmed&&
+    !history[2].Visible(Guid.Empty)&&Rows(await Request(list,200)).Length==2,"single effect and room isolation");
+   Suggest(side,"我偏好合成草稿");
+   var masked=Rows(await Request(list,200))[0];
+   await Request(one,409,reject.Replace((string)rows[1]["id"],(string)masked["id"]));
+   Check(!(bool)masked["reviewable"]&&masked["summary"].Equals("內容已遮蔽"),"masked memory cannot be decided");
+   Suggest(side,"我偏好紅茶");
+   var conflict=Rows(await Request(list,200))[0];
+   await Request(one,409,approve.Replace(id,(string)conflict["id"]));
+   Check(!(bool)conflict["reviewable"]&&db.DesktopHistory()[2].State==RecallState.Confirmed,"existing memory preserved");
+   Suggest(twin,"我偏好合成範圍");
+   string archivedId=(string)Rows(await Request(list,200))[0]["id"];
+   sessions.Archive(twin,true);
+   Check(await Request(one,404,approve.Replace(id,archivedId))==error,"archived after listing denied");
+   sessions.Archive(twin,false);
+   using(var cancelled=new CancellationTokenSource()){
+    cancelled.Cancel();
+    bool revoked=false;
+    try{await Candidates(archivedId,true,cancelled.Token);}catch(OperationCanceledException){revoked=true;}
+    Check(revoked&&db.DesktopHistory().Last().State==RecallState.Candidate,"revoked session cannot decide");
+   }
+   for(int i=0;i<25;i++)Suggest(side,"我偏好合成測試"+i);
+   data=await Request(list,200);
+   Check(Rows(data).Length==24&&data.Contains("\"limited\":true"),"candidate cap");
+  }
   async Task CheckTasks(){
    const string list="/api/tasks",one="/api/task";
    var fields=json.Deserialize<Dictionary<string,object>>(await Request("/api/status",200));
@@ -281,6 +392,9 @@ namespace WhaleDesk {
      await Request("/api/history",401,"{}");
      await Request("/api/tasks",401);
      await Request("/api/task",401,"{}");
+     await Request("/api/candidates",401);
+     await Request("/api/candidate",401,"{}");
+     Check(true,"candidate routes require bearer");
      Check(true,"task list and detail require bearer");
      Check(true,"all protected routes require bearer");
      await Request("/api/pair",403,pair,null,true);
@@ -336,6 +450,7 @@ namespace WhaleDesk {
       catch(InvalidOperationException){denied=true;}
       Check(denied&&chat.main.Messages.Count==0,"private context blocked");
      }
+     await chat.CheckCandidates();
      await chat.CheckTasks();
     }
    }
@@ -348,13 +463,15 @@ namespace WhaleDesk {
     string code;
     var chat=new Mobile01();
     chat.Scenario(false);
+    chat.CandidatesScenario("candidates");
     using(var server=new MobileHttp(new MobileApi(chat,out code),0)){
      Console.WriteLine("SYNTHETIC ONLY  "+server.Origin+"  code "+code+"  (120s)  Enter to stop");
-     Console.WriteLine("offline / online, empty / tasks / alternate / failed, busy / idle, quiet / day. Empty line stops preview.");
+     Console.WriteLine("offline / online, empty / tasks / alternate / failed, busy / idle, quiet / day, candidates / clear / race. Empty line stops preview.");
      string command;
      while(!String.IsNullOrEmpty(command=Console.ReadLine())){
       if(command=="offline"||command=="online")chat.offline=command=="offline";
       if(command=="empty")chat.empty=true;
+      if(command=="candidates"||command=="clear"||command=="race")chat.CandidatesScenario(command);
       if(command=="failed"){Seed(chat.plain,"失敗");chat.empty=false;}
       if(command=="tasks"||command=="alternate")chat.Scenario(command=="alternate");
       if(command=="busy"||command=="idle")chat.busy=command=="busy";

@@ -13,7 +13,7 @@
 <button id="shade" aria-label="收起聊天室" tabindex="-1" hidden></button>
 <aside id="sidebar" hidden>
 <header><h2>Sunday</h2><button id="close" aria-label="關閉側欄">收起</button></header>
-<div id="pages"><button id="tasks">任務</button><button id="system">系統狀態</button></div>
+<div id="pages"><button id="tasks">任務</button><button id="system">系統狀態</button><button id="candidates">記憶候選</button></div>
 <h2>聊天室</h2>
 <nav id="rooms" aria-label="切換聊天室"></nav>
 </aside>
@@ -22,7 +22,7 @@
 <p id="state" role="status">檢查連線中…</p>
 <form id="pair" hidden>
 <h2>配對這部裝置</h2>
-<p>請從桌面系統匣啟用手機連線，輸入兩分鐘內有效的配對碼。配對後可讀取所有可選聊天室的歷史、目前任務與系統狀態。只在私人裝置上配對。</p>
+<p>請從桌面系統匣啟用手機連線，輸入兩分鐘內有效的配對碼。配對後可讀取所有可選聊天室的歷史、目前任務、系統狀態與候選摘要，並可批准或拒絕記憶（含桌面共用）。只在私人裝置上配對。</p>
 <label>八位數配對碼<input id="code" type="text" required inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="off"></label>
 <button>配對</button>
 </form>
@@ -44,4 +44,10 @@
 </section>
 <p id="notice" role="alert"></p>
 </main>
+<dialog id="review" aria-labelledby="decision" aria-describedby="excerpt effect">
+<h2 id="decision"></h2>
+<p id="excerpt"></p>
+<p id="effect"></p>
+<div class="choices"><button id="cancel" autofocus>取消</button><button id="confirm"></button></div>
+</dialog>
 </body></html>

@@ -32,8 +32,15 @@ article.user { margin-left:auto; border-radius:1rem .2rem 1rem 1rem; background:
 strong { display:block; font-size:.82rem; color:#f3cb87; margin-bottom:.2rem }
 #chat { padding-top:.75rem }
 #menu,#close,#shade { display:none }
-#pages { display:flex; gap:.6rem; margin:1rem 0; flex:none }
-#pages button { flex:1 }
+#pages { display:grid; grid-template-columns:1fr 1fr; gap:.6rem; margin:1rem 0; flex:none }
+#candidates { grid-column:1/-1 }
+.choices { display:flex; flex-wrap:wrap; gap:.6rem; margin-top:1rem }
+.choices button { flex:1 0 5rem }
+dialog { background:#1e243b; color:inherit; border:1px solid #806b50; border-radius:1rem; padding:1.3rem; width:min(92%,26rem); max-height:90dvh; overflow:auto }
+dialog::backdrop { background:#080a16cc }
+#excerpt { white-space:pre-wrap; color:#f5f0ea }
+#confirm { background:#f3cb87; color:#131729 }
+#confirm.reject { background:#ffb8ad }
 aside { overflow:auto }
 #rooms { min-height:6rem }
 #panel { border-top:1px solid #363e5b; padding:.8rem .2rem; overflow:auto; flex:1; min-height:9rem }

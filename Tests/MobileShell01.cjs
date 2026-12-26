@@ -20,7 +20,7 @@ async function verify(origin, code, command) {
   await install;
   assert.deepEqual(cached.sort(), ['/','/app.css','/app.js','/icon.svg','/manifest.webmanifest']);
   console.log('PASS install caches only shell');
-  for (const route of ['/api/status','/api/tasks','/api/task','/api/history','/api/rooms','/api/messages','/api/pair','/?code=0','/other']) {
+  for (const route of ['/api/candidates','/api/candidate','/api/status','/api/tasks','/api/task','/api/history','/api/rooms','/api/messages','/api/pair','/?code=0','/other']) {
     listeners.fetch({request:new Request(origin+route),respondWith:() => assert.fail('unexpected interception')});
   }
   listeners.fetch({request:new Request(origin+'/',{headers:{Authorization:'fixture'}}),
@@ -28,6 +28,7 @@ async function verify(origin, code, command) {
   console.log('PASS worker ignores API, credentials, queries and unknown paths');
   function element() {
     return {value:'',children:[],scrollHeight:500,focus(){},setAttribute(k,v){this[k]=v;},
+      showModal(){this.open=true;},close(){this.open=false;},
       replaceChildren(...rows){this.children=rows;},append(...rows){this.children.push(...rows);},
       prepend(...rows){this.children.unshift(...rows);}};
   }
@@ -38,7 +39,7 @@ async function verify(origin, code, command) {
   };
   const localStorage=storage(), sessionStorage=storage();
   const keys=[];
-  let nodes, drop=false;
+  let nodes, drop=false, decisions=0, loseDecision=false;
   const js = await script('app.js');
   async function screen() {
     nodes = {};
@@ -50,7 +51,13 @@ async function verify(origin, code, command) {
       window:{addEventListener:(name,fn) => listeners[name]=fn,matchMedia:() => ({matches:true,addEventListener(){}})},
       localStorage,sessionStorage,
       fetch:async (url,opts) => {
+        if (url==='/api/candidate') decisions++;
         const response=await fetch(origin+url,{...opts,headers:{...opts.headers,Origin:origin}});
+        if (url==='/api/candidate' && loseDecision) {
+          loseDecision=false;
+          await response.text();
+          throw new TypeError('lost decision');
+        }
         if (url==='/api/messages') {
           keys.push(opts.headers['Idempotency-Key']);
           if (drop) {
@@ -137,6 +144,68 @@ async function verify(origin, code, command) {
   }
   await command('idle');
   await command('day');
+  const loadingCandidates=nodes.candidates.onclick();
+  assert.match(nodes.hint.textContent,/載入中/);
+  await loadingCandidates;
+  const choose=i=>nodes.cards.children[0].children.at(-1).children[i].onclick();
+  assert.equal(nodes.cards.children.length,4);
+  assert.equal(nodes.cards.children[2].children.at(-1),'摘要僅供查看');
+  choose(1);
+  assert.equal(nodes.review.open,true);
+  assert.match(nodes.excerpt.textContent,/烏龍茶/);
+  assert.match(nodes.effect.textContent,/僅本室/);
+  nodes.cancel.onclick();
+  assert.equal(nodes.review.open,false);
+  choose(0);
+  assert.match(nodes.effect.textContent,/不會生效/);
+  nodes.review.oncancel();
+  assert.equal(decisions,0);
+  console.log('PASS candidate dialog shows scope and consequences, both cancellations send nothing');
+  choose(1);
+  env.navigator.onLine=false;
+  listeners.offline();
+  assert.equal(nodes.review.open,false);
+  assert.match(nodes.notice.textContent,/未送出/);
+  assert.equal(decisions,0);
+  env.navigator.onLine=true;
+  await command('offline');
+  await listeners.online();
+  assert.match(nodes.hint.textContent,/失敗/);
+  await command('online');
+  await nodes.refresh.onclick();
+  assert.equal(nodes.cards.children.length,4);
+  console.log('PASS offline cancels review and failed load does not show empty');
+  choose(1);
+  await command('race');
+  await nodes.confirm.onclick();
+  assert.match(nodes.notice.textContent,/已處理或/);
+  assert.equal(nodes.cards.children.length,3);
+  console.log('PASS concurrent desktop decision refreshes without false success');
+  choose(0);
+  await nodes.confirm.onclick();
+  assert.match(nodes.notice.textContent,/已拒絕/);
+  assert.equal(nodes.cards.children.length,2);
+  await command('candidates');
+  await nodes.refresh.onclick();
+  choose(1);
+  await nodes.confirm.onclick();
+  assert.match(nodes.notice.textContent,/已批准/);
+  assert.equal(nodes.cards.children.length,3);
+  assert.equal(decisions,3);
+  console.log('PASS explicit approval and rejection refresh cards');
+  choose(0);
+  loseDecision=true;
+  await nodes.confirm.onclick();
+  assert.match(nodes.notice.textContent,/結果未確認/);
+  await nodes.refresh.onclick();
+  assert.equal(decisions,4);
+  assert.equal(nodes.cards.children.length,2);
+  console.log('PASS lost decision response requires reconciliation, no replay');
+  await command('clear');
+  await nodes.refresh.onclick();
+  assert.match(nodes.hint.textContent,/沒有待確認/);
+  assert.equal(nodes.cards.children.length,0);
+  console.log('PASS empty candidate list');
   env.navigator.onLine=false;
   listeners.offline();
   await select(0);

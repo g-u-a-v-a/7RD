@@ -15,6 +15,8 @@ function save() {
   catch { $('notice').textContent = '瀏覽器無法保存草稿，請勿重整。'; }
 }
 const errors = {
+  candidate:'候選已處理或已無法查看。',
+  desktop:'請回桌面核對候選與現有版本。',
   task:'這張任務卡已無法查看，請回到任務清單。',
   busy:'目前忙線，請稍後重新連線。', offline:'桌面模型尚未就緒。',
   pair_failed:'配對未成功。請核對數字，過期或連錯五次請在桌面重新啟用。',
@@ -30,7 +32,7 @@ function layout(open) {
   $('body').inert = drawer;
   $('thread').hidden = !!page || !room || !rooms.length;
   $('panel').hidden = !page;
-  for (const id of ['tasks','system']) $(id).setAttribute('aria-current',String(page === id));
+  for (const id of ['tasks','system','candidates']) $(id).setAttribute('aria-current',String(page === id));
   $('refresh').textContent = page ? '重新整理' : '重新連線';
   $('pair').hidden = !!token;
 }
@@ -70,7 +72,7 @@ async function api(path, data, key) {
     $('history').replaceChildren();
     next = null;
   }
-  if (!response.ok) throw new Error(errors[value.error] || '要求未完成，請核對桌面紀錄。');
+  if (!response.ok) throw Object.assign(new Error(errors[value.error] || '要求未完成，請核對桌面紀錄。'),{code:value.error});
   return value;
 }
 async function action(fn) {
@@ -174,6 +176,70 @@ function taskCard(t) {
   time.textContent = '建立　' + stamp(t.created) + '\n更新　' + stamp(t.updated);
   row.append(time);
 }
+function dismiss() {
+  if ($('review').open) $('review').close();
+  $('confirm').onclick = null;
+  $('excerpt').textContent = '';
+}
+$('cancel').onclick = $('review').oncancel = dismiss;
+function review(c, approve) {
+  if (working || !navigator.onLine) return;
+  const verb = approve ? '批准' : '拒絕';
+  $('decision').textContent = verb + '這筆記憶？';
+  $('excerpt').textContent = c.room + ' · ' + c.scope + '\n' + c.summary;
+  $('effect').textContent = approve ?
+    '批准後整筆記憶立即生效（' + c.scope + '），可影響後續回覆。若摘要截短，請先在桌面核對全文。' :
+    '拒絕後這筆候選會移至歷史，不會生效，既有記憶不變。';
+  $('confirm').textContent = '確認' + verb;
+  $('confirm').className = approve ? '' : 'reject';
+  $('confirm').onclick = () => {
+    dismiss();
+    if (!navigator.onLine) { $('notice').textContent = '離線 · 未送出，候選仍待確認。'; return; }
+    return action(async () => {
+      $('state').textContent = '正在核對候選…';
+      let result;
+      try {
+        const data = await api('candidate',{id:c.id,action:approve?'approve':'reject',confirm:'yes'});
+        if (data.result !== (approve?'approved':'rejected')) throw new Error();
+        result = '已' + verb + ' · ' + c.room;
+      } catch (e) {
+        if (!token) throw e;
+        if (!['candidate','desktop','busy'].includes(e.code))
+          throw new Error('操作結果未確認，請重新整理核對。系統不會自動重送。');
+        result = e.message;
+      }
+      try { await openPage('candidates'); }
+      catch {
+        clearPanel('清單更新失敗，請重新整理。');
+        $('state').textContent = token ? '無法更新' : '請重新配對';
+      }
+      $('notice').textContent = result;
+    });
+  };
+  $('review').showModal();
+  $('cancel').focus();
+}
+function candidateCard(c) {
+  const row = card(c.room + ' · ' + c.kind);
+  const badge = document.createElement('span'), time = document.createElement('small');
+  badge.className = 'badge';
+  badge.textContent = c.status;
+  time.textContent = '建立　' + new Date(c.created).toLocaleString('zh-TW');
+  row.append(badge,'　' + c.scope + '\n' + c.summary,time);
+  if (!c.reviewable) {
+    row.append(c.kind === '摘要' ? '摘要僅供查看' : '請在桌面核對與處理');
+    return;
+  }
+  const choices = document.createElement('div');
+  choices.className = 'choices';
+  for (const approve of [false,true]) {
+    const button = document.createElement('button');
+    button.textContent = approve ? '批准…' : '拒絕…';
+    button.onclick = () => review(c,approve);
+    choices.append(button);
+  }
+  row.append(choices);
+}
 function systemCards(s) {
   const usage = (n,max) => n == null ? '無資料' : n + ' / ' + max;
   card('桌面服務').append((s.online ? '在線' : '離線') + ' · ' + (s.busy ? '忙線中' : '未忙線'));
@@ -188,15 +254,20 @@ async function openPage(name,id = '') {
   ready = false;
   showRooms();
   layout(false);
-  $('heading').textContent = page === 'system' ? '系統狀態' : detail ? '任務詳情' : '目前任務';
+  $('heading').textContent = page === 'candidates' ? '記憶候選' : page === 'system' ? '系統狀態' : detail ? '任務詳情' : '目前任務';
   $('panel').scrollTop = 0;
   $('heading').focus();
   clearPanel('載入中…');
   if (!navigator.onLine) { clearPanel('離線 · 無法更新'); return; }
-  const data = await (page === 'system' ? api('status') : detail ? api('task',{id}) : api('tasks'));
+  const data = await (page === 'system' ? api('status') : detail ? api('task',{id}) : api(page));
   if (!navigator.onLine) { clearPanel('離線 · 無法更新'); return; }
   $('state').textContent = '已連線 · 唯讀';
-  if (page === 'system') {
+  if (page === 'candidates') {
+    $('state').textContent = '已連線 · 逐筆確認';
+    $('hint').textContent = data.limited ? '僅顯示前 24 筆，其他候選請在桌面查看。' :
+      data.candidates.length ? '候選尚未生效。請核對來源、適用範圍與摘要。' : '目前沒有待確認候選。';
+    data.candidates.forEach(candidateCard);
+  } else if (page === 'system') {
     $('hint').textContent = '生物鐘顯示最近一次紀錄，配額僅適用於背景生成。';
     systemCards(data);
   } else {
@@ -208,7 +279,7 @@ async function openPage(name,id = '') {
     tasks.forEach(taskCard);
   }
 }
-for (const name of ['tasks','system']) $(name).onclick = () => action(() => openPage(name));
+for (const name of ['tasks','system','candidates']) $(name).onclick = () => action(() => openPage(name));
 async function connect() {
   if (page) return openPage(page,detail);
   ready = false;
@@ -298,6 +369,10 @@ $('chat').onsubmit = event => {
   });
 };
 window.addEventListener('offline', () => {
+  if ($('review').open) {
+    dismiss();
+    $('notice').textContent = '離線 · 未送出，候選仍待確認。';
+  } else if (page === 'candidates') $('notice').textContent = '離線 · 無法審核，回線後會重新核對清單。';
   if (page) clearPanel('離線 · 無法更新');
   request?.abort();
   ready = false;

@@ -39,8 +39,14 @@ namespace WhaleDesk {
    public long First;
    public List<T> Items;
   }
-  internal ChatRoomStore(string directory) {
+  internal ChatRoomStore(string directory) : this(directory,true) {}
+  internal ChatRoomStore(string directory,bool initialize) {
    root = Path.GetFullPath(directory);
+   if (!initialize) {
+    // Existing stores only. Never repair or bootstrap a catalog on a mobile read.
+    using (Lock(FileMode.Open)) Rooms();
+    return;
+   }
    Directory.CreateDirectory(root);
    using (Lock()) {
     if (!File.Exists(PathOf(Catalog))) {
@@ -54,8 +60,8 @@ namespace WhaleDesk {
     Rooms();
    }
   }
-  FileStream Lock() {
-   return new FileStream(PathOf("store.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+  FileStream Lock(FileMode mode=FileMode.OpenOrCreate) {
+   return new FileStream(PathOf("store.lock"), mode, FileAccess.ReadWrite, FileShare.None);
   }
   string PathOf(string key) { return Path.Combine(root,key); }
   static string Tail(Guid id) { return id.ToString("N") + ".tail.bin"; }

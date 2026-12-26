@@ -12,6 +12,7 @@ namespace WhaleDesk {
  internal interface IMobileChat {
   Task<object> Status();
   Task<object> Tasks(string id);
+  Task<object> Candidates(string id,bool approve,CancellationToken stop);
   Task<object> Rooms();
   Task<object> History(string room,string cursor);
   Task<string> Send(string room,string text,CancellationToken stop);
@@ -114,6 +115,13 @@ namespace WhaleDesk {
    switch(route){
     case "GET /api/status":result=await chat.Status();break;
     case "GET /api/tasks":result=await chat.Tasks(null);break;
+    case "GET /api/candidates":result=await chat.Candidates(null,false,stop.Token);break;
+    case "POST /api/candidate":
+     var choice=Parse(body,"id","action","confirm");
+     if((choice["action"]!="approve"&&choice["action"]!="reject")||choice["confirm"]!="yes")
+      throw new MobileError(400,"confirmation");
+     result=await chat.Candidates(choice["id"],choice["action"]=="approve",stop.Token);
+     break;
     case "POST /api/task":result=await chat.Tasks(Parse(body,"id")["id"]);break;
     case "GET /api/rooms":result=await chat.Rooms();break;
     case "POST /api/history":

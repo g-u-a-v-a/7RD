@@ -55,6 +55,60 @@ namespace WhaleDesk {
    return new{online,ready,busy,model=Label(model,"未顯示"),attempts,attemptLimit=ProactiveClockPolicy.Limit,
     seconds,secondsLimit=ProactiveClockPolicy.DailySeconds,quiet};
   }
+  static string Preview(string text){
+   // Check the entire value before shortening it. Never project source messages.
+   if(System.Text.RegularExpressions.Regex.IsMatch(text,
+    @"(?i)[^\p{L}\p{N} ，。！？、；：·._+-]|token|bearer|sk-|草稿|私人|私密|日記|discord|[a-z0-9_-]{32,}|\d{7,}")||
+    MemoryPolicy.Sensitive(text))return null;
+   return text.Length>64?text.Substring(0,64)+"…":text;
+  }
+  internal object Candidates(ChatRoomStore store,string id,bool approve,CancellationToken stop){
+   var cards=new List<object>();
+   var names=Names();
+   var rooms=store==null?new RoomInfo[0]:store.ListRooms(false);
+   var journal=store==null?new Recall[0]:store.DesktopHistory();
+   var active=journal.Where(r=>r.State==RecallState.Confirmed).ToLookup(r=>r.Topic);
+   var sources=rooms.Where(r=>names.ContainsKey(r.Id.ToString("N"))).ToDictionary(r=>r.Id,r=>{
+    string key=r.Id.ToString("N");
+    string fallback=r.IsMain?"主室":"副室 "+key.Substring(0,8);
+    return Preview(names[key])==null?fallback:Label(names[key],fallback);
+   });
+   foreach(var r in journal.Reverse()){
+    if(r.State!=RecallState.Candidate||!sources.ContainsKey(r.Room))continue;
+    string key=SecureFiles.HashText(r.Room.ToString("N")+":"+r.Version+":"+r.CreatedUtc);
+    if(id!=null&&id!=key)continue;
+    string summary=Preview(r.Text);
+    // Match RecallWindow's conflict hint. DecideRecall also checks replace=0 under lock.
+    bool reviewable=summary!=null&&r.Parent==0&&!active[r.Topic].Any(x=>x.Visible(r.Room)&&
+     (r.Scope==ContextScope.Room||x.Scope==ContextScope.DesktopShared));
+    if(id!=null){
+     if(!reviewable)throw new MobileError(409,"desktop");
+     try{
+      store.RecallSource(r.Room,r.Version);
+      stop.ThrowIfCancellationRequested();
+      store.DecideRecall(r.Version,approve);
+     }catch(InvalidOperationException){throw new MobileError(404,"candidate");}
+     return new{result=approve?"approved":"rejected"};
+    }
+    cards.Add(new{id=key,kind="記憶",room=sources[r.Room],summary=summary??"內容已遮蔽",
+     scope=r.Scope==ContextScope.Room?"僅本室":"桌面共用",status="待確認",reviewable,
+     created=new DateTime(r.CreatedUtc,DateTimeKind.Utc).ToString("o")});
+    if(cards.Count>PageSize)break;
+   }
+   if(id!=null)throw new MobileError(404,"candidate");
+   // RecallWindow.ShowSummaries is read-only, even for a pending summary.
+   foreach(var source in sources){
+    if(cards.Count>PageSize)break;
+    foreach(var s in store.Summaries(source.Key).Reverse()){
+     if(s.State!=SummaryState.Candidate)continue;
+     cards.Add(new{id=(string)null,kind="摘要",room=source.Value,summary=Preview(s.Text)??"內容已遮蔽",
+      scope="僅本室",status="待確認",reviewable=false,
+      created=new DateTime(s.CreatedUtcTicks,DateTimeKind.Utc).ToString("o")});
+     if(cards.Count>PageSize)break;
+    }
+   }
+   return new{candidates=cards.Take(PageSize).ToArray(),limited=cards.Count>PageSize};
+  }
   internal const int TaskLimit=24;
   static string CardId(Conversation c){
    return SecureFiles.HashText(c.Id+":"+c.PendingTaskId);
@@ -189,7 +243,7 @@ namespace WhaleDesk {
    menu.Opening+=delegate{toggle.Text=mobile==null?"啟用本次手機連線…":"關閉手機連線並撤銷配對";};
    toggle.Click+=delegate{
     if(mobile!=null){StopMobile();return;}
-    if(MessageBox.Show("只在本機開放。配對的瀏覽器可查看所有可選聊天室的名稱、訊息歷史、目前任務與系統狀態，發問與取得含記憶脈絡的回覆。要啟用至本次結束嗎？",
+    if(MessageBox.Show("只在本機開放。配對的瀏覽器可查看所有可選聊天室的名稱、訊息歷史、目前任務、系統狀態與候選摘要，批准或拒絕記憶（含桌面共用），發問與取得含記憶脈絡的回覆。要啟用至本次結束嗎？",
      "7RD · 手機連線",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
     string code;
     var service=new MobileApi(this,out code);
@@ -210,6 +264,17 @@ namespace WhaleDesk {
   }
   Task<object> IMobileChat.Tasks(string id){
    return Window.Dispatcher.InvokeAsync<object>(()=>MobileRooms().Tasks(id)).Task;
+  }
+  Task<object> IMobileChat.Candidates(string id,bool approve,CancellationToken stop){
+   return Window.Dispatcher.InvokeAsync<object>(()=>{
+    stop.ThrowIfCancellationRequested();
+    if(MobileBusy())throw new MobileError(409,"busy");
+    var view=MobileRooms();
+    ChatRoomStore store;
+    try{store=new ChatRoomStore(DesktopRecall.DirectoryPath,initialize:false);}
+    catch(System.IO.DirectoryNotFoundException){store=null;}
+    return view.Candidates(store,id,approve,stop);
+   }).Task;
   }
   Task<object> IMobileChat.Status(){
    return Window.Dispatcher.InvokeAsync<object>(()=>{
