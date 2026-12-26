@@ -12,18 +12,25 @@
 <body>
 <button id="shade" aria-label="收起聊天室" tabindex="-1" hidden></button>
 <aside id="sidebar" hidden>
-<header><h2>聊天室</h2><button id="close" aria-label="關閉側欄">收起</button></header>
+<header><h2>Sunday</h2><button id="close" aria-label="關閉側欄">收起</button></header>
+<div id="pages"><button id="tasks">任務</button><button id="system">系統狀態</button></div>
+<h2>聊天室</h2>
 <nav id="rooms" aria-label="切換聊天室"></nav>
 </aside>
 <main id="body">
-<header><button id="menu" aria-controls="sidebar" aria-expanded="false" hidden>選室</button><img src="/icon.svg" alt="" width="44" height="44"><h1>Sunday</h1><button id="refresh">重新連線</button></header>
+<header><button id="menu" aria-controls="sidebar" aria-expanded="false" hidden>選單</button><img src="/icon.svg" alt="" width="44" height="44"><h1>Sunday</h1><button id="refresh">重新連線</button></header>
 <p id="state" role="status">檢查連線中…</p>
 <form id="pair" hidden>
 <h2>配對這部裝置</h2>
-<p>請從桌面系統匣啟用手機連線，輸入兩分鐘內有效的配對碼。配對後可讀取所有未封存聊天室的歷史。只在私人裝置上配對。</p>
+<p>請從桌面系統匣啟用手機連線，輸入兩分鐘內有效的配對碼。配對後可讀取所有可選聊天室的歷史、目前任務與系統狀態。只在私人裝置上配對。</p>
 <label>八位數配對碼<input id="code" type="text" required inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="off"></label>
 <button>配對</button>
 </form>
+<section id="panel" hidden>
+<h2 id="heading" tabindex="-1"></h2>
+<p id="hint" role="status"></p>
+<div id="cards"></div>
+</section>
 <section id="thread" hidden>
 <h2 id="title"></h2>
 <div id="scroll" tabindex="0" role="region" aria-label="聊天紀錄">

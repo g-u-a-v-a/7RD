@@ -2,6 +2,7 @@
 const $ = id => document.getElementById(id);
 const storageKey = 'sunday-device', sessionKey = 'sunday-chat';
 const narrow = window.matchMedia('(max-width:839px)');
+let page = '', detail = '';
 let token = '', room = '', rooms = [], drafts = {}, next = null;
 let working = false, ready = false, drawer = false, request, reconnect = false;
 try {
@@ -14,19 +15,23 @@ function save() {
   catch { $('notice').textContent = '瀏覽器無法保存草稿，請勿重整。'; }
 }
 const errors = {
+  task:'這張任務卡已無法查看，請回到任務清單。',
   busy:'目前忙線，請稍後重新連線。', offline:'桌面模型尚未就緒。',
   pair_failed:'配對未成功。請核對數字，過期或連錯五次請在桌面重新啟用。',
   unauthorized:'配對已失效，請重新配對。', room:'聊天室或紀錄已不可用，請重新連線。',
   limit:'本次連線已達上限，請關閉後重新配對。'
 };
 function layout(open) {
-  drawer = open && narrow.matches && rooms.length > 0;
-  $('menu').hidden = !rooms.length;
+  drawer = open && narrow.matches && !!token;
+  $('menu').hidden = !token;
   $('menu').setAttribute('aria-expanded',String(drawer));
-  $('sidebar').hidden = !rooms.length || (narrow.matches && !drawer);
+  $('sidebar').hidden = !token || (narrow.matches && !drawer);
   $('shade').hidden = !drawer;
   $('body').inert = drawer;
-  $('thread').hidden = !room || !rooms.length;
+  $('thread').hidden = !!page || !room || !rooms.length;
+  $('panel').hidden = !page;
+  for (const id of ['tasks','system']) $(id).setAttribute('aria-current',String(page === id));
+  $('refresh').textContent = page ? '重新整理' : '重新連線';
   $('pair').hidden = !!token;
 }
 function controls() {
@@ -37,6 +42,8 @@ function controls() {
   $('older').hidden = !next;
 }
 function reset() {
+  page = detail = '';
+  $('cards').replaceChildren();
   token = room = '';
   rooms = [];
   drafts = {};
@@ -75,6 +82,7 @@ async function action(fn) {
   try { await fn(); }
   catch (e) {
     ready = false;
+    if (page) clearPanel(navigator.onLine ? '載入失敗，請重新整理。' : '離線 · 無法更新');
     $('state').textContent = !navigator.onLine ? '離線' : token ? '請重新連線' : '尚未配對';
     $('notice').textContent = e instanceof Error && e.name === 'Error' ? e.message : '連線中斷，請確認桌面服務。';
     if (drafts[room]?.key) $('notice').textContent += ' 送出結果未確認，草稿已保留。';
@@ -91,7 +99,12 @@ function bubble(m) {
   row.className = m.role;
   label.textContent = (m.role === 'user' ? '你' : m.role === 'tool' ? '工具' : 'Sunday') +
     (m.incomplete ? ' · 未完成' : '');
-  row.append(label, m.kind === 'text' ? m.text : '〔' + kinds[m.kind] + ' · 請在桌面查看〕');
+  if (m.kind === 'task' && m.card) {
+    const link = document.createElement('button');
+    link.textContent = '查看任務卡';
+    link.onclick = () => action(() => openPage('tasks',m.card));
+    row.append(label,link);
+  } else row.append(label, m.kind === 'text' ? m.text : '〔' + kinds[m.kind] + ' · 請在桌面查看〕');
   return row;
 }
 async function historyPage(cursor = '') {
@@ -109,8 +122,15 @@ function showRooms() {
   $('rooms').replaceChildren(...rooms.map(r => {
     const button = document.createElement('button');
     button.textContent = (r.main ? '固定 · ' : '') + r.name + (drafts[r.id]?.value ? '　草稿' : '');
-    button.setAttribute('aria-current',String(room === r.id));
-    button.onclick = () => action(() => select(r));
+    button.setAttribute('aria-current',String(!page && room === r.id));
+    button.onclick = () => action(async () => {
+      if (!page) return select(r);
+      const status = navigator.onLine ? await api('status') : null;
+      page = detail = '';
+      clearPanel('');
+      await select(r);
+      if (status && navigator.onLine) showStatus(status);
+    });
     button.disabled = working;
     return button;
   }));
@@ -126,9 +146,71 @@ async function select(r) {
   layout(false);
   save();
   $('scroll').focus();
-  await historyPage();
+  if (navigator.onLine) await historyPage();
+  else $('state').textContent = '離線 · 草稿保留在本機';
 }
+function clearPanel(message) {
+  $('cards').replaceChildren();
+  $('hint').textContent = message;
+}
+function card(title) {
+  const row = document.createElement('article'), heading = document.createElement('strong');
+  heading.textContent = title;
+  row.append(heading);
+  $('cards').append(row);
+  return row;
+}
+function taskCard(t) {
+  const row = card(t.room + ' · ' + t.title);
+  const badge = document.createElement('span'), time = document.createElement('small');
+  badge.textContent = t.status;
+  badge.className = 'badge';
+  badge.setAttribute('data-state',t.status);
+  row.append(badge);
+  if (t.total != null) row.append('　已核對 ' + t.verified + ' / ' + t.total + ' 步');
+  if (t.summary) row.append('\n已核對項目 · ' + t.summary);
+  if (t.failed) row.append('\n失敗步驟 · ' + t.failed);
+  const stamp = value => value ? new Date(value).toLocaleString('zh-TW') : '無資料';
+  time.textContent = '建立　' + stamp(t.created) + '\n更新　' + stamp(t.updated);
+  row.append(time);
+}
+function systemCards(s) {
+  const usage = (n,max) => n == null ? '無資料' : n + ' / ' + max;
+  card('桌面服務').append((s.online ? '在線' : '離線') + ' · ' + (s.busy ? '忙線中' : '未忙線'));
+  card('目前模型').append(s.model + '\n' + (s.ready ? '已就緒' : '尚未就緒'));
+  card('生物鐘 · 每日用量').append('生成次數　' + usage(s.attempts,s.attemptLimit) +
+    '\n推論秒數　' + usage(s.seconds,s.secondsLimit));
+  card('生物鐘 · 安靜時段').append(s.quiet == null ? '無資料' : s.quiet ? '時段內' : '時段外');
+}
+async function openPage(name,id = '') {
+  page = name;
+  detail = id;
+  ready = false;
+  showRooms();
+  layout(false);
+  $('heading').textContent = page === 'system' ? '系統狀態' : detail ? '任務詳情' : '目前任務';
+  $('panel').scrollTop = 0;
+  $('heading').focus();
+  clearPanel('載入中…');
+  if (!navigator.onLine) { clearPanel('離線 · 無法更新'); return; }
+  const data = await (page === 'system' ? api('status') : detail ? api('task',{id}) : api('tasks'));
+  if (!navigator.onLine) { clearPanel('離線 · 無法更新'); return; }
+  $('state').textContent = '已連線 · 唯讀';
+  if (page === 'system') {
+    $('hint').textContent = '生物鐘顯示最近一次紀錄，配額僅適用於背景生成。';
+    systemCards(data);
+  } else {
+    const tasks = detail ? [data.task] : data.tasks;
+    $('hint').textContent = (detail ? '從選單按「任務」查看清單。' :
+      data.limited ? '僅核對前 24 筆任務。其他任務請從聊天紀錄查看。' :
+      tasks.length || data.unavailable ? '每間聊天室僅顯示目前綁定的任務。' : '目前沒有綁定的任務。') +
+      (data.unavailable ? ' 部分任務無法核對。' : '');
+    tasks.forEach(taskCard);
+  }
+}
+for (const name of ['tasks','system']) $(name).onclick = () => action(() => openPage(name));
 async function connect() {
+  if (page) return openPage(page,detail);
   ready = false;
   layout(false);
   if (!navigator.onLine || !token) {
@@ -148,6 +230,9 @@ async function connect() {
     layout(false);
     $('notice').textContent = '沒有可用的聊天室。';
   }
+  showStatus(status);
+}
+function showStatus(status) {
   ready = status.online && status.ready && !status.busy;
   $('state').textContent = '已連線 · ' + status.model + (status.busy?' · 忙線中':ready?' · 就緒':' · 尚未就緒');
 }
@@ -169,7 +254,7 @@ $('pair').onsubmit = event => {
 };
 $('older').onclick = () => next && action(() => historyPage(next));
 $('scroll').onscroll = () => {
-  if ($('scroll').scrollTop <= 1 && navigator.onLine) $('older').onclick();
+  if (!page && $('scroll').scrollTop <= 1 && navigator.onLine) $('older').onclick();
 };
 $('message').oninput = () => {
   const value = $('message').value;
@@ -213,6 +298,7 @@ $('chat').onsubmit = event => {
   });
 };
 window.addEventListener('offline', () => {
+  if (page) clearPanel('離線 · 無法更新');
   request?.abort();
   ready = false;
   $('state').textContent = '離線 · 草稿保留在本機';

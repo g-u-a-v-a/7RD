@@ -11,6 +11,7 @@ using System.Web.Script.Serialization;
 namespace WhaleDesk {
  internal interface IMobileChat {
   Task<object> Status();
+  Task<object> Tasks(string id);
   Task<object> Rooms();
   Task<object> History(string room,string cursor);
   Task<string> Send(string room,string text,CancellationToken stop);
@@ -112,6 +113,8 @@ namespace WhaleDesk {
    object result;
    switch(route){
     case "GET /api/status":result=await chat.Status();break;
+    case "GET /api/tasks":result=await chat.Tasks(null);break;
+    case "POST /api/task":result=await chat.Tasks(Parse(body,"id")["id"]);break;
     case "GET /api/rooms":result=await chat.Rooms();break;
     case "POST /api/history":
      var page=Parse(body,"room","cursor");

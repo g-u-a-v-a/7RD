@@ -27,11 +27,11 @@ namespace WhaleDesk {
    if(target==null)throw new MobileError(404,"room");
    return target;
   }
-  internal object List(){
+  Dictionary<string,string> Names(){
    var rows=visible.Select(c=>new{id=c.Id,main=c.IsMain,
     name=sessions.MobileName(c).Replace('\r',' ').Replace('\n',' ').Trim()}).ToArray();
    var names=rows.ToLookup(r=>r.name,StringComparer.OrdinalIgnoreCase);
-   return new{rooms=rows.Select(r=>{
+   return rows.ToDictionary(r=>r.id,r=>{
     var group=names[r.name];
     string name=r.name;
     if(!r.main&&group.Count()>1){
@@ -39,10 +39,88 @@ namespace WhaleDesk {
      while(group.Any(other=>other!=r&&other.id.StartsWith(r.id.Substring(0,length),StringComparison.OrdinalIgnoreCase)))length++;
      name+=" · "+r.id.Substring(0,length);
     }
-    return new{r.id,name,r.main};
-   }).ToArray()};
+    return name;
+   });
   }
-  static object Project(Message m){
+  internal object List(){
+   var names=Names();
+   return new{rooms=visible.Select(c=>new{id=c.Id,name=names[c.Id],main=c.IsMain}).ToArray()};
+  }
+  static string Label(string value,string fallback){
+   if(String.IsNullOrWhiteSpace(value)||value.Length>80||
+    System.Text.RegularExpressions.Regex.IsMatch(value,@"(?i)[^\p{L}\p{N} ._·:+-]|token|bearer|secret|password|api[ _-]?key|sk-|密碼|金鑰|[a-z0-9_-]{32,}"))return fallback;
+   return value;
+  }
+  internal static object Status(bool online,bool ready,bool busy,string model,int? attempts,int? seconds,bool? quiet){
+   return new{online,ready,busy,model=Label(model,"未顯示"),attempts,attemptLimit=ProactiveClockPolicy.Limit,
+    seconds,secondsLimit=ProactiveClockPolicy.DailySeconds,quiet};
+  }
+  internal const int TaskLimit=24;
+  static string CardId(Conversation c){
+   return SecureFiles.HashText(c.Id+":"+c.PendingTaskId);
+  }
+  static bool Linked(Conversation c,Message m){
+   return Visible(m)&&m.Source=="tool"&&!m.Incomplete&&m.AutonomousTaskId!=null&&m.AutonomousTaskId==c.PendingTaskId;
+  }
+  static string StepName(AgentStep s){
+   switch(s.Kind){
+    case "analyze":case "codex_analyze":return "分析資料";
+    case "write_report":return "撰寫報告";
+    case "research":case "read_page":return "查閱網頁";
+    case "knowledge":return "查閱知識";
+    case "organize":case "organize_selected":return "整理檔案";
+    case "read_selected":return "讀取檔案";
+    case "select_files":case "search_files":return "尋找檔案";
+    case "open_app":return "開啟應用程式";
+    default:return "程式工作";
+   }
+  }
+  static object Card(Conversation c,string name){
+   var task=ChatTaskService.Bound(c);
+   string status=task.Status;
+   switch(status){
+    case "待核准":status="等待批准";break;
+    case "排隊中":case "執行中":case "等待補充":case "完成":case "未完成":
+    case "失敗":case "已停止":case "中斷，需確認後繼續":break;
+    default:return null;
+   }
+   bool pending=task.Status=="待核准";
+   var verified=task.Steps.Where(s=>s.Verified&&s.Status=="完成").ToArray();
+   // Never project goal, question, arguments, results or evidence text.
+   string summary=String.Join("、",verified.Select(StepName));
+   if(summary.Length>32)summary=summary.Substring(0,summary.LastIndexOf('、',31))+"…";
+   var stamp=System.IO.File.GetLastWriteTimeUtc(AutonomousTasks.RecordPath(task.Id));
+   return new{id=CardId(c),room=Label(name,c.IsMain?"主室":"副室 "+c.Id.Substring(0,8)),
+    title=pending?"背景任務":StepName(task.Steps.First()),status,
+    created=task.Created.ToUniversalTime().ToString("o"),updated=stamp.Year<=1601?null:stamp.ToString("o"),
+    verified=pending?(int?)null:verified.Length,total=pending?(int?)null:task.Steps.Count,
+    failed=pending?(int?)null:task.Steps.Count(s=>s.Status=="失敗"),
+    summary=pending||summary.Length==0?null:summary};
+  }
+  internal object Tasks(string id){
+   var names=Names();
+   var cards=new List<object>();
+   bool limited=false,unavailable=false;
+   int count=0;
+   foreach(var c in visible){
+    Guid key;
+    if(!Guid.TryParseExact(c.PendingTaskId,"N",out key)||(id!=null&&id!=CardId(c))||
+       !c.Messages.Any(m=>Linked(c,m)))continue;
+    if(count++>=TaskLimit){limited=true;break;}
+    object card;
+    try{card=Card(c,names[c.Id]);}
+    catch(System.IO.IOException){card=null;}
+    catch(UnauthorizedAccessException){card=null;}
+    catch(ArgumentException){card=null;}
+    catch(InvalidOperationException){card=null;}
+    if(card==null){unavailable=true;continue;}
+    if(id!=null)return new{task=card};
+    cards.Add(card);
+   }
+   if(id!=null)throw new MobileError(404,"task");
+   return new{tasks=cards,limited,unavailable};
+  }
+  static object Project(Conversation c,Message m){
    string kind;
    if(m.ImageId!=null||m.Source=="vision")kind="image";
    else if(m.TaskId!=null||m.AutonomousTaskId!=null)kind="task";
@@ -52,6 +130,7 @@ namespace WhaleDesk {
    else if(String.IsNullOrEmpty(m.Text)||m.Text.Length>12000||
            System.Text.RegularExpressions.Regex.IsMatch(m.Text,@"(?i)(?<![a-z])[a-z]:[\\/]|\\\\|file:/{1,3}"))kind="other";
    else kind="text";
+   if(kind=="task"&&Linked(c,m))return new{role=m.Role,kind,text=(string)null,incomplete=false,card=CardId(c)};
    return new{role=m.Role,kind,text=kind=="text"?m.Text:null,incomplete=m.Incomplete};
   }
   static string Cursor(Conversation c,int index){
@@ -73,7 +152,7 @@ namespace WhaleDesk {
    var items=new List<object>();
    while(end>0&&items.Count<PageSize){
     var m=c.Messages[--end];
-    if(Visible(m))items.Add(Project(m));
+    if(Visible(m))items.Add(Project(c,m));
    }
    items.Reverse();
    int anchor=end;
@@ -110,7 +189,7 @@ namespace WhaleDesk {
    menu.Opening+=delegate{toggle.Text=mobile==null?"啟用本次手機連線…":"關閉手機連線並撤銷配對";};
    toggle.Click+=delegate{
     if(mobile!=null){StopMobile();return;}
-    if(MessageBox.Show("只在本機開放。配對的瀏覽器可查看所有可選聊天室的名稱與訊息歷史、發問與取得含記憶脈絡的回覆。要啟用至本次結束嗎？",
+    if(MessageBox.Show("只在本機開放。配對的瀏覽器可查看所有可選聊天室的名稱、訊息歷史、目前任務與系統狀態，發問與取得含記憶脈絡的回覆。要啟用至本次結束嗎？",
      "7RD · 手機連線",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
     string code;
     var service=new MobileApi(this,out code);
@@ -129,8 +208,15 @@ namespace WhaleDesk {
   Task<object> IMobileChat.History(string room,string cursor){
    return Window.Dispatcher.InvokeAsync<object>(()=>MobileRooms().History(room,cursor)).Task;
   }
+  Task<object> IMobileChat.Tasks(string id){
+   return Window.Dispatcher.InvokeAsync<object>(()=>MobileRooms().Tasks(id)).Task;
+  }
   Task<object> IMobileChat.Status(){
-   return Window.Dispatcher.InvokeAsync<object>(()=>new{online=!host.Quitting,ready=ready&&!connectionFailed,model=host.Settings.Model,busy=MobileBusy()}).Task;
+   return Window.Dispatcher.InvokeAsync<object>(()=>{
+    var clock=host.Schedule==null||host.Schedule.Proactive==null?null:host.Schedule.Proactive.Last;
+    return MobileView.Status(!host.Quitting,ready&&!connectionFailed,MobileBusy(),host.Settings.Model,
+     clock==null?(int?)null:clock.Attempts,clock==null?(int?)null:clock.Seconds,clock==null?(bool?)null:clock.Quiet);
+   }).Task;
   }
   Task<object> IMobileChat.Rooms(){
    return Window.Dispatcher.InvokeAsync<object>(()=>MobileRooms().List()).Task;

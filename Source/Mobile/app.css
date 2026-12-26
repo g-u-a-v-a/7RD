@@ -32,6 +32,19 @@ article.user { margin-left:auto; border-radius:1rem .2rem 1rem 1rem; background:
 strong { display:block; font-size:.82rem; color:#f3cb87; margin-bottom:.2rem }
 #chat { padding-top:.75rem }
 #menu,#close,#shade { display:none }
+#pages { display:flex; gap:.6rem; margin:1rem 0; flex:none }
+#pages button { flex:1 }
+aside { overflow:auto }
+#rooms { min-height:6rem }
+#panel { border-top:1px solid #363e5b; padding:.8rem .2rem; overflow:auto; flex:1; min-height:9rem }
+#hint { font-size:.9rem; margin:.4rem 0 1rem }
+#cards { display:grid; gap:.8rem; grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)) }
+#cards article { margin:0; width:100%; max-width:none; border:1px solid #393e56; border-radius:1rem; padding:1rem }
+#cards strong { font-size:1rem; margin-bottom:.6rem }
+#cards small { display:block; color:#bdc5db; margin-top:.6rem }
+.badge { display:inline-block; background:#383345; color:#ffdb99; padding:.16rem .65rem; border-radius:2rem; font-size:.9rem }
+.badge[data-state="完成"] { color:#94edd1; background:#193943 }
+.badge[data-state="未完成"],.badge[data-state="失敗"] { color:#ffb8ad; background:#492c3c }
 @media(max-width:839px){
  #menu,#close,#shade { display:block }
  aside { position:fixed; inset:0 auto 0 0; z-index:2; width:min(86vw,20rem) }

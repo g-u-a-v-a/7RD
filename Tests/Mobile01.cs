@@ -44,7 +44,44 @@ namespace WhaleDesk {
    settings.LocalToolsEnabled=true;
    runtime=new SundayRuntime(this,this,this);
   }
-  public Task<object> Status(){RequireOnline();return Task.FromResult<object>(new{online=true,ready=true,busy=false,model=settings.Model});}
+  volatile bool busy,quiet,empty;
+  public Task<object> Status(){
+   RequireOnline();
+   return Task.FromResult(MobileView.Status(true,true,busy,settings.Model,3,42,quiet));
+  }
+  public Task<object> Tasks(string id){
+   RequireOnline();
+   if(empty){
+    if(id!=null)throw new MobileError(404,"task");
+    return Task.FromResult<object>(new{tasks=new object[0],limited=false,unavailable=false});
+   }
+   return Task.FromResult(new MobileView(sessions,false).Tasks(id));
+  }
+  static void Seed(Conversation c,string status){
+   const string secret=@"C:\fixture\secret.txt";
+   if(c.PendingTaskId==null){
+    c.PendingTaskId=Guid.NewGuid().ToString("N");
+    var m=c.Messages.FirstOrDefault(x=>x.TaskId!=null);
+    if(m==null){m=new Message{Role="assistant",Source="tool"};c.Messages.Add(m);}
+    m.Source="tool";
+    m.AutonomousTaskId=c.PendingTaskId;
+   }
+   var t=new AgentTask{Version=1,Id=c.PendingTaskId,ConversationId=c.Id,Created=DateTime.UtcNow.AddHours(-1),
+    Status=status,Goal=secret,Question="secret draft",UserReply=secret,Steps=new List<AgentStep>()};
+   for(int i=0;i<8;i++){
+    bool done=status=="完成"||i<2;
+    t.Steps.Add(new AgentStep{Kind=i%2==0?"analyze":"knowledge",Argument=secret,
+     Status=done?"完成":status=="未完成"&&i==2?"失敗":"待執行",Verified=done,Result=secret+new string('x',5000),Error=secret});
+   }
+   SecureFiles.Save(AutonomousTasks.RecordPath(t.Id),t);
+  }
+  void Scenario(bool alternate){
+   Seed(main,alternate?"排隊中":"執行中");
+   Seed(twin,alternate?"等待補充":"待核准");
+   Seed(side,alternate?"中斷，需確認後繼續":"完成");
+   Seed(plain,alternate?"已停止":"未完成");
+   empty=false;
+  }
   public Task<object> Rooms(){
    RequireOnline();
    return Task.FromResult(new MobileView(sessions,false).List());
@@ -155,6 +192,56 @@ namespace WhaleDesk {
     }
    }
   }
+  async Task CheckTasks(){
+   const string list="/api/tasks",one="/api/task";
+   var fields=json.Deserialize<Dictionary<string,object>>(await Request("/api/status",200));
+   Check(fields.Keys.OrderBy(x=>x).SequenceEqual("attemptLimit attempts busy model online quiet ready seconds secondsLimit".Split(' ')),"status allowlist");
+   Check(!json.Serialize(MobileView.Status(true,true,false,@"C:\secret",null,null,null)).Contains("secret"),"model path withheld");
+   Check((await Request(list,200)).Contains("\"tasks\":[]"),"empty tasks");
+   Seed(hidden,"完成");
+   Scenario(false);
+   var data=await Request(list,200);
+   Check(!data.Contains("secret")&&!data.Contains("xxxxx")&&!data.Contains(main.PendingTaskId)&&
+    new[]{"執行中","等待批准","完成","未完成"}.All(data.Contains),"safe task statuses and no raw data");
+   var rows=(System.Collections.ArrayList)json.Deserialize<Dictionary<string,object>>(data)["tasks"];
+   Check(rows.Count==4,"archive excluded");
+   Check((int)((Dictionary<string,object>)rows[3])["failed"]==1,"step failure stays distinct from task status");
+   var done=(Dictionary<string,object>)rows[1];
+   string summary=(string)done["summary"];
+   Check(summary.Length<=32&&summary.EndsWith("…")&&(int)done["verified"]==8&&done["updated"]!=null,"bounded verified summary and times");
+   Check(done.Keys.OrderBy(x=>x).SequenceEqual("created failed id room status summary title total updated verified".Split(' ')),"task field allowlist");
+   var pending=(Dictionary<string,object>)rows[2];
+   string body=json.Serialize(new{id=pending["id"]});
+   Check(pending["total"]==null&&pending["failed"]==null&&pending["summary"]==null&&(await Page(twin.Id)).Contains((string)pending["id"])&&
+    await Request(one,200,body)==json.Serialize(new{task=pending}),"pending minimal detail and history link");
+   await Request(one,400,"{}");
+   await Request(one,400,body.Replace("{","{\"approve\":\"yes\","));
+   await Request("/api/tasks",404,body);
+   Check(true,"strict read only routes");
+   Scenario(true);
+   data=await Request(list,200);
+   Check(new[]{"排隊中","等待補充","中斷，需確認後繼續","已停止"}.All(data.Contains),"alternate statuses");
+   Seed(twin,"失敗");
+   Check((await Request(one,200,body)).Contains("失敗"),"existing desktop failure badge");
+   Seed(twin,"secret");
+   await Request(one,404,body);
+   Check(true,"unknown status withheld");
+   Seed(twin,"完成");
+   twin.Messages.Single(m=>m.AutonomousTaskId!=null).Incomplete=true;
+   var error=await Request(one,404,body);
+   Check(error=="{\"error\":\"task\"}"&&error==await Request(one,404,"{\"id\":\"../\"}")&&
+    error==await Request(one,404,json.Serialize(new{id=SecureFiles.HashText(hidden.Id+":"+hidden.PendingTaskId)})),"unavailable detail indistinguishable");
+   twin.PendingTaskId=main.PendingTaskId;
+   twin.Messages.Add(new Message{Source="tool",Role="assistant",AutonomousTaskId=main.PendingTaskId});
+   Check((await Request(list,200)).Contains("\"unavailable\":true")&&error==await Request(one,404,
+    json.Serialize(new{id=SecureFiles.HashText(twin.Id+":"+main.PendingTaskId)})),"cross room binding denied");
+   twin.PendingTaskId=null;
+   for(int i=0;i<MobileView.TaskLimit;i++){
+    var c=new Conversation();sessions.Chats.Add(c);Seed(c,"完成");
+   }
+   data=await Request(list,200);
+   Check(data.Contains("\"limited\":true")&&((System.Collections.ArrayList)json.Deserialize<Dictionary<string,object>>(data)["tasks"]).Count==MobileView.TaskLimit,"task cap");
+  }
   static async Task Test(){
    var chat=new Mobile01();
    DateTime now=DateTime.UtcNow;
@@ -192,6 +279,9 @@ namespace WhaleDesk {
      foreach(string path in new[]{"/api/status","/api/rooms","/api/messages"})
       await Request(path,401,path.EndsWith("messages")?"{}":null);
      await Request("/api/history",401,"{}");
+     await Request("/api/tasks",401);
+     await Request("/api/task",401,"{}");
+     Check(true,"task list and detail require bearer");
      Check(true,"all protected routes require bearer");
      await Request("/api/pair",403,pair,null,true);
      Check(true,"foreign origin blocked");
@@ -246,6 +336,7 @@ namespace WhaleDesk {
       catch(InvalidOperationException){denied=true;}
       Check(denied&&chat.main.Messages.Count==0,"private context blocked");
      }
+     await chat.CheckTasks();
     }
    }
   }
@@ -256,12 +347,18 @@ namespace WhaleDesk {
    if(args.Single()=="preview"){
     string code;
     var chat=new Mobile01();
+    chat.Scenario(false);
     using(var server=new MobileHttp(new MobileApi(chat,out code),0)){
      Console.WriteLine("SYNTHETIC ONLY  "+server.Origin+"  code "+code+"  (120s)  Enter to stop");
-     Console.WriteLine("Type offline or online then Enter. Empty line stops preview.");
+     Console.WriteLine("offline / online, empty / tasks / alternate / failed, busy / idle, quiet / day. Empty line stops preview.");
      string command;
      while(!String.IsNullOrEmpty(command=Console.ReadLine())){
       if(command=="offline"||command=="online")chat.offline=command=="offline";
+      if(command=="empty")chat.empty=true;
+      if(command=="failed"){Seed(chat.plain,"失敗");chat.empty=false;}
+      if(command=="tasks"||command=="alternate")chat.Scenario(command=="alternate");
+      if(command=="busy"||command=="idle")chat.busy=command=="busy";
+      if(command=="quiet"||command=="day")chat.quiet=command=="quiet";
       Console.WriteLine(chat.offline?"offline (503)":"online");
      }
     }

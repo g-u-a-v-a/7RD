@@ -6,7 +6,7 @@ const { once } = require('node:events');
 const { createInterface } = require('node:readline');
 const path = require('node:path');
 
-async function verify(origin, code) {
+async function verify(origin, code, command) {
   const script = async name => (await fetch(origin + '/' + name)).text();
   const listeners = {};
   const cached = [];
@@ -20,7 +20,7 @@ async function verify(origin, code) {
   await install;
   assert.deepEqual(cached.sort(), ['/','/app.css','/app.js','/icon.svg','/manifest.webmanifest']);
   console.log('PASS install caches only shell');
-  for (const route of ['/api/status','/api/history','/api/rooms','/api/messages','/api/pair','/?code=0','/other']) {
+  for (const route of ['/api/status','/api/tasks','/api/task','/api/history','/api/rooms','/api/messages','/api/pair','/?code=0','/other']) {
     listeners.fetch({request:new Request(origin+route),respondWith:() => assert.fail('unexpected interception')});
   }
   listeners.fetch({request:new Request(origin+'/',{headers:{Authorization:'fixture'}}),
@@ -84,13 +84,68 @@ async function verify(origin, code) {
   await select(2);
   assert.equal(nodes.message.value,'');
   assert.equal(messages().length,24);
-  assert.ok(messages().some(x=>x.includes('桌面查看')));
+  assert.ok(messages().some(x=>typeof x==='string' && x.includes('桌面查看')));
   await nodes.older.onclick();
   await nodes.older.onclick();
   assert.equal(messages()[0],'航程 1');
   assert.equal(messages().length,57);
   assert.equal(nodes.older.hidden,true);
   console.log('PASS prepend older pages and placeholders');
+  await messages().find(x=>x?.textContent==='查看任務卡').onclick();
+  assert.equal(nodes.thread.hidden,true);
+  assert.equal(nodes.cards.children.length,1);
+  assert.equal(nodes.cards.children[0].children[1].textContent,'等待批准');
+  console.log('PASS task placeholder opens matching pending card');
+  const loading=nodes.tasks.onclick();
+  assert.match(nodes.hint.textContent,/載入中/);
+  await loading;
+  assert.equal(nodes.cards.children.length,4);
+  await command('empty');
+  await nodes.refresh.onclick();
+  assert.match(nodes.hint.textContent,/沒有綁定/);
+  assert.equal(nodes.cards.children.length,0);
+  console.log('PASS task list loading and empty state');
+  await command('failed');
+  await nodes.refresh.onclick();
+  assert.equal(nodes.cards.children[3].children[1].textContent,'失敗');
+  console.log('PASS failure badge');
+  await command('alternate');
+  await nodes.refresh.onclick();
+  assert.equal(nodes.cards.children[0].children[1].textContent,'排隊中');
+  await command('busy');
+  await command('quiet');
+  await nodes.system.onclick();
+  assert.match(nodes.cards.children[0].children[1],/忙線/);
+  assert.match(nodes.cards.children[2].children[1],/3 \/ 8/);
+  assert.equal(nodes.cards.children[3].children[1],'時段內');
+  console.log('PASS alternate tasks and background status');
+  for (const page of ['system','tasks']) {
+    await nodes[page].onclick();
+    env.navigator.onLine=false;
+    listeners.offline();
+    assert.match(nodes.hint.textContent,/離線/);
+    assert.equal(nodes.cards.children.length,0);
+    env.navigator.onLine=true;
+    await command('offline');
+    await listeners.online();
+    assert.match(nodes.hint.textContent,/失敗/);
+    assert.equal(nodes.cards.children.length,0);
+    await command('online');
+    await nodes.refresh.onclick();
+    assert.equal(nodes.cards.children.length,4);
+    console.log('PASS offline, error and recovery '+page);
+  }
+  await command('idle');
+  await command('day');
+  env.navigator.onLine=false;
+  listeners.offline();
+  await select(0);
+  assert.equal(nodes.message.value,'主室草稿');
+  assert.equal(nodes.history.children.length,0);
+  assert.equal(nodes.send.disabled,true);
+  env.navigator.onLine=true;
+  await listeners.online();
+  console.log('PASS offline return to chat restores only selected draft');
   await select(1);
   type('你好 "Sunday"');
   await select(0);
@@ -126,7 +181,8 @@ async function verify(origin, code) {
   assert.equal(keys.length,2);
   assert.match(keys[0],/^[a-f0-9]{32}$/);
   assert.equal(keys[0],keys[1]);
-  assert.deepEqual(messages(),['你好 "Sunday"','合成回覆 · 副室 · 你好 "Sunday"']);
+  assert.equal(messages()[0].textContent,'查看任務卡');
+  assert.deepEqual(messages().slice(1),['你好 "Sunday"','合成回覆 · 副室 · 你好 "Sunday"']);
   assert.equal(nodes.message.value,'');
   console.log('PASS retry reuses key and renders one turn');
   await select(0);
@@ -142,10 +198,15 @@ async function main(){
   const exit=once(child,'exit');
   let verified=false;
   try {
-    for await (const line of createInterface({input:child.stdout})) {
+    const lines=createInterface({input:child.stdout});
+    for await (const line of lines) {
       const match=line.match(/SYNTHETIC ONLY  (http:\/\/127\.0\.0\.1:\d+)  code (\d{8})/);
       if(!match)continue;
-      await verify(match[1],match[2]);
+      await verify(match[1],match[2],async name=>{
+        const ack=once(lines,'line');
+        child.stdin.write(name+'\n');
+        assert.match((await ack)[0],/^(online|offline)/);
+      });
       verified=true;
       break;
     }
