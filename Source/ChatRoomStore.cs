@@ -81,8 +81,11 @@ namespace WhaleDesk {
    }
    throw Damage(key);
   }
+  static byte[] Encode(string key,object value) {
+   return ProtectedData.Protect(Encoding.UTF8.GetBytes(Json().Serialize(value)),Context(key),DataProtectionScope.CurrentUser);
+  }
   void Save(string key,object value,bool replace) {
-   byte[] data = ProtectedData.Protect(Encoding.UTF8.GetBytes(Json().Serialize(value)),Context(key),DataProtectionScope.CurrentUser);
+   byte[] data=Encode(key,value);
    string path=PathOf(key), temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
    using (var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
     file.Write(data,0,data.Length);

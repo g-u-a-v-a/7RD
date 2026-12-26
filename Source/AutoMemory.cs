@@ -73,7 +73,7 @@ namespace WhaleDesk {
    }return facts;
   }
  }
- public class MemoryStore {
+ public partial class MemoryStore {
   static readonly object gate=new object();readonly string path;MemoryDocument data;bool readOnly;
   public string Warning{get;private set;}
   public MemoryStore(string root){ChannelScope.DesktopRead();path=Path.Combine(root,"auto-memory.json");Warning="";try{data=File.Exists(path)?Storage.Json().Deserialize<MemoryDocument>(File.ReadAllText(path)):new MemoryDocument();if(data==null||data.Facts==null||data.Pending==null||data.Seen==null||data.Explicit==null||data.Facts.Any(f=>f==null||!MemoryPolicy.Keys.Contains(f.Key))||data.Explicit.Any(f=>f==null||!Regex.IsMatch(f.Key??"",@"\Aexplicit:[a-f0-9]{32}\z"))||data.AllFacts().Any(f=>f==null||String.IsNullOrEmpty(f.Text)||f.Text.Length>180||MemoryPolicy.Sensitive(f.Text)))throw new InvalidDataException();}

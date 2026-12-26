@@ -59,7 +59,14 @@ namespace WhaleDesk {
    }
   }
   internal void Shift(bool down){menuModifiers=()=>down?ModifierKeys.Shift:ModifierKeys.None;}
+  internal void ForceArchivedCurrent(Conversation chat){SwitchConversation(chat);}
+  internal bool HasSavedDraft(string id){return drafts.ContainsKey(id);}
+  FileStream deletionLock;
+  internal void Unlock(){
+   if(deletionLock!=null){deletionLock.Dispose();deletionLock=null;}
+  }
   internal void Scenario(string mode){
+   Unlock();
    SecureFiles.Home=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"fixture-"+Guid.NewGuid().ToString("N"));
    Storage.Root=SecureFiles.Area("Data");
    Directory.CreateDirectory(Path.Combine(Storage.Root,"Chats"));
@@ -78,6 +85,13 @@ namespace WhaleDesk {
    }
    if(rooms==null)BindRooms();else LoadRooms();
    if(mode=="一般")rooms.Archive(chats.Single(c=>c.Title=="已收起的研究"),true);
+   if(mode=="多間封存"||mode=="刪除失敗"){
+    foreach(var c in chats.Where(c=>!c.IsMain&&String.CompareOrdinal(c.Id.Substring(0,8),"00000003")<=0)){
+     drafts[c.Id]=new Draft{Text="合成草稿"};
+     rooms.Archive(c,true);
+    }
+    if(mode=="刪除失敗")deletionLock=File.Open(Path.Combine(Storage.Root,"DesktopSessions.json"),FileMode.Open,FileAccess.Read,FileShare.None);
+   }
    if(rooms.Main!=null){
     rooms.Main.Messages.Add(new Message{Role="user",Text="今天要從哪裡開始？"});
     rooms.Main.Messages.Add(new Message{Role="assistant",Text="先從房間清單選一間副室，試試切換、改名或封存。"});
@@ -130,6 +144,9 @@ namespace WhaleDesk {
     }
    };
    group("房間情境（重設合成資料）",new[]{"一般","無副室","主室異常","唯讀"},shell.Scenario);
+   group("封存室刪除",new[]{"多間封存","刪除失敗","解除鎖定","空封存室"},s=>{
+    if(s=="解除鎖定")shell.Unlock();else shell.Scenario(s);
+   });
    group("模擬狀態",new[]{"就緒","離線","連線中","回覆中","停止","失敗","完成"},shell.Simulate);
    group("尺寸",new[]{"最小","預設","寬版"},s=>{
     win.Width=s=="最小"?430:s=="預設"?490:940;win.Height=s=="最小"?550:700;
@@ -182,6 +199,135 @@ namespace WhaleDesk {
    Row(row,1).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    win.UpdateLayout();
    Check(Get<ContextMenu>("RoomMenu").IsOpen&&Get<ContextMenu>("RoomMenu").Tag==row.Chat,"ellipsis targets "+row.ShortId);
+  }
+  static void Decide(DesktopSessions.Row row,bool accept){
+   Open(row);
+   var action=Get<MenuItem>("DeleteRoom");
+   Check(action.IsVisible&&action.IsEnabled&&action.Header.ToString()=="刪除","archived danger action");
+   bool inspected=false;
+   win.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(()=>{
+    var dialog=win.OwnedWindows.OfType<Window>().Single(x=>x.Title=="刪除封存副室");
+    var body=(StackPanel)dialog.Content;
+    var buttons=((StackPanel)body.Children[body.Children.Count-1]).Children.OfType<Button>().ToArray();
+    var text=String.Join(" ",body.Children.OfType<TextBlock>().Select(x=>x.Text));
+    var danger=win.Resources["Danger"];
+    win.Resources["Danger"]=Brushes.Cyan;
+    bool dynamicColor=buttons[1].Foreground==Brushes.Cyan;
+    win.Resources["Danger"]=danger;
+    inspected=dynamicColor&&buttons[0].IsCancel&&buttons[0].IsKeyboardFocused&&buttons[1].FocusVisualStyle!=null&&
+     buttons[1].Content.ToString()=="永久刪除"&&buttons[1].Focus()&&dialog.ActualHeight<550&&dialog.ActualWidth<430&&
+     ((TextBlock)body.Children.OfType<ScrollViewer>().Single().Content).Text==row.Title&&
+     text.Contains(row.ShortId)&&text.Contains("無法復原")&&text.Contains("記憶候選")&&text.Contains("桌面共用");
+    buttons[accept?1:0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    if(dialog.IsVisible)dialog.Close();
+   }));
+   Click("DeleteRoom");
+   Check(inspected,"modal identity scope cancel focus and keyboard access");
+  }
+  static void PreviewDeletion(Button[] buttons){
+   Action<string> scenario=label=>{
+    buttons.Single(b=>(string)b.Content==label).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    win.UpdateLayout();
+   };
+   scenario("空封存室");
+   Check(!Get<Button>("RestoreRoom").IsEnabled,"empty fixture");
+   scenario("刪除失敗");
+   Click("RestoreRoom");
+   var list=Get<ItemsControl>("RoomList");
+   var row=(DesktopSessions.Row)list.Items[0];
+   Decide(row,true);
+   Check(list.Items.Count==3&&Get<TextBlock>("DrawerFeedback").Text.Contains("刪除失敗"),"preview lock");
+   scenario("解除鎖定");
+   shell.ForceArchivedCurrent(row.Chat);
+   Decide(row,true);
+   Check(list.Items.Count==2&&Get<ComboBox>("Sessions").SelectedIndex==0,"unlock retry and anomalous current returns to main");
+   scenario("多間封存");
+   var rooms=new DesktopSessions();
+   var chat=rooms.Rows(true).First().Chat;
+   var memory=new MemoryStore(Storage.Root);
+   var note=new Message{Role="user",Text="記住：我偏好溫水"};
+   Check(memory.Observe(note,chat.Id)==1,"seed live legacy memory");
+   var stale=new DesktopSessions();
+   rooms.Archive(chat,false);
+   bool blocked=false;
+   try{stale.DeleteArchived(stale.Chats.Single(c=>c.Id==chat.Id),memory);}catch(IOException){blocked=true;}
+   Check(blocked&&memory.Snapshot().Explicit.Count==1,"stale archive rejected");
+   rooms.Archive(chat,true);
+   rooms.DeleteArchived(chat,memory);
+   memory.SetEnabled(true);
+   var saved=new MemoryStore(Storage.Root).Snapshot();
+   Check(!saved.Explicit.Any()&&!saved.Seen.Contains(note.Id),"service cache cannot restore deleted explicit fact");
+  }
+  static void Deletion(){
+   win.Width=430;win.Height=550;win.UpdateLayout();
+   shell.Scenario("多間封存");win.UpdateLayout();
+   if(!Get<Border>("Sidebar").IsVisible)OpenDrawer();
+   var picker=Get<ComboBox>("Sessions");
+   var list=Get<ItemsControl>("RoomList");
+   var feedback=Get<TextBlock>("DrawerFeedback");
+   var store=new DesktopSessions();
+   var memory=new MemoryStore(Storage.Root);
+   foreach(var r in store.Rows(false)){
+    bool denied=false;
+    try{store.DeleteArchived(r.Chat,memory);}catch(InvalidOperationException){denied=true;}
+    Check(denied,"store rejects "+r.Caption);
+    Open(list.Items.Cast<DesktopSessions.Row>().Single(x=>x.Chat.Id==r.Chat.Id));
+    Check(!Get<MenuItem>("DeleteRoom").IsVisible,"no delete for active or main");
+    KeyPress(Get<ContextMenu>("RoomMenu"),Key.Escape);
+   }
+   picker.SelectedIndex=1;
+   var selected=(Conversation)picker.SelectedValue;
+   Get<TextBox>("Input").Text="保留草稿";
+   Click("RestoreRoom");
+   var row=list.Items.Cast<DesktopSessions.Row>().Single(r=>r.ShortId=="00000001");
+   var entry=Row(row,0);
+   entry.BringIntoView();entry.Focus();KeyPress(entry,Key.Apps);
+   var menu=Get<ContextMenu>("RoomMenu");
+   Check(menu.IsOpen&&Get<MenuItem>("DeleteRoom").Focus(),"keyboard reaches archive delete");
+   KeyPress(menu,Key.Escape);
+   string id=row.Chat.Id;
+   string path=Path.Combine(Storage.Root,"Chats",id+".json");
+   var db=DesktopRecall.Open();
+   var room=Guid.Parse(id);
+   var other=Guid.Parse(selected.Id);
+   db.ExtractDesktop(row.Chat);db.ExtractDesktop(selected);
+   db.Append(room,RoomSource.DesktopUser,"合成測試訊息",false);
+   db.GenerateSummary(room,1,1,_=>"合成測試摘要");
+   var promoted=db.WriteNote(room,"交通",RecallKind.Preference,"我偏好搭火車");
+   db.DecideRecall(db.PromoteRecall(promoted.Version).Version,true);
+   db.WriteNote(room,"茶飲",RecallKind.Preference,"我偏好紅茶");
+   db.WriteNote(room,"茶飲",RecallKind.Preference,"我偏好綠茶");
+   db.WriteNote(Guid.Empty,"水果",RecallKind.Preference,"我偏好香蕉");
+   var origin=db.WriteNote(other,"音樂",RecallKind.Preference,"我偏好古典樂");
+   db.EditActive(origin.Version,"我偏好爵士樂");
+   Storage.Save(row.Chat);
+   var legacy=new MemoryDocument();
+   foreach(string key in new[]{id,selected.Id,Guid.Empty.ToString("N")}){
+    legacy.Facts.Add(new MemoryFact{Key="language",Text="偏好繁體中文",ConversationId=key});
+    legacy.Pending.Add(new MemoryJob{ConversationId=key,Text="合成"});
+   }
+   Storage.Write(Path.Combine(Storage.Root,"auto-memory.json"),legacy);
+   Decide(row,false);
+   Check(list.Items.Count==3&&File.Exists(path)&&shell.HasSavedDraft(id),"cancel keeps archive and draft");
+   var snapshot=Directory.GetFiles(Storage.Root,"*",SearchOption.AllDirectories).ToDictionary(p=>p,p=>SecureFiles.HashFile(p));
+   using(File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read))Decide(row,true);
+   Check(feedback.Text.Contains("刪除失敗")&&list.Items.Contains(row)&&shell.HasSavedDraft(id),"late failure keeps retry target");
+   Check(snapshot.All(p=>File.Exists(p.Key)&&SecureFiles.HashFile(p.Key)==p.Value),"rollback restores all original bytes");
+   Decide(row,true);
+   shell.Simulate("就緒");
+   Check(feedback.Text.Contains(row.Title)&&feedback.Text.Contains(row.ShortId)&&feedback.Text.Contains("已刪除"),"persistent feedback");
+   Check(list.Items.Count==2&&!list.Items.Contains(row)&&picker.SelectedValue==selected&&Get<TextBox>("Input").Text=="保留草稿","live list and current room");
+   Check(!shell.HasSavedDraft(id)&&!File.Exists(path)&&!File.Exists(path+".bak")&&new DesktopSessions().Chats.All(c=>c.Id!=id),"no room draft messages or chat backup after restart");
+   Check(!Directory.GetFiles(DesktopRecall.DirectoryPath,id+".*").Any()&&db.ListRooms(false).All(x=>x.Id!=room),"removed summary segments and registration");
+   var history=db.DesktopHistory();
+   Check(history.All(r=>r.Room!=room)&&history.Count(r=>r.Scope==ContextScope.DesktopShared&&r.State==RecallState.Confirmed)==2,"removed local history and kept promoted and main shared");
+   var active=history.Single(r=>r.Room==other&&r.State==RecallState.Confirmed);
+   Check(active.Text=="我偏好爵士樂"&&history[active.Parent-1].Text=="我偏好古典樂"&&active.Replaces==active.Parent,"other room version links valid");
+   var after=new MemoryStore(Storage.Root).Snapshot();
+   Check(after.Facts.Count==2&&after.Pending.Count==2&&after.Facts.All(f=>f.ConversationId!=id),"legacy room scoped cleanup");
+   for(int i=0;i<2;i++)
+    Decide(list.Items.Cast<DesktopSessions.Row>().First(),true);
+   Check(!Get<Button>("RestoreRoom").IsEnabled&&feedback.Text.Contains("封存室已空")&&list.Items.Count==picker.Items.Count,"last archive returns to chat list");
   }
   static void Smoke(){
    var picker=Get<ComboBox>("Sessions");
@@ -380,7 +526,7 @@ namespace WhaleDesk {
      var controls=Panel();
      Check(controls.IsVisible&&controls.Title.Contains("02b 左側欄修訂版 · 隔離預覽"),"scenario controls open");
      var buttons=((StackPanel)controls.Content).Children.OfType<WrapPanel>().SelectMany(p=>p.Children.OfType<Button>()).ToArray();
-     Check(buttons.Length==14,"all scenario buttons");
+     Check(buttons.Length==18,"all scenario buttons");
      buttons.Single(b=>(string)b.Content=="離線").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
      Check(Get<TextBlock>("ConnectionText").Text.Contains("離線"),"scenario control wired");
      shell.Simulate("就緒");
@@ -389,7 +535,7 @@ namespace WhaleDesk {
       win.UpdateLayout();
       Check(win.ActualWidth==(size=="寬版"?940:size=="最小"?430:490)&&win.ActualHeight==(size=="最小"?550:700),"scenario size "+size);
      }
-     Smoke();win.Close();Check(!win.IsVisible&&!controls.IsVisible,"closed");
+     Smoke();Deletion();PreviewDeletion(buttons);win.Close();Check(!win.IsVisible&&!controls.IsVisible,"closed");
      Console.WriteLine("PASS_COUNT="+count);
     }
     return 0;
