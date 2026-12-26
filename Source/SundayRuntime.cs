@@ -98,9 +98,24 @@ namespace WhaleDesk {
      if(!run.ModelComplete||reply.Finish!="tool_calls"||reply.Calls.Count!=1)throw new IOException("模型尚未完成單一步驟的規劃，本次步驟沒有執行。");
      if(run.Steps>=3){reset();state("incomplete","已達本次三步上限；尚未完成，請縮小要求後再試。",null);run.Incomplete=true;break;}
      var call=reply.Calls[0];if(!IsOffered(offered,call.Name))throw new IOException("模型選了本次未提供的工具，未執行。");
-     if(call.Name=="check_launch")run.ContinuesRunId=LaunchFlow.Bound(conversation).RuntimeTaskId;
      token.ThrowIfCancellationRequested();reset();state("executing",call.Name=="search_files"?"正在搜尋檔名":"正在執行模型選擇的工具",call.Name);
      var outcome=await tools.Execute(call,conversation,user,pending,token);if(outcome==null)throw new IOException("工具沒有回傳可核對的結果。");run.Steps++;
+     if(call.Name=="check_launch"){
+      if(!outcome.Success){
+       // A status question must never become a launch. Retry only an explicit open request.
+       var intent=QuickCommand.Parse(user.Text);
+       bool openRequested=intent!=null&&intent.Name=="open_app"&&
+        !System.Text.RegularExpressions.Regex.IsMatch(user.Text,@"[嗎呢沒][。！!\s]*$");
+       var openTool=openRequested?offered.FirstOrDefault(d=>ToolName(d)=="open_app"):null;
+       offered=openTool==null?null:new[]{openTool};
+       if(run.Steps>=3){state("incomplete","沒有可核對的啟動紀錄，本次未啟動程式。",null);break;}
+       state("planning","正在重新確認操作需求",null);
+       reply=await model.Continue(settings,conversation,call,outcome,offered,delta,token);run.ModelComplete=Complete(reply);token.ThrowIfCancellationRequested();
+       if(offered!=null&&reply.Calls.Count==0)throw new MissingActionCallException();
+       continue;
+      }
+      run.ContinuesRunId=LaunchFlow.Bound(conversation).RuntimeTaskId;
+     }
      // Persist the actual operation before any cancellable follow-up/model explanation.
      var saved=record(outcome);
      if(!String.IsNullOrEmpty(outcome.AutonomousTaskId)){state(outcome.AutonomousState??"needs_input",outcome.Text,null);break;}
@@ -146,7 +161,8 @@ namespace WhaleDesk {
   }
   static bool Complete(ModelReply reply){return reply!=null&&(reply.Finish=="stop"||reply.Finish=="tool_calls");}
   static bool RequiresExecution(string text){var intent=QuickCommand.Parse(text);return intent!=null&&new[]{"open_app","open_file","reveal_file"}.Contains(intent.Name);}
-  static bool IsOffered(object[] definitions,string name){return definitions!=null&&definitions.Any(d=>{var map=Storage.Json().Deserialize<Dictionary<string,object>>(Storage.Json().Serialize(d));return (string)((Dictionary<string,object>)map["function"])["name"]==name;});}
+  static bool IsOffered(object[] definitions,string name){return definitions!=null&&definitions.Any(d=>ToolName(d)==name);}
+  static string ToolName(object d){var map=Storage.Json().Deserialize<Dictionary<string,object>>(Storage.Json().Serialize(d));return (string)((Dictionary<string,object>)map["function"])["name"];}
   public static Message OutcomeMessage(ToolOutcome result,string runId){var m=new Message{Role="assistant",Source="tool",RuntimeTaskId=runId};CopyOutcome(m,result);return m;}
   static void CopyOutcome(Message message,ToolOutcome result){message.AutonomousTaskId=result.AutonomousTaskId;message.Text=result.Text;message.Help=result.Help;message.LaunchedAppId=result.LaunchedAppId;message.LaunchProcessId=result.LaunchProcessId;message.LaunchEvidence=result.LaunchEvidence;message.Files=result.Files;message.Apps=result.Apps;message.Knowledge=result.Knowledge;message.TaskId=result.TaskId;}
  }
