@@ -1,4 +1,5 @@
-﻿using System;using System.IO;using System.Linq;using System.Text;using System.Net;using System.Net.Http;using System.Net.WebSockets;using System.Threading;using System.Threading.Tasks;using System.Diagnostics;using System.Collections.Generic;using System.Runtime.InteropServices;
+﻿#define TRACE
+using System;using System.IO;using System.Linq;using System.Text;using System.Net;using System.Net.Http;using System.Net.WebSockets;using System.Threading;using System.Threading.Tasks;using System.Diagnostics;using System.Collections.Generic;using System.Runtime.InteropServices;
 namespace WhaleDesk {
  public class WebLink {public string Title{get;set;}public string Url{get;set;}public override string ToString(){return Title+"\n"+Url;}}
  public class WebPage {public string Url{get;set;}public string Title{get;set;}public string Text{get;set;}public List<WebLink> Links{get;set;}public DateTime Retrieved{get;set;}public byte[] Screenshot{get;set;}public string EvidenceHash{get;set;}}
@@ -17,9 +18,30 @@ namespace WhaleDesk {
  }
  public sealed class ResearchBrowser:IDisposable {
   ClientWebSocket socket;Process process;IntPtr job;string profile;int next;readonly SemaphoreSlim writer=new SemaphoreSlim(1,1);readonly object gate=new object();readonly Dictionary<int,TaskCompletionSource<object>> requests=new Dictionary<int,TaskCompletionSource<object>>();readonly CancellationTokenSource life=new CancellationTokenSource();bool disposed;bool googleScripts;string mainFrame="";int documentStatus;string networkError="";
-  public async Task Start(CancellationToken token){if(socket!=null)return;string edge=new[]{Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"Microsoft/Edge/Application/msedge.exe"),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Microsoft/Edge/Application/msedge.exe")}.FirstOrDefault(File.Exists);if(edge==null)throw new IOException("需要已安裝的 Microsoft Edge。");profile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Sunday/BrowserRuns",Guid.NewGuid().ToString("N"));SecureFiles.NoLinks(profile);Directory.CreateDirectory(profile);
-   string[] args={"--headless=new","--disable-gpu","--no-first-run","--disable-extensions","--disable-sync","--disable-background-networking","--remote-debugging-address=127.0.0.1","--remote-debugging-port=0","--user-data-dir="+profile,"--window-size=1200,800","about:blank"};process=Process.Start(new ProcessStartInfo(edge,String.Join(" ",args.Select(SecureFiles.Quote))){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden});job=CreateJobObject(IntPtr.Zero,null);var info=new JobInfo();info.Basic.Flags=0x2000;IntPtr mem=Marshal.AllocHGlobal(Marshal.SizeOf(info));try{Marshal.StructureToPtr(info,mem,false);if(job==IntPtr.Zero||!SetInformationJobObject(job,9,mem,(uint)Marshal.SizeOf(info))||!AssignProcessToJobObject(job,process.Handle))throw new IOException("無法建立獨立瀏覽器程序群組。");}catch{Dispose();throw;}finally{Marshal.FreeHGlobal(mem);}
-   try{string portfile=Path.Combine(profile,"DevToolsActivePort");for(int i=0;i<60&&!File.Exists(portfile);i++)await Task.Delay(100,token);if(!File.Exists(portfile))throw new IOException("Sunday 瀏覽器啟動逾時。");int port;if(!Int32.TryParse(File.ReadAllLines(portfile)[0],out port)||port<1024||port>65535)throw new IOException("瀏覽器連線埠無效。");object[] pages;using(var http=new HttpClient(new HttpClientHandler{UseProxy=false})){http.Timeout=TimeSpan.FromSeconds(5);pages=CodexJson.Array(SecureFiles.Json().DeserializeObject(await http.GetStringAsync("http://127.0.0.1:"+port+"/json/list")));}var page=pages.FirstOrDefault(x=>CodexJson.Text(x,"type")=="page"&&CodexJson.Text(x,"url")=="about:blank");if(page==null)throw new IOException("找不到 Sunday 的空白瀏覽頁。");var ws=new Uri(CodexJson.Text(page,"webSocketDebuggerUrl"));if(ws.Scheme!="ws"||ws.Host!="127.0.0.1"||ws.Port!=port)throw new IOException("瀏覽器端點不符。");socket=new ClientWebSocket();socket.Options.Proxy=null;await socket.ConnectAsync(ws,token);ConnectionWorker.Observe(Task.Run(()=>Pump()),"Browser pump");await Call("Page.enable",new{},token);await Call("Network.enable",new{},token);await Call("Network.setBypassServiceWorker",new{bypass=true},token);var frameTree=await Call("Page.getFrameTree",new{},token);mainFrame=CodexJson.Text(CodexJson.Get(CodexJson.Get(frameTree,"frameTree"),"frame"),"id");await Call("Emulation.setScriptExecutionDisabled",new{value=true},token);await Call("Page.setDownloadBehavior",new{behavior="deny"},token);await Call("Fetch.enable",new{patterns=new[]{new{urlPattern="*",requestStage="Request"}}},token);
+  bool jobAssigned;
+  readonly string profileRoot;
+  readonly TaskCompletionSource<bool> cleanup=new TaskCompletionSource<bool>();
+  public Task<bool> Cleanup {get{return cleanup.Task;}}
+  public ResearchBrowser():this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Sunday/BrowserRuns")){}
+  internal ResearchBrowser(string root){profileRoot=Path.GetFullPath(root);}
+  public async Task Start(CancellationToken token){
+   try{
+    lock(gate){
+     if(disposed)throw new ObjectDisposedException("ResearchBrowser");
+     if(socket!=null)return;
+     string edge=new[]{Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),"Microsoft/Edge/Application/msedge.exe"),Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Microsoft/Edge/Application/msedge.exe")}.FirstOrDefault(File.Exists);if(edge==null)throw new IOException("需要已安裝的 Microsoft Edge。");
+     profile=SecureFiles.Inside(profileRoot,Guid.NewGuid().ToString("N"));
+     Directory.CreateDirectory(profile);
+     string[] args={"--headless=new","--disable-gpu","--no-first-run","--disable-extensions","--disable-sync","--disable-background-networking","--remote-debugging-address=127.0.0.1","--remote-debugging-port=0","--user-data-dir="+profile,"--window-size=1200,800","about:blank"};
+     process=Process.Start(new ProcessStartInfo(edge,String.Join(" ",args.Select(SecureFiles.Quote))){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden});
+     job=CreateJobObject(IntPtr.Zero,null);var info=new JobInfo();info.Basic.Flags=0x2000;IntPtr mem=Marshal.AllocHGlobal(Marshal.SizeOf(info));
+     try{
+      Marshal.StructureToPtr(info,mem,false);
+      if(job==IntPtr.Zero||!SetInformationJobObject(job,9,mem,(uint)Marshal.SizeOf(info))||!AssignProcessToJobObject(job,process.Handle))throw new IOException("無法建立獨立瀏覽器程序群組。");
+      jobAssigned=true;
+     }finally{Marshal.FreeHGlobal(mem);}
+    }
+   string portfile=Path.Combine(profile,"DevToolsActivePort");for(int i=0;i<60&&!File.Exists(portfile);i++)await Task.Delay(100,token);if(!File.Exists(portfile))throw new IOException("Sunday 瀏覽器啟動逾時。");int port;if(!Int32.TryParse(File.ReadAllLines(portfile)[0],out port)||port<1024||port>65535)throw new IOException("瀏覽器連線埠無效。");object[] pages;using(var http=new HttpClient(new HttpClientHandler{UseProxy=false})){http.Timeout=TimeSpan.FromSeconds(5);pages=CodexJson.Array(SecureFiles.Json().DeserializeObject(await http.GetStringAsync("http://127.0.0.1:"+port+"/json/list")));}var page=pages.FirstOrDefault(x=>CodexJson.Text(x,"type")=="page"&&CodexJson.Text(x,"url")=="about:blank");if(page==null)throw new IOException("找不到 Sunday 的空白瀏覽頁。");var ws=new Uri(CodexJson.Text(page,"webSocketDebuggerUrl"));if(ws.Scheme!="ws"||ws.Host!="127.0.0.1"||ws.Port!=port)throw new IOException("瀏覽器端點不符。");socket=new ClientWebSocket();socket.Options.Proxy=null;await socket.ConnectAsync(ws,token);ConnectionWorker.Observe(Task.Run(()=>Pump()),"Browser pump");await Call("Page.enable",new{},token);await Call("Network.enable",new{},token);await Call("Network.setBypassServiceWorker",new{bypass=true},token);var frameTree=await Call("Page.getFrameTree",new{},token);mainFrame=CodexJson.Text(CodexJson.Get(CodexJson.Get(frameTree,"frameTree"),"frame"),"id");await Call("Emulation.setScriptExecutionDisabled",new{value=true},token);await Call("Page.setDownloadBehavior",new{behavior="deny"},token);await Call("Fetch.enable",new{patterns=new[]{new{urlPattern="*",requestStage="Request"}}},token);
    }catch{Dispose();throw;}
   }
   async Task Send(object data,CancellationToken token){byte[] bytes=Encoding.UTF8.GetBytes(SecureFiles.Json().Serialize(data));await writer.WaitAsync(token);try{await socket.SendAsync(new ArraySegment<byte>(bytes),WebSocketMessageType.Text,true,token);}finally{writer.Release();}}
@@ -44,8 +66,82 @@ namespace WhaleDesk {
   public async Task<WebPage> Read(CancellationToken token){var obj=await Eval(PageExtractionScript,token);if(CodexJson.Get(obj,"Blocked") is bool&&(bool)CodexJson.Get(obj,"Blocked"))throw new IOException("Google 要求人工驗證或暫時限制搜尋，已停止，沒有繞過驗證。可稍後重試或直接閱讀已知公開網址。");var page=SecureFiles.Json().Deserialize<WebPage>(SecureFiles.Json().Serialize(obj));PublicWeb.Url(page.Url);page.Links=(page.Links??new List<WebLink>()).Where(x=>{try{x.Url=PublicWeb.Unwrap(x.Url);PublicWeb.Url(x.Url);return !PublicWeb.IsGoogleSearch(page.Url)||PublicWeb.SearchSource(x.Url);}catch{return false;}}).GroupBy(x=>x.Url).Select(x=>x.First()).Take(30).ToList();page.Retrieved=DateTime.UtcNow;page.EvidenceHash=SecureFiles.HashText(page.Url+"\n"+page.Text);page.Screenshot=Convert.FromBase64String(CodexJson.Text(await Call("Page.captureScreenshot",new{format="png",captureBeyondViewport=false},token),"data"));if(page.Screenshot.Length>8*1024*1024)throw new IOException("網頁預覽圖過大。");SecureFiles.Save(SecureFiles.Area("Data/WebResearch/"+page.EvidenceHash+".json"),new{page.Url,page.Title,page.Text,page.Retrieved,page.EvidenceHash,page.Links});return page;}
   public async Task<WebPage> Search(string query,Func<ActionReview,CancellationToken,Task<bool>> reviewer,CancellationToken token){var p=await Open(PublicWeb.SearchUrl(query),reviewer,token);PublicWeb.CheckSearch(p,query);return p;}
   public async Task<WebPage> Scroll(bool down,CancellationToken token){SafetyPolicy.Demand("read",ActionOrigin.UserInterface);await Eval(down?"window.scrollBy(0,650)":"window.scrollBy(0,-650)",token);return await Read(token);}
-  public void Dispose(){if(disposed)return;disposed=true;life.Cancel();try{if(socket!=null)socket.Abort();}catch{}try{if(job!=IntPtr.Zero){CloseHandle(job);job=IntPtr.Zero;}if(process!=null&&!process.HasExited)process.Kill();}catch{}lock(gate)foreach(var r in requests.Values)r.TrySetCanceled();Task.Run(()=>ClearProfile());}
-  void ClearProfile(){try{if(process!=null){if(!process.HasExited&&!process.WaitForExit(5000))return;process.Dispose();}if(String.IsNullOrEmpty(profile))return;string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Sunday/BrowserRuns"),id=Path.GetFileName(profile);Guid parsed;if(!Guid.TryParseExact(id,"N",out parsed)||!String.Equals(Path.GetFullPath(profile),SecureFiles.Inside(root,id),StringComparison.OrdinalIgnoreCase))return;SecureFiles.DeleteTree(root,id);}catch{}}
+  static void Warn(string reason){
+   try{Trace.TraceWarning("Browser cleanup: {0}",reason);}catch(Exception){}
+  }
+  public void Dispose(){
+   lock(gate){if(disposed)return;disposed=true;}
+   try{life.Cancel();}catch(Exception e){Warn(e.GetType().Name);}
+   try{if(socket!=null)socket.Abort();}catch(Exception e){Warn(e.GetType().Name);}
+   // Keep cleanup alive through normal application exit without blocking the UI.
+   try{new Thread(FinishCleanup){Name="Browser cleanup",IsBackground=false}.Start();}
+   catch(Exception e){Warn(e.GetType().Name);FinishCleanup();}
+   lock(gate)foreach(var r in requests.Values.ToArray())r.TrySetCanceled();
+  }
+  void FinishCleanup(){
+   bool ok=false;
+   try{if(StopBrowser())ok=ClearProfile();}
+   catch(Exception e){Warn(e.GetType().Name);}
+   cleanup.TrySetResult(ok);
+  }
+  bool StopBrowser(){
+   bool stopped=false,closed=true;
+   using(process){
+    try{
+     bool terminating=jobAssigned&&TerminateJobObject(job,1);
+     if(jobAssigned&&!terminating)Warn("job termination failed");
+     if(process!=null){
+      if(!terminating&&!process.HasExited)process.Kill();
+      if(!process.WaitForExit(5000)){Warn("process timeout");return false;}
+     }
+     stopped=!jobAssigned||WaitForJob();
+    }finally{
+     if(job!=IntPtr.Zero&&!CloseHandle(job)){Warn("job close failed");closed=false;}
+    }
+   }
+   return stopped&&closed;
+  }
+  bool WaitForJob(){
+   var timer=Stopwatch.StartNew();
+   while(timer.ElapsedMilliseconds<5000){
+    Accounting info;
+    if(!QueryInformationJobObject(job,1,out info,(uint)Marshal.SizeOf(typeof(Accounting)),IntPtr.Zero)){
+     Warn("job query failed");return false;
+    }
+    if(info.ActiveProcesses==0)return true;
+    Thread.Sleep(50);
+   }
+   Warn("job timeout");return false;
+  }
+  bool ClearProfile(){
+   if(String.IsNullOrEmpty(profile))return true;
+   string id=Path.GetFileName(profile);Guid parsed;
+   if(!Guid.TryParseExact(id,"N",out parsed)||!String.Equals(Path.GetFullPath(profile),SecureFiles.Inside(profileRoot,id),StringComparison.OrdinalIgnoreCase)){
+    Warn("invalid profile path");return false;
+   }
+   const int attempts=6;
+   for(int i=1;i<=attempts;i++){
+    try{
+     SecureFiles.DeleteTree(profileRoot,id);
+     // Exists also returns false on access errors. Only accept confirmed absence.
+     try{File.GetAttributes(profile);}
+     catch(FileNotFoundException){return true;}
+     catch(DirectoryNotFoundException){return true;}
+     throw new IOException();
+    }catch(Exception e){
+     Warn("delete "+i+"/"+attempts+" "+e.GetType().Name);
+     if(i==attempts||!(e is IOException||e is UnauthorizedAccessException))return false;
+     Thread.Sleep(50<<(i-1));
+    }
+   }
+   return false;
+  }
+  [StructLayout(LayoutKind.Sequential)]struct Accounting{
+   public long User,Kernel,PeriodUser,PeriodKernel;
+   public uint PageFaults,TotalProcesses,ActiveProcesses,TerminatedProcesses;
+  }
+  [DllImport("kernel32.dll")]static extern bool TerminateJobObject(IntPtr job,uint code);
+  [DllImport("kernel32.dll")]static extern bool QueryInformationJobObject(IntPtr job,int kind,out Accounting info,uint size,IntPtr length);
   [StructLayout(LayoutKind.Sequential)]struct Basic{public long A,B;public uint Flags;public UIntPtr C,D;public uint E;public UIntPtr F;public uint G,H;}
   [StructLayout(LayoutKind.Sequential)]struct JobInfo{public Basic Basic;public ulong A,B,C,D,E,F;public UIntPtr G,H,I,J;}
   [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]static extern IntPtr CreateJobObject(IntPtr a,string b);[DllImport("kernel32.dll")]static extern bool SetInformationJobObject(IntPtr a,int b,IntPtr c,uint d);[DllImport("kernel32.dll")]static extern bool AssignProcessToJobObject(IntPtr a,IntPtr b);[DllImport("kernel32.dll")]static extern bool CloseHandle(IntPtr a);
