@@ -115,15 +115,18 @@ namespace WhaleDesk {
   readonly LocalTools tools;readonly Settings settings;DispatcherTimer timer;bool busy,active;PerformanceCounter cpu;List<PerformanceCounter> gpu=new List<PerformanceCounter>();List<PerformanceCounter> vram=new List<PerformanceCounter>();int sample;
   TextBlock cpuText,ramText,gpuText,diskText,details;ProgressBar cpuBar,ramBar,gpuBar,diskBar;Polyline history;Queue<double> points=new Queue<double>();
   readonly CounterLifetime lifetime;
-  public SystemMonitor(LocalTools t,Settings s){tools=t;settings=s;lifetime=new CounterLifetime(ReleaseCounters);var root=new StackPanel();Content=root;
+  public SystemMonitor(LocalTools t,Settings s){tools=t;settings=s;lifetime=new CounterLifetime(ReleaseCounters);var host=new DockPanel();Content=host;
+   var page=new ToolPage(host,"系統監控");
+   var root=page.Section("資源使用量");
    var grid=new Grid();grid.ColumnDefinitions.Add(new ColumnDefinition());grid.ColumnDefinitions.Add(new ColumnDefinition());grid.RowDefinitions.Add(new RowDefinition());grid.RowDefinitions.Add(new RowDefinition());root.Children.Add(grid);
    AddCard(grid,0,0,"CPU",out cpuText,out cpuBar);AddCard(grid,0,1,"記憶體 RAM",out ramText,out ramBar);AddCard(grid,1,0,"GPU",out gpuText,out gpuBar);AddCard(grid,1,1,"系統磁碟",out diskText,out diskBar);
-   root.Children.Add(new TextBlock{Text="CPU 使用率 · 最近約 60 秒",Foreground=Brushes.Wheat,Margin=new Thickness(6,14,0,6)});
-   var graph=new Canvas{Height=60,Background=new SolidColorBrush(Color.FromRgb(29,32,53)),Margin=new Thickness(6)};history=new Polyline{Stroke=Brushes.PaleGoldenrod,StrokeThickness=2};graph.Children.Add(history);root.Children.Add(graph);
-   details=new TextBlock{Text="正在讀取系統狀態…",TextWrapping=TextWrapping.Wrap,Foreground=Brushes.LightGray,FontSize=12,Margin=new Thickness(6,8,6,0),LineHeight=20};root.Children.Add(details);
+   root=page.Section("CPU 使用率 · 最近約 60 秒");
+   var graph=new Canvas{Height=60,Margin=new Thickness(6)};history=new Polyline{StrokeThickness=2};graph.SetResourceReference(Panel.BackgroundProperty,"Canvas");history.SetResourceReference(Polyline.StrokeProperty,"Accent");graph.Width=528;graph.Children.Add(history);
+   root.Children.Add(new Viewbox{Child=graph,Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,MaxHeight=60});
+   details=new TextBlock{Text="正在讀取系統狀態…",TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new Thickness(6,8,6,0),LineHeight=20};details.SetResourceReference(StyleProperty,"Feedback");root.Children.Add(details);
    timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};timer.Tick+=async(a,b)=>await Update();Loaded+=async(a,b)=>{if(lifetime.Closed)return;active=true;timer.Start();await Update();};Unloaded+=(a,b)=>{active=false;timer.Stop();};
   }
-  void AddCard(Grid grid,int r,int c,string title,out TextBlock value,out ProgressBar bar){var p=new StackPanel();p.Children.Add(new TextBlock{Text=title,Foreground=Brushes.Wheat,FontSize=12});value=new TextBlock{Text="採樣中…",Foreground=Brushes.White,FontSize=18,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,10)};p.Children.Add(value);bar=new ProgressBar{Minimum=0,Maximum=100,Height=5,Foreground=Brushes.PaleGoldenrod,Background=new SolidColorBrush(Color.FromRgb(58,57,78))};p.Children.Add(bar);var b=new Border{Child=p,Background=new SolidColorBrush(Color.FromRgb(35,39,63)),CornerRadius=new CornerRadius(12),Padding=new Thickness(14),Margin=new Thickness(6)};Grid.SetRow(b,r);Grid.SetColumn(b,c);grid.Children.Add(b);}
+  void AddCard(Grid grid,int r,int c,string title,out TextBlock value,out ProgressBar bar){var p=new StackPanel();NightPage.Label(p,title,"Accent");value=new TextBlock{Text="採樣中…",FontSize=18,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,10)};p.Children.Add(value);bar=new ProgressBar{Minimum=0,Maximum=100,Height=5};bar.SetResourceReference(ForegroundProperty,"Accent");bar.SetResourceReference(BackgroundProperty,"Divider");p.Children.Add(bar);var b=new Border{Child=p,CornerRadius=new CornerRadius(12),Padding=new Thickness(14),Margin=new Thickness(6)};b.SetResourceReference(Border.BackgroundProperty,"Canvas");Grid.SetRow(b,r);Grid.SetColumn(b,c);grid.Children.Add(b);}
   bool cpuPrimed;
   void Counters(){
    if(sample%15!=0)return;

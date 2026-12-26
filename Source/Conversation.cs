@@ -363,49 +363,89 @@ namespace WhaleDesk {
  using System.Windows;
  using System.Windows.Controls;
  using System.Windows.Media;
- internal sealed class ConversationPanel:StackPanel {
-  static CheckBox Option(string label,bool value){
-   return new CheckBox{Content=label,IsChecked=value,Foreground=Brushes.White,FontSize=15,Margin=new Thickness(0,5,0,5)};
+ // View of already-loaded counters only. Never open history or trigger a check from the UI.
+ internal sealed partial class DesktopConversation {
+  internal string PauseLabel(DateTimeOffset now,out bool paused){
+   lock(sync){
+    paused=history!=null&&history.Paused;
+    if(history==null)return "尚未載入冷卻紀錄";
+    return (paused?"已自動暫停":"未暫停")+" · "+
+     (history.Until>now.UtcTicks&&history.Until<=DateTime.MaxValue.Ticks?
+      "冷卻至 "+new DateTimeOffset(history.Until,TimeSpan.Zero).ToOffset(now.Offset).ToString("MM/dd HH:mm"):"無拒絕或到期冷卻");
+   }
   }
+ }
+ internal static class NotificationView {
+  internal const string PrivateReview="待審 1 則 · 請開啟記憶 → 發言審核";
+  internal const string DesktopReview="待審 1 則 · 請開啟記憶 → 主動搭話";
+  internal static TextBlock Status(Panel parent){
+   var text=NightPage.Label(parent,"","Ink","Feedback");
+   text.SetResourceReference(FrameworkElement.FocusVisualStyleProperty,"Ring");
+   return text;
+  }
+ }
+ internal sealed class ConversationPanel:StackPanel {
   internal ConversationPanel(DesktopConversation c){
-   Margin=new Thickness(18);
-   Children.Add(SpeechReviewPanel.Line("主動搭話  /  逐則批准",22));
-   Children.Add(SpeechReviewPanel.Line("桌面暫時顯示。Discord 只用固定任務完成狀態，另至「發言審核」啟用及批准。",14));
-   var clock=Option("啟用生物鐘",c.Clock.Last.Enabled);
-   var master=Option("啟用主動搭話",c.Enabled);
-   var desktop=Option("允許桌面搭話",c.Desktop);
-   var greeting=Option("六小時未互動時提出桌面問候（每日最多一次）",c.Greeting);
-   var diary=Option("允許主動提及最近七天已確認日記",c.Diary);
-   var tasks=Option("允許本機任務完成後提出協助（不含任務正文）",c.Tasks);
-   var dm=Option("任務後續改用 Discord 私訊（不含日記，須另開發言權限）",c.DiscordTasks);
+   NightPage.Theme(this);
+   var main=JournalLayout.Card(this,"主動搭話");
+   var info=NotificationView.Status(main);
+   var clock=InteractionPage.Option(main,"啟用生物鐘",c.Clock.Last.Enabled);
+   var master=InteractionPage.Option(main,"啟用主動搭話",c.Enabled);
+   var channels=JournalLayout.Card(this,"通道");
+   var desktop=InteractionPage.Option(channels,"桌面暫時顯示",c.Desktop);
+   var dm=InteractionPage.Option(channels,"任務後續改用 Discord 私訊",c.DiscordTasks);
+   if(c.Remote!=null){
+    channels.Children.Add(SpeechReviewPanel.ConnectionLine(c.Remote));
+    NightPage.Label(channels,"私訊僅用固定任務完成狀態，不含日記或任務正文。請到「發言審核」另行授權並批准。");
+   }
+   var sources=JournalLayout.Card(this,"觸發來源");
+   var greeting=InteractionPage.Option(sources,"桌面問候 · 六小時未互動，每日最多一次",c.Greeting);
+   var diary=InteractionPage.Option(sources,"桌面提及 · 最近七天已確認日記",c.Diary);
+   var tasks=InteractionPage.Option(sources,"本機任務完成後提出協助",c.Tasks);
+   NightPage.Label(sources,"問候須開啟桌面。私訊須開啟任務後續。變更設定會撤銷目前候選。");
    dm.Visibility=c.Remote==null?Visibility.Collapsed:Visibility.Visible;
-   Children.Add(clock);
    clock.Click+=(s,e)=>c.Clock.SetEnabled(clock.IsChecked==true);
    foreach(var b in new[]{master,desktop,greeting,diary,tasks,dm}){
-    Children.Add(b);
     b.Click+=(s,e)=>c.Configure(master.IsChecked==true,desktop.IsChecked==true,diary.IsChecked==true,tasks.IsChecked==true,dm.IsChecked==true,greeting.IsChecked==true);
    }
-   var info=SpeechReviewPanel.Line("",14);
-   if(c.Remote!=null)Children.Add(SpeechReviewPanel.ConnectionLine(c.Remote));
-   Children.Add(info);
-   Children.Add(SpeechReviewPanel.ButtonFor("手動解除連續拒絕暫停（保留間隔）",c.Resume));
+   var timing=JournalLayout.Card(this,"冷卻與暫停");
+   var hold=NightPage.Label(timing,"","Ink","Feedback");
+   NightPage.Label(timing,"拒絕後冷卻 3 小時，24 小時內第 2 次改為 24 小時。7 天內累積 3 次拒絕會暫停，批准會清除拒絕紀錄。解除暫停仍保留間隔。");
+   var resume=JournalLayout.Command(timing,"手動解除連續拒絕暫停",c.Resume);
+   var budget=InteractionPage.Budget(this);
    Children.Add(new SpeechReviewPanel(c.Gate,c.Session));
-   var message=SpeechReviewPanel.Line("",20,"#95EBD9");
-   Children.Add(message);
-   var hide=SpeechReviewPanel.ButtonFor("關閉暫時訊息",()=>{message.Text="";c.Gate.Displayed=null;});
-   Children.Add(hide);
+   var display=ToolPage.Card(this);
+   NightPage.Label(display,"桌面暫顯 · 僅限本機","Accent","Section");
+   var message=NotificationView.Status(display);message.FontSize=18;
+   NightPage.Label(display,"兩分鐘後自動清除。");
+   var hide=NightPage.Button(display,"關閉暫時訊息");
+   var frame=(Border)display.Parent;frame.Visibility=Visibility.Collapsed;
    var expiry=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMinutes(2)};
-   Action clear=()=>{expiry.Stop();message.Text="";c.Gate.Displayed=null;hide.Visibility=Visibility.Collapsed;};
+   Action clear=()=>{expiry.Stop();message.Text="";c.Gate.Displayed=null;frame.Visibility=Visibility.Collapsed;};
+   hide.Click+=delegate{clear();};
+   bool writable=false;
    expiry.Tick+=(s,e)=>clear();
    Action refresh=()=>{
     var p=c.Clock.Last;
     clock.IsChecked=p.Enabled;master.IsChecked=c.Enabled;
     dm.IsChecked=c.DiscordTasks;
-    info.Text=c.Status+"\n生成 "+p.Attempts+"/8   呈交 "+p.DesktopReviews+"/4   Discord 核銷 "+p.DiscordClaims+"/3   推論 "+p.Seconds+"/180 秒";
+    desktop.IsChecked=c.Desktop;tasks.IsChecked=c.Tasks;greeting.IsChecked=c.Greeting;diary.IsChecked=c.Diary;
+    clock.IsEnabled=writable&&!p.Reason.Contains("無法安全讀寫")&&!SafetyPolicy.StopToken.IsCancellationRequested;
+    master.IsEnabled=clock.IsEnabled&&p.Enabled;
+    desktop.IsEnabled=tasks.IsEnabled=diary.IsEnabled=clock.IsEnabled;
+    greeting.IsEnabled=clock.IsEnabled&&c.Enabled&&c.Desktop;
+    dm.IsEnabled=clock.IsEnabled&&c.Enabled&&c.Tasks;
+    info.Text=!writable?"唯讀或已停止 · 請先檢查權限。":!p.Enabled?"請先啟用生物鐘 · "+p.Reason:!c.Enabled?"主動搭話已關閉":c.Status;
+    var now=c.Now();
+    bool paused;
+    hold.Text=InteractionPage.Quiet(now)+"\n"+c.PauseLabel(now,out paused)+"\n"+InteractionPage.Phase(p)+
+     (p.Stage==ClockStage.Waiting&&p.Next.HasValue?"\n下次檢查 "+p.Next.Value.ToString("MM/dd HH:mm:ss"):"");
+    resume.IsEnabled=paused&&clock.IsEnabled&&!c.Status.Contains("無法安全讀寫");
+    budget(p,now);
     if(c.Gate.Displayed==null)clear();
-    else if(message.Text!=c.Gate.Displayed){message.Text=c.Gate.Displayed;hide.Visibility=Visibility.Visible;expiry.Start();}
+    else if(message.Text!=c.Gate.Displayed){message.Text=c.Gate.Displayed;frame.Visibility=Visibility.Visible;expiry.Start();}
    };
-   Loaded+=(s,e)=>{c.Changed+=refresh;refresh();};
+   Loaded+=(s,e)=>{writable=JournalLayout.CanWrite();c.Changed+=refresh;refresh();};
    Unloaded+=(s,e)=>{c.Changed-=refresh;clear();};
   }
  }

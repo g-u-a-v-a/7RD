@@ -144,20 +144,17 @@ namespace WhaleDesk {
    string name=KnownModel(model)??"（自訂或未設定，已隱藏）";
    return Versions()+"\nLM Studio  "+name+"\n載入狀態  "+Label(state);
   }
-  internal static void Show(Window owner,string summary,string local,DiagnosticHistory history){
-   var dialog=new Window{Owner=owner,Title="連線診斷",Width=550,Height=490,WindowStartupLocation=WindowStartupLocation.CenterOwner};
-   dialog.Content=Content(summary,local,Clipboard.SetText,history);
-   dialog.ShowDialog();
-  }
   internal static DockPanel Content(string summary,string local,Action<string> write,DiagnosticHistory history){
-   var panel=new DockPanel{Margin=new Thickness(18)};
+   var panel=new DockPanel{Margin=new Thickness(0,5,0,0)};
+   System.Windows.Documents.TextElement.SetFontSize(panel,14);
    var copy=new Button{Content="複製診斷文字",Padding=new Thickness(12,6,12,6),HorizontalAlignment=HorizontalAlignment.Left};
    DockPanel.SetDock(copy,Dock.Bottom);panel.Children.Add(copy);
-   var status=new TextBlock{Text="只複製上方摘要，略過路徑和自訂模型名稱。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,10,0,10)};
+   var status=new TextBlock{Text="只複製摘要，略過路徑、自訂模型名稱與暫存紀錄。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,10,0,10)};
    DockPanel.SetDock(status,Dock.Bottom);panel.Children.Add(status);
-   var toggle=new CheckBox{IsChecked=history.Enabled,Content=new TextBlock{Text="暫存接下來的診斷時間與狀態（最多 5 筆，取消勾選或關閉設定即清空）",TextWrapping=TextWrapping.Wrap}};
+   var toggle=new CheckBox{IsChecked=history.Enabled};
+   ConnectionPage.Toggle(toggle,"暫存接下來的診斷時間與狀態（最多 5 筆，取消勾選或關閉設定即清空）");
    DockPanel.SetDock(toggle,Dock.Bottom);panel.Children.Add(toggle);
-   string text=summary+"\n\n僅供本機查看（不複製）\n"+local;
+   string text=local+"\n\n若無法讀取 CLI 資訊，請確認 Codex CLI 安裝位置與檔案權限。";
    var body=new TextBlock{TextWrapping=TextWrapping.Wrap,Text=text+history.Display(),Padding=new Thickness(10)};
    RoutedEventHandler update=(s,e)=>{history.Enable(toggle.IsChecked==true);body.Text=text+history.Display();};
    toggle.Checked+=update;toggle.Unchecked+=update;
@@ -167,6 +164,75 @@ namespace WhaleDesk {
     catch(Exception){status.Text="剪貼簿無法使用，請稍後再試。";}
    };
    return panel;
+  }
+ }
+
+ internal sealed class DiagnosticsWindow : ConnectionPage {
+  readonly SettingsServices services;
+  readonly DiagnosticHistory history;
+  readonly string endpoint,model;
+  readonly StackPanel report;
+  DockPanel details;
+  internal readonly TextBlock State,Advice,Summary;
+  internal readonly Button Retry;
+  bool checking,closed;
+  internal DiagnosticsWindow(SettingsServices api,string address,string selected,DiagnosticHistory session):base("連線診斷"){
+   services=api;endpoint=address;model=selected;history=session;
+   var probe=Card(LeftPane,"LM Studio · 模型載入狀態");
+   State=NightPage.Label(probe,"","Accent","Feedback");
+   Advice=NightPage.Label(probe,"","Ink");
+   NightPage.Label(probe,"只查詢目前輸入的模型，不載入、不儲存。","Muted","Section");
+   Summary=NightPage.Label(Card(LeftPane,"可複製的診斷摘要"),"等待查詢結果…","Ink");
+   report=Card(RightPane,"僅供本機查看 · 不複製");
+   var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};Footer.Children.Add(actions);
+   NightPage.Button(actions,"關閉").Click+=delegate{Close();};
+   Retry=NightPage.Button(actions,"重新檢查","Primary");
+   Retry.Click+=async delegate{await Refresh();};
+   Loaded+=async delegate{await Refresh();};
+   Closed+=delegate{closed=true;};
+  }
+  void Result(string title,string advice,string color="Warning"){
+   Feedback(State,title,color);Advice.Text=advice;
+  }
+  void Describe(LoadState state){
+   switch(state){
+    case LoadState.Loaded:
+     Result("模型就緒","已找到載入中的模型執行個體。可回設定儲存並確認對話連線。","Success");break;
+    case LoadState.Unloaded:
+     Result("模型未載入","模型已安裝。請回設定按「載入模型並連線」，或在 LM Studio 載入後重新檢查。");break;
+    case LoadState.Missing:
+     Result("找不到模型","清單沒有此識別名稱。請確認模型已安裝，並核對名稱。");break;
+    case LoadState.Unavailable:
+     Result("無法連線或取得清單","請確認 LM Studio 本機服務已啟動、位址與連接埠正確，並支援模型查詢。");break;
+    case LoadState.Timeout:
+     Result("檢查失敗 · 查詢逾時","本機服務未及時回應。請確認 LM Studio 正在執行，稍後重新檢查。");break;
+    default:
+     Result("檢查失敗 · 無法判定","無法辨識模型清單。請核對 LM Studio 版本與服務位址後重新檢查。");break;
+   }
+  }
+  internal async Task Refresh(){
+   if(checking||closed)return;
+   checking=true;Retry.IsEnabled=false;Summary.Text="等待查詢結果…";Reader.ScrollToTop();
+   Result("連線中","正在查詢本機模型與 CLI 檔案資訊…","Accent");
+   if(details!=null)report.Children.Remove(details);
+   try{
+    var probe=services.Probe(endpoint,model);
+    string local=await services.Report();
+    var state=await probe;
+    if(closed)return;
+    string summary=services.Summary(model,state);Summary.Text=summary;
+    history.Record(DateTime.Now,state);
+    details=ManualDiagnostics.Content(summary,"本次查詢模型  "+model+"\n"+local,services.Copy,history);
+    report.Children.Add(details);
+    if(SettingsError())Result("設定錯誤","請回設定填入有效的本機 HTTP 位址與模型識別名稱，再開啟診斷。","Danger");
+    else Describe(state);
+   }catch(Exception){
+    Summary.Text="本次未產生摘要。";Result("檢查失敗","未能完成診斷。請確認本機服務後重新檢查。","Danger");
+   }finally{checking=false;Retry.IsEnabled=true;}
+  }
+  bool SettingsError(){
+   try{LocalClient.Base(endpoint);return String.IsNullOrWhiteSpace(model);}
+   catch{return true;}
   }
  }
 }

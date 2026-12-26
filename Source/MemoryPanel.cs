@@ -9,50 +9,208 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace WhaleDesk {
+ internal static class JournalLayout {
+  internal static bool CanWrite(){
+   try{SafetyPolicy.Demand("write",ActionOrigin.UserInterface);return true;}
+   catch(Exception){return false;}
+  }
+  internal static Button Command(Panel panel,string title,Action action,string style=null){
+   var button=NightPage.Button(panel,title,style);
+   button.PreviewMouseLeftButtonDown+=(s,e)=>{if(e.ClickCount>1)e.Handled=true;};
+   button.PreviewKeyDown+=(s,e)=>{if(e.IsRepeat&&e.Key==System.Windows.Input.Key.Enter)e.Handled=true;};
+   button.Click+=delegate{if(button.IsEnabled)action();};
+   return button;
+  }
+  internal static StackPanel Card(Panel parent,string title){
+   var panel=new StackPanel();
+   var frame=new Border{Child=panel,Padding=new Thickness(12),Margin=new Thickness(5),CornerRadius=new CornerRadius(9)};
+   frame.SetResourceReference(Border.BackgroundProperty,"Surface");
+   parent.Children.Add(frame);
+   NightPage.Label(panel,title,"Accent","Section").FontSize=16;
+   return panel;
+  }
+  internal static ScrollViewer Scroll(UIElement child){
+   return new ScrollViewer{Content=child,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+  }
+  internal static void Check(CheckBox box){
+   box.Content=new TextBlock{Text=(string)box.Content,TextWrapping=TextWrapping.Wrap};
+   box.SetResourceReference(Control.ForegroundProperty,"Ink");
+   box.SetResourceReference(FrameworkElement.FocusVisualStyleProperty,"Ring");
+  }
+  internal static TextBox Field(string name,int height,int limit=0){
+   var box=new TextBox{AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,Height=height,MaxLength=limit,
+    Padding=new Thickness(6),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,IsReadOnly=limit==0};
+   System.Windows.Automation.AutomationProperties.SetName(box,name);
+   return box;
+  }
+ }
+
  public class MemoryPanel:DockPanel {
-  readonly AutoMemoryService service;readonly Window owner;ListBox list;TextBox edit,source;TextBlock status;CheckBox enabled;DispatcherTimer timer;string signature="";
+  readonly ResourceDictionary styles=new ResourceDictionary();
+  readonly AutoMemoryService service;
+  readonly Window owner;
+  readonly ListBox list=new ListBox{MaxHeight=240,BorderThickness=new Thickness(0)};
+  readonly TextBox edit=JournalLayout.Field("所選記憶",86,180),source=JournalLayout.Field("來源原句",78);
+  readonly TextBlock status,result,empty;
+  readonly CheckBox enabled,suppress;
+  readonly Button save,delete;
+  readonly bool writable;
+  string signature;
+  bool busy;
   public MemoryPanel(Window parent,AutoMemoryService memory):this(parent,memory,null){}
   public MemoryPanel(Window parent,AutoMemoryService memory,Settings settings):this(parent,memory,settings,null){}
-  internal MemoryPanel(Window parent,AutoMemoryService memory,Settings settings,DiarySchedule schedule){owner=parent;service=memory;
-   var intro=new TextBlock{Text="讓 Sunday 記得你",FontSize=21,FontWeight=FontWeights.Bold,Foreground=Brushes.White,Margin=new Thickness(0,0,0,8)};DockPanel.SetDock(intro,Dock.Top);Children.Add(intro);
-   var hint=Text("自動擷取已暫停。「記住：內容」存入舊背景。已匯入的版本請到聊天室「記憶」確認或撤銷。",0);DockPanel.SetDock(hint,Dock.Top);Children.Add(hint);
-   enabled=new CheckBox{Content="使用既有背景記憶並允許明確「記住」",Foreground=Brushes.White,Margin=new Thickness(0,10,0,8)};DockPanel.SetDock(enabled,Dock.Top);Children.Add(enabled);
-   enabled.Click+=(s,e)=>Run(()=>{service.Change(()=>service.Store.SetEnabled(enabled.IsChecked==true));Refresh(true);});
-   var suppress=new CheckBox{Content="聊天停止使用所有長期記憶（含筆記、操作經驗及別名背景）",IsChecked=service.Store.Snapshot().SuppressContext,Foreground=Brushes.White};
-   enabled.IsEnabled=suppress.IsChecked!=true;
+  internal MemoryPanel(Window parent,AutoMemoryService memory,Settings settings,DiarySchedule schedule,IDiarySummarizer model=null){
+   owner=parent;service=memory;
+   NightPage.Theme(this);
+   // Limit implicit control styles to these pages, leaving sibling tools unchanged.
+   foreach(var type in new[]{typeof(Button),typeof(TextBox),typeof(ListBoxItem)}){
+    styles[type]=Resources[type];Resources.Remove(type);
+   }
+   SetResourceReference(BackgroundProperty,"Canvas");
+   if(memory==null){NightPage.Label(this,"背景記憶服務無法使用，請稍後重新開啟工具。","Warning","Feedback");return;}
+   writable=service.Store.Warning.Length==0&&JournalLayout.CanWrite();
+   var controls=new StackPanel{Margin=new Thickness(6)};
+   DockPanel.SetDock(controls,Dock.Top);Children.Add(controls);
+   enabled=new CheckBox{Content="使用背景記憶並允許明確「記住」",Margin=new Thickness(0,2,0,5)};
+   suppress=new CheckBox{Content="聊天停用所有長期記憶（含筆記、操作經驗及別名背景）",IsEnabled=writable};
+   JournalLayout.Check(enabled);JournalLayout.Check(suppress);
+   controls.Children.Add(enabled);controls.Children.Add(suppress);
+   enabled.Click+=(s,e)=>Run(()=>{
+    try{service.Change(()=>service.Store.SetEnabled(enabled.IsChecked==true));}
+    finally{Refresh(false);}
+    result.Text="已更新背景記憶設定。";
+   });
    suppress.Click+=(s,e)=>Run(()=>{
     try{service.Change(()=>service.Store.SetSuppressed(suppress.IsChecked==true));}
-    finally{suppress.IsChecked=service.Store.Snapshot().SuppressContext;enabled.IsEnabled=suppress.IsChecked!=true;Refresh(true);}
+    finally{Refresh(false);}
+    result.Text="已更新長期記憶設定。";
    });
-   DockPanel.SetDock(suppress,Dock.Top);Children.Add(suppress);
-   status=Text("",0);status.FontSize=11;DockPanel.SetDock(status,Dock.Bottom);Children.Add(status);
-   var tabs=new TabControl{Background=new SolidColorBrush(Color.FromRgb(22,25,43))};Children.Add(tabs);var automatic=new DockPanel{Margin=new Thickness(10)};tabs.Items.Add(new TabItem{Header="背景記憶",Content=automatic});
-   var detail=new StackPanel{Margin=new Thickness(0,8,0,0)};DockPanel.SetDock(detail,Dock.Bottom);automatic.Children.Add(detail);
-   detail.Children.Add(Text("所選記憶（最多 180 字）",0));edit=new TextBox{AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,Height=55,MaxLength=180,Padding=new Thickness(6),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};detail.Children.Add(edit);
-   var bar=new WrapPanel{Margin=new Thickness(0,8,0,0)};detail.Children.Add(bar);
-   bar.Children.Add(Button("儲存修改",()=>{var f=list.SelectedItem as MemoryFact;if(f==null)return;service.Change(()=>service.Store.Edit(f.Key,edit.Text));Refresh(true);}));
-   bar.Children.Add(Button("刪除所選",()=>{var f=list.SelectedItem as MemoryFact;if(f==null)return;service.Change(()=>service.Store.Delete(f.Key));Refresh(true);}));
-   bar.Children.Add(Button("匯出記憶",Export));bar.Children.Add(Button("重新整理",()=>Refresh(true)));
-   source=new TextBox{Text="選擇一筆記憶可查看原句與時間。",IsReadOnly=true,TextWrapping=TextWrapping.Wrap,Height=60,Background=Brushes.Transparent,Foreground=Brushes.LightGray,BorderThickness=new Thickness(0),FontSize=11,Margin=new Thickness(0,5,0,0),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};detail.Children.Add(source);
-   list=new ListBox{MinHeight=65,Background=new SolidColorBrush(Color.FromRgb(241,247,247)),Padding=new Thickness(5)};
-   var template=new DataTemplate();var text=new FrameworkElementFactory(typeof(TextBlock));text.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("Display"));text.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);text.SetValue(TextBlock.MarginProperty,new Thickness(3,5,3,5));template.VisualTree=text;list.ItemTemplate=template;list.HorizontalContentAlignment=HorizontalAlignment.Stretch;ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);automatic.Children.Add(list);
-   list.SelectionChanged+=(s,e)=>{var f=list.SelectedItem as MemoryFact;edit.Text=f==null?"":f.Text;source.Text=f==null?"選擇一筆可查看原句與時間。":"來源：使用者原句「"+f.Quote+"」\n"+f.Updated.ToLocalTime().ToString("yyyy-MM-dd HH:mm")+(f.Edited?" · 已手動修改":"")+" · 對話 "+f.ConversationId;};
-   var manual=new DockPanel{Margin=new Thickness(10)};tabs.Items.Add(new TabItem{Header="手動補充",Content=manual});var manualHint=Text("原有的背景筆記保留在這裡。停止使用所有長期記憶時，此筆記不加入聊天；留空並儲存可清除。舊背景上限 600 字。啟用聊天室記憶後，確認版本優先，共用 450 tokens 配額。",0);DockPanel.SetDock(manualHint,Dock.Top);manual.Children.Add(manualHint);
-   var notes=new TextBox{Text=MemoryNotes.Read(),AcceptsReturn=true,MaxLength=600,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(10),Margin=new Thickness(0,10,0,0)};var save=Button("儲存手動筆記",()=>{MemoryNotes.Save(notes.Text.Trim());MessageBox.Show(owner,"手動筆記已儲存。","7RD");});DockPanel.SetDock(save,Dock.Bottom);manual.Children.Add(save);manual.Children.Add(notes);
-   tabs.Items.Add(new TabItem{Header="本機日記",Content=new ScrollViewer{Content=new DiaryPanel(owner,settings),VerticalScrollBarVisibility=ScrollBarVisibility.Auto}});
+   status=NightPage.Label(controls,"","Muted","Section");
+   var footer=new StackPanel();
+   result=NightPage.Label(footer,"","Ink","Feedback");
+   result.Visibility=Visibility.Collapsed;
+   var messages=JournalLayout.Scroll(footer);messages.MaxHeight=78;
+   DockPanel.SetDock(messages,Dock.Bottom);Children.Add(messages);
+   var tabs=new TabControl{BorderThickness=new Thickness(0)};
+   tabs.SetResourceReference(Control.BackgroundProperty,"Canvas");Children.Add(tabs);
+   var automatic=Page(tabs,"背景記憶");
+   var facts=JournalLayout.Card(automatic,"背景記憶 · 桌面來源");
+   NightPage.Label(facts,"自動擷取已暫停。「記住：內容」存入背景。已匯入的候選請到聊天「本室記憶」確認、拒絕或撤銷。");
+   empty=NightPage.Label(facts,"目前沒有背景記憶。啟用後可在桌面聊天輸入「記住：內容」。","Ink","Feedback");
+   System.Windows.Automation.AutomationProperties.SetName(list,"背景記憶清單");
+   list.SetResourceReference(Control.BackgroundProperty,"Canvas");
+   ScrollViewer.SetHorizontalScrollBarVisibility(list,ScrollBarVisibility.Disabled);
+   ScrollViewer.SetCanContentScroll(list,false);facts.Children.Add(list);
+   var bar=new WrapPanel();facts.Children.Add(bar);
+   ActionButton(bar,"重新整理",()=>{Refresh(true);result.Text="已重新整理背景記憶。";});
+   var export=ActionButton(bar,"匯出記憶",Export);
+   export.IsEnabled=writable;
+   if(model!=null){export.IsEnabled=false;NightPage.Label(facts,"隔離預覽不匯出檔案。");}
+   var detail=JournalLayout.Card(automatic,"所選記憶 · 最多 180 字");
+   detail.Children.Add(edit);
+   NightPage.Label(detail,"來源與時間","Muted","Section");detail.Children.Add(source);
+   bar=new WrapPanel();detail.Children.Add(bar);
+   save=ActionButton(bar,"儲存修改",()=>{
+    var f=Selected;
+    service.Change(()=>service.Store.Edit(f.Key,edit.Text));Refresh(true);result.Text="已儲存背景記憶。";edit.Focus();
+   },"Primary");
+   delete=ActionButton(detail,"刪除所選",()=>{
+    int index=list.SelectedIndex;
+    var key=Selected.Key;
+    service.Change(()=>service.Store.Delete(key));Refresh(true);result.Text="已刪除所選背景記憶，原始聊天保留。";
+    if(list.Items.Count>0){
+     list.SelectedIndex=Math.Min(index,list.Items.Count-1);
+     ((NightCard)list.SelectedItem).Focus();
+    }else ((TabItem)tabs.SelectedItem).Focus();
+   },"Destructive");
+   list.SelectionChanged+=(s,e)=>ShowSelected();
+   var manual=JournalLayout.Card(Page(tabs,"手動補充"),"手動背景筆記 · 最多 600 字");
+   NightPage.Label(manual,"留空儲存可清除。全停時不加入聊天。啟用聊天室記憶後，確認版本優先，共用 450 tokens 配額。");
+   var notes=JournalLayout.Field("手動背景筆記",160,600);
+   manual.Children.Add(notes);
+   var write=ActionButton(manual,"儲存手動筆記",()=>{MemoryNotes.Save(notes.Text.Trim());result.Text="已儲存手動筆記。";},"Primary");
+   if(!JournalLayout.CanWrite()){notes.IsReadOnly=true;write.IsEnabled=false;NightPage.Label(manual,"唯讀 · 請檢查寫入權限。");}
+   try{notes.Text=MemoryNotes.ReadChecked();}
+   catch{notes.IsReadOnly=true;write.IsEnabled=false;NightPage.Label(manual,"筆記讀取失敗，請檢查原檔後重新開啟。","Warning","Feedback");}
+   AddPage(tabs,"本機日記",new DiaryPanel(owner,settings,model));
    if(schedule!=null&&schedule.Speech!=null)tabs.Items.Add(new TabItem{Header="發言審核",Content=new ScrollViewer{Content=new SpeechReviewPanel(schedule.Speech,schedule.Speech.Desktop),VerticalScrollBarVisibility=ScrollBarVisibility.Auto}});
    if(schedule!=null&&schedule.Proactive!=null)tabs.Items.Add(new TabItem{Header="生物鐘",Content=new ScrollViewer{Content=new ProactiveClockPanel(schedule.Proactive),VerticalScrollBarVisibility=ScrollBarVisibility.Auto}});
    if(schedule!=null&&schedule.Conversation!=null)tabs.Items.Add(new TabItem{Header="主動搭話",Content=new ScrollViewer{Content=new ConversationPanel(schedule.Conversation),VerticalScrollBarVisibility=ScrollBarVisibility.Auto}});
    if(schedule!=null)tabs.Items.Add(new TabItem{Header="空閒整理",Content=new ScrollViewer{Content=new DiarySchedulePanel(schedule),VerticalScrollBarVisibility=ScrollBarVisibility.Auto}});
-   var about=new StackPanel{Margin=new Thickness(10)};tabs.Items.Add(new TabItem{Header="記錄方式",Content=new ScrollViewer{Content=about,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}});
-   about.Children.Add(Text("自動擷取與舊佇列已暫停。明確記住只接受一般桌面文字，最多 180 字，不會覆蓋原項目。\n\n停用背景記憶仍會使用手動筆記。勾選停止使用所有長期記憶後兩者均不會加入聊天。\n\n刪除所選項目可撤銷記憶，原始聊天仍保留。手動筆記留空儲存可清除。",0));
-   about.Children.Add(Button("清空背景記憶（含明確記住）",()=>{if(MessageBox.Show(owner,"清空背景記憶（含明確記住）與待整理內容？原始聊天、手動筆記仍會保留。","清空記憶",MessageBoxButton.YesNo)==MessageBoxResult.Yes){service.Change(()=>service.Store.Clear());Refresh(true);}}));
-   Refresh(true);timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};timer.Tick+=(s,e)=>Refresh(false);Loaded+=(s,e)=>timer.Start();Unloaded+=(s,e)=>timer.Stop();
+   var about=JournalLayout.Card(Page(tabs,"記錄方式"),"背景記憶 · 記錄方式");
+   NightPage.Label(about,"自動擷取與舊佇列已暫停。明確記住只接受一般桌面文字，最多 180 字，不會覆蓋原項目。\n\n停用背景記憶仍會使用手動筆記。停止使用所有長期記憶後兩者均不會加入聊天。\n\n刪除所選項目會保留原始聊天。手動筆記留空儲存可清除。");
+   ActionButton(about,"清空背景記憶（含明確記住）",()=>{
+    if(MessageBox.Show(owner,"清空背景記憶（含明確記住）與待整理內容？原始聊天、手動筆記仍會保留。","清空記憶",MessageBoxButton.YesNo)==MessageBoxResult.Yes){
+     service.Change(()=>service.Store.Clear());Refresh(true);result.Text="已清空背景記憶與待整理內容。";
+    }
+   },"Destructive").IsEnabled=writable;
+   Refresh(true);
+   var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
+   timer.Tick+=(s,e)=>Refresh(false);Loaded+=(s,e)=>timer.Start();Unloaded+=(s,e)=>timer.Stop();
   }
-  static TextBlock Text(string value,int margin){return new TextBlock{Text=value,TextWrapping=TextWrapping.Wrap,Foreground=Brushes.LightGray,Margin=new Thickness(0,margin,0,6),LineHeight=20};}
-  Button Button(string title,Action action){var b=new Button{Content=title,Padding=new Thickness(10,6,10,6),Margin=new Thickness(0,0,6,5)};b.Click+=(s,e)=>Run(action);return b;}
-  void Run(Action action){try{action();}catch(Exception e){MessageBox.Show(owner,e.Message,"記憶未變更");}}
-  void Refresh(bool force){var d=service.Store.Snapshot();enabled.IsChecked=d.Enabled;status.Text="自動擷取已暫停 · "+(d.SuppressContext?"長期記憶全停用":d.Enabled?"背景記憶使用中":"只使用手動筆記")+" · "+d.AllFacts().Count()+" 筆背景 · "+d.Pending.Count+" 則舊工作已凍結\n"+service.Status;string sig=Storage.Json().Serialize(d.AllFacts().ToList());if(force||sig!=signature){string key=list.SelectedItem is MemoryFact?((MemoryFact)list.SelectedItem).Key:null;list.ItemsSource=d.AllFacts().OrderBy(f=>Array.IndexOf(MemoryPolicy.Keys,f.Key)).ToList();signature=sig;if(key!=null)list.SelectedItem=((System.Collections.Generic.List<MemoryFact>)list.ItemsSource).FirstOrDefault(f=>f.Key==key);}}
-  void Export(){var dialog=new SaveFileDialog{Title="匯出Sunday記憶",Filter="Markdown (*.md)|*.md",FileName="Sunday記憶_"+DateTime.Now.ToString("yyyyMMdd")+".md"};if(dialog.ShowDialog(owner)!=true)return;var d=service.Store.Snapshot();var text=new StringBuilder("# Sunday背景記憶\n\n這是本機助手的外部記憶，不是模型權重或 ChatGPT 內部記憶。\n\n");foreach(var f in d.AllFacts()){text.Append("## "+f.Label+"\n\n"+f.Text+"\n\n來源原句："+f.Quote+"\n\n更新："+f.Updated.ToLocalTime().ToString("yyyy-MM-dd HH:mm")+"\n\n");}string manual=MemoryNotes.Read();if(manual.Length>0)text.Append("## 手動背景筆記\n\n"+manual+"\n");File.WriteAllText(dialog.FileName,text.ToString(),new UTF8Encoding(false));}
+  void AddPage(TabControl tabs,string title,FrameworkElement content){
+   content.Resources.MergedDictionaries.Add(styles);
+   var tab=new TabItem{Header=title,Content=content};
+   tab.SetResourceReference(FocusVisualStyleProperty,"Ring");
+   tabs.Items.Add(tab);
+  }
+  StackPanel Page(TabControl tabs,string title){
+   var page=new StackPanel();
+   AddPage(tabs,title,JournalLayout.Scroll(page));return page;
+  }
+  Button ActionButton(Panel parent,string title,Action action,string style=null){
+   return JournalLayout.Command(parent,title,()=>Run(action),style);
+  }
+  void Run(Action action){
+   if(busy)return;
+   busy=true;
+   try{action();}
+   catch(Exception){result.Text="操作失敗。請檢查內容、敏感資訊與檔案權限後重試。";}
+   finally{busy=false;result.Visibility=result.Text==""?Visibility.Collapsed:Visibility.Visible;}
+  }
+  MemoryFact Selected {get{return list.SelectedItem==null?null:(MemoryFact)((NightCard)list.SelectedItem).Tag;}}
+  void ShowSelected(){
+   var f=Selected;
+   edit.Text=f==null?"":f.Text;
+   edit.IsReadOnly=f==null||!writable;
+   save.IsEnabled=delete.IsEnabled=!edit.IsReadOnly;
+   source.Text=f==null?"選擇一筆可查看原句與時間。":"使用者原句「"+f.Quote+"」\n"+f.Updated.ToLocalTime().ToString("yyyy-MM-dd HH:mm")+" · 對話 "+f.ConversationId;
+  }
+  static ScrollViewer FindScroll(DependencyObject parent){
+   for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++){
+    var child=VisualTreeHelper.GetChild(parent,i);
+    var viewer=child as ScrollViewer??FindScroll(child);
+    if(viewer!=null)return viewer;
+   }
+   return null;
+  }
+  void Refresh(bool force){
+   var d=service.Store.Snapshot();
+   enabled.IsChecked=d.Enabled;suppress.IsChecked=d.SuppressContext;enabled.IsEnabled=writable&&!d.SuppressContext;
+   var rows=d.AllFacts().OrderBy(f=>Array.IndexOf(MemoryPolicy.Keys,f.Key)).ToList();
+   status.Text=!writable?"唯讀 · "+(service.Store.Warning.Length==0?"請檢查寫入權限並重新開啟。":service.Store.Warning):(d.SuppressContext?"長期記憶全停用":d.Enabled?"背景記憶使用中":"只使用手動筆記")+" · "+rows.Count+" 筆背景 · "+d.Pending.Count+" 則舊工作已凍結";
+   string sig=Storage.Json().Serialize(rows);
+   if(!force&&sig==signature)return;
+   string key=Selected==null?null:Selected.Key;
+   var scroller=FindScroll(list);
+   double offset=scroller==null?0:scroller.VerticalOffset;
+   string draft=Selected!=null&&edit.Text!=Selected.Text&&!force?edit.Text:null;
+   list.Items.Clear();signature=sig;
+   empty.Visibility=rows.Count==0&&service.Store.Warning.Length==0?Visibility.Visible:Visibility.Collapsed;
+   list.Visibility=rows.Count==0?Visibility.Collapsed:Visibility.Visible;
+   foreach(var f in rows){
+    var body=new StackPanel();
+    NightPage.Label(body,f.Label+" · 對話 "+f.ConversationId+" · "+(f.Edited?"已手動修改":"已保存")+" · "+f.Updated.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),"Accent","Section");
+    NightPage.Label(body,f.Text,"Ink");
+    var card=new NightCard{SectionHeading="",Content=body,Tag=f};
+    card.SetResourceReference(StyleProperty,typeof(ListBoxItem));
+    System.Windows.Automation.AutomationProperties.SetName(card,f.Label+" "+f.Text);
+    list.Items.Add(card);if(f.Key==key)list.SelectedItem=card;
+   }
+   ShowSelected();
+   if(scroller!=null)scroller.ScrollToVerticalOffset(offset);
+   if(draft!=null&&Selected!=null)edit.Text=draft;
+  }
+  void Export(){var dialog=new SaveFileDialog{Title="匯出Sunday記憶",Filter="Markdown (*.md)|*.md",FileName="Sunday記憶_"+DateTime.Now.ToString("yyyyMMdd")+".md"};if(dialog.ShowDialog(owner)!=true)return;var d=service.Store.Snapshot();var text=new StringBuilder("# Sunday背景記憶\n\n這是本機助手的外部記憶，不是模型權重或 ChatGPT 內部記憶。\n\n");foreach(var f in d.AllFacts()){text.Append("## "+f.Label+"\n\n"+f.Text+"\n\n來源原句："+f.Quote+"\n\n更新："+f.Updated.ToLocalTime().ToString("yyyy-MM-dd HH:mm")+"\n\n");}string manual=MemoryNotes.Read();if(manual.Length>0)text.Append("## 手動背景筆記\n\n"+manual+"\n");File.WriteAllText(dialog.FileName,text.ToString(),new UTF8Encoding(false));result.Text="已匯出背景記憶。";}
  }
 }

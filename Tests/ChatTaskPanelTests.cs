@@ -14,8 +14,8 @@ class ChatTaskPanelTests {
   await Send(host,"建立任務：找出選定圖片並列出檔名。");host.Chat.Window.UpdateLayout();Check(Desc<Button>(host.Chat.Window).Any(b=>Convert.ToString(b.Content)=="執行計畫"),"chat renders a plan card with a model-mediated execution button");Check(Desc<TextBlock>(host.Chat.Window).Any(t=>t.Text.Contains("篩選檔案"))&&!Desc<TextBlock>(host.Chat.Window).Any(t=>t.Text.Contains("select_files")),"task card explains file filtering in user-facing Traditional Chinese");
   await Send(host,"執行計畫");await actions.Enter.Task;host.Chat.Window.Hide();Invoke(host.Chat,"New");var other=Current(host);
   var picker=(ComboBox)host.Chat.Window.FindName("Sessions");
-  var rename=(Button)host.Chat.Window.FindName("RenameRoom");
-  var archive=(Button)host.Chat.Window.FindName("ArchiveRoom");
+  var rename=(MenuItem)host.Chat.Window.FindName("RenameRoom");
+  var archive=(MenuItem)host.Chat.Window.FindName("ArchiveRoom");
   Check(picker.SelectedIndex==1 && rename.IsEnabled && archive.IsEnabled,"new side stays below pinned main");
   picker.SelectedIndex=0;
   Check(Current(host)==c && c.Title=="主聊天室" && !rename.IsEnabled && !archive.IsEnabled,"switch back to protected main after first send");
@@ -25,7 +25,7 @@ class ChatTaskPanelTests {
   // The task queues its desktop completion before signalling Done.
   await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ContextIdle);
   Check(AutonomousTasks.Read(c.PendingTaskId).Status=="完成"&&!host.Chat.Window.IsVisible,"background execution completes while the chat window is hidden");Check(!other.Messages.Any(m=>m.AutonomousTaskId==c.PendingTaskId)&&c.Messages.Last().AutonomousTaskId==c.PendingTaskId,"completion is delivered only to the originating conversation after switching chats");Check(Storage.LoadChats().Any(x=>x.Id==c.Id&&x.Messages.Count(m=>m.AutonomousTaskId==c.PendingTaskId)>=3),"task notifications persist with the original conversation");
-  host.Chat.Window.Show();((Button)host.Chat.Window.FindName("TasksButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));var center=app.Windows.Cast<Window>().Single(w=>w.Title=="7RD // SUNDAY · 背景任務");center.UpdateLayout();var list=Desc<ListBox>(center).Single();list.SelectedIndex=0;Capture(center,(int)center.ActualWidth,(int)center.ActualHeight,Path.Combine(root,"task-center.png"));Check(((AgentTask)list.SelectedItem).Status=="完成","task center reflects the persisted background result");Click(center,"回到任務對話");host.Chat.Window.UpdateLayout();Check(Current(host).Id==c.Id,"task center returns to the correct originating chat");Check(Desc<Image>(host.Chat.Window).Any(i=>i.Source is BitmapSource&&((BitmapSource)i.Source).PixelWidth==200),"verified image appears as a thumbnail directly on the task result card");Capture(host.Chat.Window,(int)host.Chat.Window.ActualWidth,(int)host.Chat.Window.ActualHeight,Path.Combine(root,"task-card.png"));Click(host.Chat.Window,"預覽結果");var preview=app.Windows.Cast<Window>().Single(w=>w.Title.Contains("sunrise.png"));Check(preview.Content is Image,"image preview opens inside the assistant without launching a program");preview.Close();
+  host.Chat.Window.Show();((Button)host.Chat.Window.FindName("TasksButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));var center=app.Windows.Cast<Window>().Single(w=>w.Title=="7RD // SUNDAY · 背景任務");center.UpdateLayout();var list=Desc<ListBox>(center).Single();list.SelectedIndex=0;Capture(center,(int)center.ActualWidth,(int)center.ActualHeight,Path.Combine(root,"task-center.png"));Check(((AgentTask)list.SelectedItem).Status=="完成","task center reflects the persisted background result");Click(center,"回到任務對話");host.Chat.Window.UpdateLayout();Check(Current(host).Id==c.Id,"task center returns to the correct originating chat");Check(Desc<Image>(host.Chat.Window).Any(i=>i.Source is BitmapSource&&((BitmapSource)i.Source).PixelWidth==200),"verified image appears as a thumbnail directly on the task result card");Capture(host.Chat.Window,(int)host.Chat.Window.ActualWidth,(int)host.Chat.Window.ActualHeight,Path.Combine(root,"task-card.png"));Click(host.Chat.Window,"預覽結果");var preview=app.Windows.Cast<Window>().Single(w=>w.Title.Contains("sunrise.png"));preview.UpdateLayout();Check(Desc<Image>(preview).Any(i=>i.Source is BitmapSource),"image preview opens inside the assistant without launching a program");preview.Close();
   ((Button)host.Chat.Window.FindName("TasksButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
   center=app.Windows.Cast<Window>().Single(w=>w.Title=="7RD // SUNDAY · 背景任務");
   // Queue the inspection before ShowDialog enters its nested dispatcher loop.
@@ -50,7 +50,7 @@ class ChatTaskPanelTests {
   Invoke(host.Chat,"New");
   Check(Current(host).Messages.Count==0,"new chat has no DM history");
   int count=picker.Items.Count;
-  archive.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  archive.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
   Check(picker.Items.Count==count-1 && Current(host)==c && !archive.IsEnabled && !rename.IsEnabled,"archiving side returns to protected main");
  }catch(Exception e){report.Add("FAIL: "+e);Environment.ExitCode=1;}finally{if(host!=null){host.Quitting=true;host.Chat.Cancel();host.Pet.Stop();host.Dispose();foreach(var w in app.Windows.Cast<Window>().ToArray())w.Close();}File.WriteAllLines(Path.Combine(root,"ChatTaskPanelTests.txt"),report);app.Shutdown();}}));app.Run();return Environment.ExitCode;}
 }
