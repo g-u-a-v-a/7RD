@@ -80,6 +80,7 @@ namespace WhaleDesk {
    return !c.IsMain && preferences.TryGetValue(c.Id,out p)?p:new Preference();
   }
   internal string Name(Conversation c){return c.IsMain?"主聊天室":Get(c).Name??c.Title;}
+  internal string MobileName(Conversation c){return c.IsMain?"主聊天室":Get(c).Name??("副室 "+c.Id.Substring(0,8));}
   internal bool Archived(Conversation c){return Get(c).Archived;}
   // Legacy chats have no creation field. Cache file metadata across UI refreshes.
   readonly Dictionary<string,DateTime> created=new Dictionary<string,DateTime>();

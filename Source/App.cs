@@ -119,14 +119,14 @@ namespace WhaleDesk {
    DiscordBot.Attach(this);DiscordBot.Restore(Settings);
    Pet.Show();source=HwndSource.FromHwnd(new WindowInteropHelper(Pet).Handle);source.AddHook(Hook);registered=RegisterHotKey(source.Handle,1,0x4003,0x57);stopRegistered=RegisterHotKey(source.Handle,2,0x4003,0x1B);
    tray=new Forms.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location),Text="7RD · Ctrl+Alt+W",Visible=true};
-   var menu=new Forms.ContextMenuStrip();menu.Items.Add("開啟聊天",null,(s,e)=>ShowChat());menu.Items.Add("顯示／隱藏精靈",null,(s,e)=>{if(Pet.IsVisible)Pet.Hide();else Pet.Show();});menu.Items.Add("離開",null,(s,e)=>Quit());var discordState=new Forms.ToolStripMenuItem{Enabled=false};menu.Items.Insert(0,discordState);menu.Opening+=(s,e)=>discordState.Text="Discord · "+DiscordBot.Status;tray.ContextMenuStrip=menu;tray.DoubleClick+=(s,e)=>ShowChat();
+   var menu=new Forms.ContextMenuStrip();menu.Items.Add("開啟聊天",null,(s,e)=>ShowChat());menu.Items.Add("顯示／隱藏精靈",null,(s,e)=>{if(Pet.IsVisible)Pet.Hide();else Pet.Show();});menu.Items.Add("離開",null,(s,e)=>Quit());var discordState=new Forms.ToolStripMenuItem{Enabled=false};menu.Items.Insert(0,discordState);menu.Opening+=(s,e)=>discordState.Text="Discord · "+DiscordBot.Status;Chat.AddMobileSwitch(menu);tray.ContextMenuStrip=menu;tray.DoubleClick+=(s,e)=>ShowChat();
    if(quiet)Pet.Dispatcher.BeginInvoke(new Action(async()=>await Chat.Initialize()));else ShowChat();if(!registered)Chat.Notice("Ctrl+Alt+W 已被其他程式使用；可點精靈或系統匣開啟聊天。");
   }
   IntPtr Hook(IntPtr h,int msg,IntPtr w,IntPtr l,ref bool handled){if(msg==0x312){if(w.ToInt32()==2){SafetyPolicy.StopAll();Chat.Cancel();Chat.Notice("已停止 Sunday 任務；到工具 → 權限可恢復。");}else ShowChat();handled=true;}return IntPtr.Zero;}
   public void ShowChat(){if(!Pet.IsVisible)Pet.Show();if(!Chat.Window.IsVisible){var area=SystemParameters.WorkArea;Chat.Window.Left=Math.Max(area.Left,Math.Min(Pet.Left-Chat.Window.Width-12,area.Right-Chat.Window.Width));Chat.Window.Top=Math.Max(area.Top,Math.Min(Pet.Top-Chat.Window.Height-10,area.Bottom-Chat.Window.Height));Chat.Window.Show();}Chat.Window.Activate();Chat.FocusInput();}
   public void ToggleChat(){foreach(Window child in Chat.Window.OwnedWindows)if(child.IsVisible){child.Activate();return;}if(Chat.Window.IsVisible)Chat.Window.Hide();else ShowChat();}
-  public void Quit(){Quitting=true;Tasks.Dispose();Chat.Cancel();Pet.Stop();Application.Current.Shutdown();}
-  public void Dispose(){if(Schedule!=null)Schedule.Dispose();DiscordBot.Stop();Tasks.Dispose();Memory.Dispose();Tools.Dispose();if(source!=null&&registered)UnregisterHotKey(source.Handle,1);if(source!=null&&stopRegistered)UnregisterHotKey(source.Handle,2);if(tray!=null)tray.Dispose();}
+  public void Quit(){Quitting=true;Chat.StopMobile();Tasks.Dispose();Chat.Cancel();Pet.Stop();Application.Current.Shutdown();}
+  public void Dispose(){Chat.StopMobile();if(Schedule!=null)Schedule.Dispose();DiscordBot.Stop();Tasks.Dispose();Memory.Dispose();Tools.Dispose();if(source!=null&&registered)UnregisterHotKey(source.Handle,1);if(source!=null&&stopRegistered)UnregisterHotKey(source.Handle,2);if(tray!=null)tray.Dispose();}
  }
  internal static class PetPreferences {
   internal static double Height(Func<object> read){

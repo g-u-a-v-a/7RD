@@ -1,0 +1,11 @@
+{
+  "name":"7RD · Sunday",
+  "short_name":"Sunday",
+  "lang":"zh-Hant",
+  "start_url":"/",
+  "scope":"/",
+  "display":"fullscreen",
+  "background_color":"#131729",
+  "theme_color":"#131729",
+  "icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml"}]
+}

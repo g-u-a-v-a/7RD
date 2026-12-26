@@ -9,6 +9,12 @@ $arguments+=('/resource:'+(Join-Path $PSScriptRoot 'Source\ChatRooms.xaml')+',Ch
 $arguments+=('/resource:'+(Join-Path $PSScriptRoot 'Source\MondaySeeds.dpapi')+',MondaySeeds.dpapi')
 $arguments+=('/win32icon:'+(Join-Path $PSScriptRoot 'WhaleDesk.ico'))
 foreach($r in $refs){$arguments+=('/reference:'+$r)}
+foreach($file in @('MobileApi.cs','MobileHttp.cs','MobileDesktop.cs')){
+ $arguments+=(Join-Path $PSScriptRoot ('Source\'+$file))
+}
+foreach($file in @('index.html','app.js','app.css','sw.js','manifest.webmanifest','icon.svg')){
+ $arguments+=('/resource:'+(Join-Path $PSScriptRoot ('Source\Mobile\'+$file))+',Mobile.'+$file)
+}
 $arguments+=(Join-Path $PSScriptRoot 'Source\ManualDiagnostics.cs')
 $arguments+=(Join-Path $PSScriptRoot 'Source\SettingsWindow.cs')
 $arguments+=@((Join-Path $PSScriptRoot 'Source\Core.cs'),(Join-Path $PSScriptRoot 'Source\App.cs'),(Join-Path $PSScriptRoot 'Source\LocalTools.cs'),(Join-Path $PSScriptRoot 'Source\OperationHelp.cs'),(Join-Path $PSScriptRoot 'Source\Toolbox.cs'),(Join-Path $PSScriptRoot 'Source\ToolPage.cs'),(Join-Path $PSScriptRoot 'Source\AppPicker.cs'))

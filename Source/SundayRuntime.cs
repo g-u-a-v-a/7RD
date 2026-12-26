@@ -58,7 +58,13 @@ namespace WhaleDesk {
  public sealed class SundayRuntime {
   readonly ISundayModel model;readonly ISundayTools tools;readonly ISundayRunStore store;readonly Action<Message,string> observe;int running;
   public SundayRuntime(ISundayModel model,ISundayTools tools,ISundayRunStore store,Action<Message,string> observe=null){if(model==null||tools==null||store==null)throw new ArgumentNullException();this.model=model;this.tools=tools;this.store=store;this.observe=observe;}
-  public async Task<SundayRun> Run(Settings settings,Conversation conversation,Message user,Action<SundayRuntimeEvent> notify,CancellationToken token){
+  public Task<SundayRun> Run(Settings settings,Conversation conversation,Message user,Action<SundayRuntimeEvent> notify,CancellationToken token){
+   return RunCore(settings,conversation,user,notify,token,true);
+  }
+  internal Task<SundayRun> RunText(Settings settings,Conversation conversation,Message user,CancellationToken token){
+   return RunCore(settings,conversation,user,null,token,false);
+  }
+  async Task<SundayRun> RunCore(Settings settings,Conversation conversation,Message user,Action<SundayRuntimeEvent> notify,CancellationToken token,bool allowTools){
    if(settings==null||conversation==null||user==null||user.Role!="user"||String.IsNullOrWhiteSpace(user.Text)||user.Text.Length>1000)throw new ArgumentException("請提供 1 至 1,000 字的使用者訊息。");
    if(Interlocked.CompareExchange(ref running,1,0)!=0)throw new InvalidOperationException("Sunday 正在處理上一個任務。");
    bool vision=VisionStore.HasImage(user);var run=new SundayRun{Engine=vision?"vision":"local",ConversationId=conversation.Id,UserMessageId=user.Id,Model=settings.Model};string answer="";bool answerIncomplete=false;Message lastOutcome=null;
@@ -84,7 +90,7 @@ namespace WhaleDesk {
      return run;
     }
     var pending=OperationHelp.Pending(conversation.Messages);if(pending==null&&!vision&&observe!=null)observe(user,conversation.Id);
-    object[] offered=settings.LocalToolsEnabled&&!vision?tools.Offered(user.Text,pending!=null):null;
+    object[] offered=allowTools&&settings.LocalToolsEnabled&&!vision?tools.Offered(user.Text,pending!=null):null;
     state("planning","正在理解需求並規劃",null);run.ModelAttempted=true;
     var reply=await model.Plan(settings,conversation,offered,delta,token);run.ModelComplete=Complete(reply);token.ThrowIfCancellationRequested();
     if(!vision&&reply.Calls.Count==0&&ActionEvidence.NeedsTool(conversation))throw new MissingActionCallException();

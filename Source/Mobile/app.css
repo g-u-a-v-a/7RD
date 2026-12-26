@@ -1,0 +1,19 @@
+* { box-sizing:border-box }
+body { margin:0; background:#131729; color:#f5f0ea; font:16px/1.65 system-ui,sans-serif; color-scheme:dark }
+main { max-width:42rem; margin:auto; padding:max(1.2rem,env(safe-area-inset-top)) 1.1rem 3rem; overflow-wrap:anywhere }
+header { display:flex; align-items:center; gap:.65rem }
+h1 { font-size:1.55rem; letter-spacing:.04em; margin-right:auto }
+h2 { color:#f3cb87; margin:0 0 .6rem; font-size:1.12rem }
+form,section { background:#1c2136; padding:clamp(1rem,4vw,1.7rem); border-radius:1.25rem; margin:1rem 0 }
+p,label { color:#bdc5db }
+#state { color:#85cfff }
+#notice { color:#f3cb87 }
+input,select,textarea,button { width:100%; display:block; background:#292f48; color:#f5f0ea; font:inherit; padding:.75rem; border:0; border-radius:.8rem; min-height:48px }
+input,select,textarea { margin:.5rem 0 1.25rem }
+textarea { resize:vertical }
+button { background:#f3cb87; color:#131729; font-weight:700; cursor:pointer }
+header button { width:auto; background:#292f48; color:#f3cb87; font-size:.9rem }
+:focus-visible { outline:3px solid #85cfff; outline-offset:3px }
+:disabled { opacity:.55; cursor:default }
+#reply { white-space:pre-wrap }
+@media(min-width:700px){ main { padding-top:6vh } }
