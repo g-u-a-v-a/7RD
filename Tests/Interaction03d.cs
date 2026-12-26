@@ -28,7 +28,8 @@ namespace WhaleDesk {
    "Desktop  桌面搭話待審","Cooldown  配額與拒絕冷卻","Quiet  安靜時段",
    "Idle  空閒許可","Busy  GPU 忙線","ProbeFailure  偵測失敗","ReadOnly  唯讀審核"
   };
-  Interaction03d(string scenario){
+  internal StackPanel Page {get{return page;}}
+  internal Interaction03d(string scenario){
    SecureFiles.Home=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"fixture-"+Guid.NewGuid().ToString("N"));
    Storage.Root=Path.Combine(SecureFiles.Home,"Data");
    Directory.CreateDirectory(Storage.Root);

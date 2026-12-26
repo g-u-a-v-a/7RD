@@ -15,14 +15,18 @@ namespace WhaleDesk {
 
  internal static class NightPage {
   internal static void Theme(FrameworkElement window){
+   window.Resources=Palette(window);
+  }
+  internal static ResourceDictionary Palette(FrameworkElement window){
+   ResourceDictionary palette;
    using(var stream=typeof(NightPage).Assembly.GetManifestResourceStream("NightPage.xaml"))
-    window.Resources=(ResourceDictionary)XamlReader.Load(stream);
-   var colors=window.Resources.Keys.OfType<string>().Where(k=>window.Resources[k] is Brush)
-    .ToDictionary(k=>k,k=>window.Resources[k]);
+    palette=(ResourceDictionary)XamlReader.Load(stream);
+   var colors=palette.Keys.OfType<string>().Where(k=>palette[k] is Brush)
+    .ToDictionary(k=>k,k=>palette[k]);
    Action theme=()=>{
     foreach(var pair in colors){
      bool surface=pair.Key=="Canvas" || pair.Key=="Raised" || pair.Key=="Surface";
-     window.Resources[pair.Key]=SystemParameters.HighContrast?
+     palette[pair.Key]=SystemParameters.HighContrast?
       (surface?SystemColors.WindowBrush:SystemColors.WindowTextBrush):pair.Value;
     }
    };
@@ -30,6 +34,7 @@ namespace WhaleDesk {
    System.ComponentModel.PropertyChangedEventHandler changed=(s,e)=>{if(e.PropertyName=="HighContrast")theme();};
    window.Loaded+=delegate{theme();SystemParameters.StaticPropertyChanged+=changed;};
    window.Unloaded+=delegate{SystemParameters.StaticPropertyChanged-=changed;};
+   return palette;
   }
   internal static DockPanel Create(Window window){
    Theme(window);

@@ -34,13 +34,17 @@ namespace WhaleDesk {
    NightPage.Label(sections,title,"Ink","Section").FontSize=20;
   }
   internal StackPanel Section(string title,bool danger=false){
+   var content=Card(sections,danger);
+   NightPage.Label(content,title,danger?"Danger":"Accent","Section").FontSize=16;
+   return content;
+  }
+  internal static StackPanel Card(Panel parent,bool danger=false){
    var content=new StackPanel();
    var card=new Border{CornerRadius=new CornerRadius(9),Padding=new Thickness(12,6,12,10),
     Margin=new Thickness(5,5,9,6),BorderThickness=new Thickness(1),Child=content};
    card.SetResourceReference(Border.BackgroundProperty,"Surface");
    card.SetResourceReference(Border.BorderBrushProperty,danger?"Danger":"Divider");
-   sections.Children.Add(card);
-   NightPage.Label(content,title,danger?"Danger":"Accent","Section").FontSize=16;
+   parent.Children.Add(card);
    return content;
   }
   internal WrapPanel Danger(string effect){

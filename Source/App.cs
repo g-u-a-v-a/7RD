@@ -100,7 +100,7 @@ namespace WhaleDesk {
   [DllImport("user32.dll")]static extern bool UnregisterHotKey(IntPtr h,int id);
   public Host(){Settings=Storage.LoadSettings();Memory=new AutoMemoryService(Settings);Tools=new LocalTools(Settings);Tasks=new ChatTaskService(Settings,(r,t)=>{ShowChat();return SecureUi.Review(Chat.Window,r,t);});Pet=new PetWindow(this);Chat=new ChatWindow(this);Tools.Reviewer=(r,t)=>SecureUi.Review(Chat.Window,r,t);SecureUi.Quit=Quit;}
   internal static void NotifySpeechLoss(Forms.NotifyIcon icon){
-   icon.ShowBalloonTip(5000,"7RD","本次 Discord 發言授權已失效，請到記憶 → 發言審核重新啟用。舊候選不會補發。",Forms.ToolTipIcon.Warning);
+   icon.ShowBalloonTip(5000,"7RD · Discord 發言授權已失效","請到記憶 → 發言審核重新啟用。舊候選不會補發。",Forms.ToolTipIcon.Warning);
   }
   public void Start(bool quiet=false){
    Schedule=new DiarySchedule(new DiaryIdleProbe(Chat.ScheduleActivity),()=>new LocalDiarySummarizer(Settings),null,new ProactiveClock());
@@ -110,8 +110,8 @@ namespace WhaleDesk {
    Schedule.Speech.AuthorizationLost+=()=>Pet.Dispatcher.BeginInvoke(new Action(()=>{
     if(tray!=null&&!Quitting)NotifySpeechLoss(tray);
    }));
-   conversation.DiscordReminder=()=>{if(tray!=null&&!Quitting)tray.ShowBalloonTip(5000,"7RD","有一則待審私訊，請開啟記憶 → 發言審核",Forms.ToolTipIcon.Info);};
-   conversation.Reminder=()=>{if(tray!=null&&!Quitting)tray.ShowBalloonTip(5000,"7RD","有一則待審搭話，請開啟記憶 → 主動搭話",Forms.ToolTipIcon.Info);};
+   conversation.DiscordReminder=()=>{if(tray!=null&&!Quitting)tray.ShowBalloonTip(5000,"7RD · 私訊待審",NotificationView.PrivateReview,Forms.ToolTipIcon.Info);};
+   conversation.Reminder=()=>{if(tray!=null&&!Quitting)tray.ShowBalloonTip(5000,"7RD · 搭話待審",NotificationView.DesktopReview,Forms.ToolTipIcon.Info);};
    Tasks.DesktopCompleted+=(id,chat)=>Pet.Dispatcher.BeginInvoke(new Action(()=>{
     if(!Quitting&&conversation.Tasks)
      conversation.SourceCompleted(id,DiaryQuestion.Binding(chat,DiscordBot.ActiveChatId,()=>DiscordStore.Desktop().BindingProfile()));
@@ -180,6 +180,7 @@ namespace WhaleDesk {
   }
   public ChatWindow(Host h){host=h;using(var stream=File.OpenRead(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Source","Chat.xaml")))Window=(Window)XamlReader.Load(stream);Window.Title="7RD // SUNDAY · 本機聊天 · "+FileVersionInfo.GetVersionInfo(typeof(Entry).Assembly.Location).ProductVersion;Window.Topmost=true;
    BindShell();
+   resultPalette=NightPage.Palette(messages);
    Find<Button>("HideButton").Click+=(s,e)=>Window.Hide();Window.Closing+=(s,e)=>{if(!host.Quitting){e.Cancel=true;Window.Hide();}};
    Find<Button>("DiaryQuestionButton").Click+=(s,e)=>OpenQuestion();
    Window.IsVisibleChanged+=(s,e)=>{if(!Window.IsVisible)CloseQuestion();};
@@ -269,9 +270,15 @@ namespace WhaleDesk {
   void RecordManual(string prompt,ToolOutcome outcome){var call=QuickCommand.Parse(prompt);if(prompt.StartsWith("開啟檔案 ")||prompt.StartsWith("顯示位置 "))ExperienceMemory.Current.TryObserve("open_file",prompt,host.Settings,outcome.Success?"requested":"failed","只記錄已送出開啟／顯示位置的請求。",outcome.Text);else if(call!=null)ExperienceMemory.Current.ObserveTool(call,host.Settings,outcome);if(!current.IsMain&&current.Messages.Count==0)current.Title=prompt.Substring(0,Math.Min(18,prompt.Length));current.Messages.Add(new Message{Role="user",Text=prompt});RecordOutcome(outcome);RefreshSessions();host.Pet.Finish(outcome.Success,false);}
   void RecordOutcome(ToolOutcome result){current.Messages.Add(new Message{Role="assistant",Source="tool",Text=result.Text,Help=result.Help,LaunchedAppId=result.LaunchedAppId,LaunchProcessId=result.LaunchProcessId,Files=result.Files,Apps=result.Apps,Knowledge=result.Knowledge,TaskId=result.TaskId,LaunchEvidence=result.LaunchEvidence});Save();Render();}
   Button ResultButton(string label,Action action){var b=new Button{Content=label,Padding=new Thickness(8,5,8,5),Margin=new Thickness(0,6,6,0),IsEnabled=!busy&&host.Settings.LocalToolsEnabled};b.Click+=(s,e)=>{try{action();}catch(Exception ex){ExperienceMemory.Current.TryObserve("tools",label,host.Settings,"failed","結果操作未完成。",ex.Message);Notice(ex.Message);}};return b;}
-  void AddResults(Message m){ShowMessageImage(m);LaunchActions(m);if(!String.IsNullOrEmpty(m.AutonomousTaskId)){AddTaskCard(m);return;}if(m.Role=="assistant"&&!String.IsNullOrEmpty(m.RuntimeTaskId)){var taskButton=new Button{Content="查看任務紀錄",Margin=new Thickness(10,0,20,8),HorizontalAlignment=HorizontalAlignment.Left,IsEnabled=!busy};taskButton.Click+=(s,e)=>{try{RuntimePanel.Show(Window,m.RuntimeTaskId);}catch(Exception ex){Notice(ex.Message);}};messages.Children.Add(taskButton);}if(m.Help!=null){HelpActions(m);return;}if(m.Knowledge!=null)foreach(var hit in m.Knowledge){messages.Children.Add(new TextBlock{Text=hit.Citation+" "+hit.Name+" · "+hit.Location,Foreground=Brushes.Wheat,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(10,2,20,4)});var evidence=new Expander{Header="查看來源摘錄",Foreground=Brushes.White,Margin=new Thickness(10,0,20,8),Content=SecurePanel.ReadBox(hit.Text,120)};messages.Children.Add(evidence);}
-   if(m.Files!=null)foreach(var hit in m.Files.Take(8)){var row=new StackPanel{Margin=new Thickness(10,0,22,12)};var visual=new DockPanel();var tile=FilePreview.Tile(hit,host.Tools,Window);DockPanel.SetDock(tile,Dock.Left);visual.Children.Add(tile);var text=new StackPanel();text.Children.Add(new TextBlock{Text=hit.DisplayName,Foreground=Brushes.White,TextWrapping=TextWrapping.Wrap,FontWeight=FontWeights.Bold});text.Children.Add(new TextBlock{Text=hit.Path,FontSize=11,Foreground=new SolidColorBrush(Color.FromRgb(180,176,202)),TextWrapping=TextWrapping.Wrap});visual.Children.Add(text);row.Children.Add(visual);var actions=new WrapPanel();row.Children.Add(actions);
-    actions.Children.Add(ResultButton("開啟",()=>SendSelection("開啟檔案 "+hit.Path)));actions.Children.Add(ResultButton("顯示位置",()=>SendSelection("顯示檔案位置 "+hit.Path)));actions.Children.Add(ResultButton("複製路徑",()=>{Clipboard.SetText(hit.Path);Notice("已複製路徑。");}));messages.Children.Add(row);}
+  void AddResults(Message m){ShowMessageImage(m);LaunchActions(m);if(!String.IsNullOrEmpty(m.AutonomousTaskId)){AddTaskCard(m);return;}if(m.Role=="assistant"&&!String.IsNullOrEmpty(m.RuntimeTaskId)){var taskButton=new Button{Content="查看任務紀錄",Margin=new Thickness(10,0,20,8),HorizontalAlignment=HorizontalAlignment.Left,IsEnabled=!busy};taskButton.Click+=(s,e)=>{try{RuntimePanel.Show(Window,m.RuntimeTaskId);}catch(Exception ex){Notice(ex.Message);}};messages.Children.Add(taskButton);}if(m.Help!=null){HelpActions(m);return;}if(m.Knowledge!=null)foreach(var hit in m.Knowledge){
+    var evidence=ResultCard("知識庫來源");
+    TaskViews.Summary(evidence,hit.Citation+" "+hit.Name+" · "+hit.Location);
+    TaskViews.More(evidence,"查看來源摘錄",hit.Text);
+   }
+   if(m.Files!=null)foreach(var hit in m.Files.Take(8)){var row=ResultCard("檔案結果");var visual=new DockPanel();var tile=FilePreview.Tile(hit,host.Tools,Window);DockPanel.SetDock(tile,Dock.Left);visual.Children.Add(tile);var text=new StackPanel();TaskViews.Summary(text,hit.DisplayName);TaskViews.Summary(text,hit.Path,"Muted");
+    visual.Children.Add(text);row.Children.Add(visual);
+    var actions=TaskViews.Actions(row,"檔案操作");
+    actions.Children.Add(ResultButton("開啟",()=>SendSelection("開啟檔案 "+hit.Path)));actions.Children.Add(ResultButton("顯示位置",()=>SendSelection("顯示檔案位置 "+hit.Path)));actions.Children.Add(ResultButton("複製路徑",()=>{Clipboard.SetText(hit.Path);Notice("已複製路徑。");}));}
    if(m.Files!=null&&m.Files.Count>8)messages.Children.Add(ResultButton("查看全部 "+m.Files.Count+" 筆結果",()=>ShowTools(m)));
    if(m.Apps!=null)foreach(var app in m.Apps.Take(12)){var row=new StackPanel{Margin=new Thickness(10,0,22,10)};row.Children.Add(new TextBlock{Text=app.Name,Foreground=Brushes.White,TextWrapping=TextWrapping.Wrap});row.Children.Add(ResultButton("開啟程式",()=>SendSelection("開啟 "+app.Name)));messages.Children.Add(row);}
    if(m.Apps!=null&&m.Apps.Count>12)messages.Children.Add(ResultButton("在工具面板查看全部程式",()=>ShowTools(null)));

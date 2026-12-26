@@ -375,11 +375,20 @@ namespace WhaleDesk {
    }
   }
  }
+ internal static class NotificationView {
+  internal const string PrivateReview="待審 1 則 · 請開啟記憶 → 發言審核";
+  internal const string DesktopReview="待審 1 則 · 請開啟記憶 → 主動搭話";
+  internal static TextBlock Status(Panel parent){
+   var text=NightPage.Label(parent,"","Ink","Feedback");
+   text.SetResourceReference(FrameworkElement.FocusVisualStyleProperty,"Ring");
+   return text;
+  }
+ }
  internal sealed class ConversationPanel:StackPanel {
   internal ConversationPanel(DesktopConversation c){
    NightPage.Theme(this);
    var main=JournalLayout.Card(this,"主動搭話");
-   var info=NightPage.Label(main,"","Ink","Feedback");
+   var info=NotificationView.Status(main);
    var clock=InteractionPage.Option(main,"啟用生物鐘",c.Clock.Last.Enabled);
    var master=InteractionPage.Option(main,"啟用主動搭話",c.Enabled);
    var channels=JournalLayout.Card(this,"通道");
@@ -405,10 +414,14 @@ namespace WhaleDesk {
    var resume=JournalLayout.Command(timing,"手動解除連續拒絕暫停",c.Resume);
    var budget=InteractionPage.Budget(this);
    Children.Add(new SpeechReviewPanel(c.Gate,c.Session));
-   var message=NightPage.Label(this,"","Success");message.FontSize=18;
-   var hide=NightPage.Button(this,"關閉暫時訊息");
+   var display=ToolPage.Card(this);
+   NightPage.Label(display,"桌面暫顯 · 僅限本機","Accent","Section");
+   var message=NotificationView.Status(display);message.FontSize=18;
+   NightPage.Label(display,"兩分鐘後自動清除。");
+   var hide=NightPage.Button(display,"關閉暫時訊息");
+   var frame=(Border)display.Parent;frame.Visibility=Visibility.Collapsed;
    var expiry=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMinutes(2)};
-   Action clear=()=>{expiry.Stop();message.Text="";c.Gate.Displayed=null;hide.Visibility=Visibility.Collapsed;};
+   Action clear=()=>{expiry.Stop();message.Text="";c.Gate.Displayed=null;frame.Visibility=Visibility.Collapsed;};
    hide.Click+=delegate{clear();};
    bool writable=false;
    expiry.Tick+=(s,e)=>clear();
@@ -430,7 +443,7 @@ namespace WhaleDesk {
     resume.IsEnabled=paused&&clock.IsEnabled&&!c.Status.Contains("無法安全讀寫");
     budget(p,now);
     if(c.Gate.Displayed==null)clear();
-    else if(message.Text!=c.Gate.Displayed){message.Text=c.Gate.Displayed;hide.Visibility=Visibility.Visible;expiry.Start();}
+    else if(message.Text!=c.Gate.Displayed){message.Text=c.Gate.Displayed;frame.Visibility=Visibility.Visible;expiry.Start();}
    };
    Loaded+=(s,e)=>{writable=JournalLayout.CanWrite();c.Changed+=refresh;refresh();};
    Unloaded+=(s,e)=>{c.Changed-=refresh;clear();};

@@ -61,9 +61,9 @@ namespace WhaleDesk {
    }
    hint=NightPage.Label(auth,"");
    var queue=JournalLayout.Card(this,gate.Live?"桌面暫顯  /  僅限本機":gate.HasDiscord?"私訊待審  /  逐則批准":"模擬待審");
-   status=NightPage.Label(queue,"","Ink","Feedback");
+   status=NotificationView.Status(queue);
    status.Focusable=true;
-   status.SetResourceReference(FocusVisualStyleProperty,"Ring");
+   NightPage.Label(queue,"開啟審核後才會顯示待審內容。");
    delivery=NightPage.Label(queue,"","Warning");
    quota=NightPage.Label(queue,"");
    empty=NightPage.Label(queue,"目前沒有待審草稿。");
