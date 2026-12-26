@@ -78,7 +78,8 @@ namespace WhaleDesk {
   sealed class Inventory {public Entry[] models{get;set;}}
   sealed class Output {public string type{get;set;}public string content{get;set;}}
   sealed class Stats {public int input_tokens{get;set;}public int total_output_tokens{get;set;}}
-  sealed class Reply {public Stats stats{get;set;}public string model_instance_id{get;set;}public Output[] output{get;set;}}
+  sealed class Reply : LlamaServer.Completion {
+   public Stats stats{get;set;}public string model_instance_id{get;set;}public Output[] output{get;set;}}
   static async Task<T> Send<T>(HttpClient client,HttpRequestMessage request,CancellationToken ct){
    using(request)
    using(var response=await client.SendAsync(request,ct).ConfigureAwait(false)){
@@ -98,9 +99,16 @@ namespace WhaleDesk {
    using(var client=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false,UseCookies=false})){
     client.Timeout=Timeout.InfiniteTimeSpan;
     client.MaxResponseContentBufferSize=2*1024*1024;
+    bool llama=Model==LlamaServer.Alias;
+    Instance instance;
+    if(llama){
+     var props=await LlamaServer.Inspect(endpoint,token).ConfigureAwait(false);
+     instance=props==null?null:new Instance{id=Model,config=new Config{context_length=Math.Min(8192,props.Context)}};
+    }else{
     var inventory=await Send<Inventory>(client,new HttpRequestMessage(HttpMethod.Get,endpoint+"/api/v1/models"),token).ConfigureAwait(false);
-    var instance=inventory==null||inventory.models==null?null:inventory.models
+    instance=inventory==null||inventory.models==null?null:inventory.models
      .Where(m=>m!=null&&m.loaded_instances!=null).SelectMany(m=>m.loaded_instances).FirstOrDefault(i=>i!=null&&i.id==Model);
+    }
     if(instance==null)
      throw new DiaryError(DiaryFailure.Unloaded,"指定的 Qwen 尚未載入，未送出日記。");
     // Conservative byte estimate for Qwen, plus output and prompt-template headroom.
@@ -108,9 +116,10 @@ namespace WhaleDesk {
     if(instance.config==null||instance.config.context_length<budget)
      throw new DiaryError(DiaryFailure.Permanent,"無法確認本機模型有足夠的上下文容量，無法完整整理。未截斷或傳送日記。");
     token.ThrowIfCancellationRequested();
-    var data=new{model=Model,input=input,system_prompt=instruction,reasoning="off",temperature=0,
+    object data=new{model=Model,input=input,system_prompt=instruction,reasoning="off",temperature=0,
      max_output_tokens=usage==null?512:128,stream=false,store=false};
-    var request=new HttpRequestMessage(HttpMethod.Post,endpoint+"/api/v1/chat");
+    if(llama)data=LlamaServer.DirectRequest(instruction,input,usage==null?512:128);
+    var request=new HttpRequestMessage(HttpMethod.Post,endpoint+(llama?"/v1/chat/completions":"/api/v1/chat"));
     request.Content=new StringContent(SecureFiles.Json().Serialize(data),Encoding.UTF8,"application/json");
     token.ThrowIfCancellationRequested();
     Task<Reply> pending;
@@ -126,6 +135,14 @@ namespace WhaleDesk {
      pending=Send<Reply>(client,request,token);
     }
     var reply=await pending.ConfigureAwait(false);
+    if(llama&&reply!=null){
+     string text=reply.Text();
+     if(String.IsNullOrWhiteSpace(text))
+      throw new DiaryError(DiaryFailure.Permanent,"llama-server 回覆不完整。");
+     reply.model_instance_id=reply.model;
+     reply.output=new[]{new Output{type="message",content=text}};
+     reply.stats=new Stats{input_tokens=reply.usage.prompt_tokens,total_output_tokens=reply.usage.completion_tokens};
+    }
     if(reply==null||reply.model_instance_id!=Model||reply.output==null||reply.output.Length!=1||reply.output[0].type!="message")
      throw new DiaryError(DiaryFailure.Permanent,"模型身分或回覆類型不符，未採用結果。");
     if(guarded&&(reply.stats==null||reply.stats.total_output_tokens<=0||reply.stats.total_output_tokens>=512))

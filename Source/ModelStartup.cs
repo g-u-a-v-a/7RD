@@ -66,6 +66,7 @@ namespace WhaleDesk {
    using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)){
     timeout.CancelAfter(milliseconds);
     try{
+     if(id==LlamaServer.Alias)return await LlamaServer.Inspect(endpoint,timeout.Token)!=null?LocalStatus.Ready:LocalStatus.Offline;
      using(var http=new HttpClient(new HttpClientHandler{UseProxy=false,AllowAutoRedirect=false}))
      using(var response=await http.GetAsync(LocalClient.Base(endpoint)+"/v1/models",timeout.Token)){
       if(!response.IsSuccessStatusCode)return LocalStatus.Invalid;
@@ -92,7 +93,7 @@ namespace WhaleDesk {
    switch(state){
     case LocalStatus.Ready:return "● 本機已連線  ·  "+model;
     case LocalStatus.NotLoaded:return "○ 本機服務已連線，模型尚未就緒 · 可按重新連線";
-    case LocalStatus.TimedOut:return "○ LM Studio 回應逾時 · 請確認服務後重新連線";
+    case LocalStatus.TimedOut:return "○ 本機模型回應逾時 · 請確認服務後重新連線";
     case LocalStatus.Invalid:return "○ 本機 API 回應異常 · 請檢查位址及驗證設定";
     case LocalStatus.Offline:return "○ 本機服務尚未連線 · 可按重新連線啟動模型";
     default:return "○ 本機連線狀態不明 · 請重新連線";
@@ -113,6 +114,7 @@ namespace WhaleDesk {
   internal async Task<LocalStatus> CheckStatus(Settings settings,CancellationToken token){
    token.ThrowIfCancellationRequested();
    try{
+    if(settings.Model==LlamaServer.Alias)return await StartupRuntime.Probe(settings.Endpoint,settings.Model,token);
     var listJson=await runtime.Run(new[]{"ps","--json"},12,token);
     token.ThrowIfCancellationRequested();
     List<LmsModel> models;
@@ -122,7 +124,7 @@ namespace WhaleDesk {
     var state=runtime is StartupRuntime?await StartupRuntime.Probe(settings.Endpoint,settings.Model,token):
      await runtime.ApiHasModel(settings.Endpoint,settings.Model,token)?LocalStatus.Ready:LocalStatus.Offline;
     token.ThrowIfCancellationRequested();
-    return state==LocalStatus.Ready&&!models.Any(m=>m.identifier==settings.Model)?LocalStatus.NotLoaded:state;
+    return state==LocalStatus.Ready&&!models.Any(m=>m.identifier==settings.Model&&(settings.Model!=ExecutorIdentifier||SamePath(m.path,ExecutorPath)))?LocalStatus.NotLoaded:state;
    }catch(OperationCanceledException){token.ThrowIfCancellationRequested();return LocalStatus.TimedOut;}
    catch(TimeoutException){token.ThrowIfCancellationRequested();return LocalStatus.TimedOut;}
    catch(IOException){token.ThrowIfCancellationRequested();return LocalStatus.Offline;}
@@ -130,11 +132,17 @@ namespace WhaleDesk {
   public async Task<bool> IsReady(Settings settings,CancellationToken token){return await CheckStatus(settings,token)==LocalStatus.Ready;}
   public async Task Prepare(Settings settings,Action<string> progress,CancellationToken token){
    token.ThrowIfCancellationRequested();
+   if(settings.Model==LlamaServer.Alias){
+    progress("正在檢查 llama-server · "+LlamaServer.Endpoint);
+    await LlamaServer.Ensure(settings.Endpoint,true,token,true);
+    progress("模型已就緒，可以聊天");return;
+   }
    try{await PrepareCore(settings,progress,token);}
    catch(TaskCanceledException ex){token.ThrowIfCancellationRequested();throw new TimeoutException("LM Studio 準備逾時。可按「重新連線」再試。",ex);}
   }
   async Task PrepareCore(Settings settings,Action<string> progress,CancellationToken token){
-   string endpoint=LocalClient.Base(settings.Endpoint),id=settings.Model;string expected=id==ExecutorIdentifier?ExecutorPath:ModelPath;string label=id==ExecutorIdentifier?"Qwen 9B Q4":"Qwen 35B Q3";var uri=new Uri(endpoint);if(String.IsNullOrWhiteSpace(id)||id.Length>200||id.Any(Char.IsControl))throw new IOException("請在設定填入有效的模型識別名稱。");
+   string endpoint=LocalClient.Base(settings.Endpoint),id=settings.Model;string expected=id==ExecutorIdentifier?ExecutorPath:id==Identifier?ModelPath:null;string label=id==ExecutorIdentifier?"Qwen 9B Q4":"Qwen 35B Q3";var uri=new Uri(endpoint);if(String.IsNullOrWhiteSpace(id)||id.Length>200||id.Any(Char.IsControl))throw new IOException("請在設定填入有效的模型識別名稱。");
+   if(endpoint==LlamaServer.Endpoint)throw new IOException("LM Studio 請改用原服務位址，例如 http://127.0.0.1:1234。");
    if(uri.Host!="127.0.0.1"&&uri.Host!="localhost")throw new IOException("自動啟動請使用 http://127.0.0.1 加上本機服務連接埠。");
    progress("正在檢查 LM Studio");List<LmsModel> loaded=null;
    try{loaded=ParseModels(await runtime.Run(new[]{"ps","--json"},12,token));}

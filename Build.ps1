@@ -28,6 +28,7 @@ $arguments+=@('SundayRuntime.cs','SundayProviders.cs','RuntimePanel.cs','SundayT
 $arguments+=@('AwayGames.cs','AwayProtocol.cs','AwayClient.cs','AwayButtonTarget.cs','AwayPanel.cs','DiscordBot.cs','DiscordStore.cs','DiscordTasks.cs','DiscordDesktop.cs','DiscordPanel.cs')|ForEach-Object{Join-Path $PSScriptRoot ('Source\'+$_)}
 $arguments+=('/reference:'+(Join-Path $framework 'Microsoft.CSharp.dll'))
 $arguments+=(Join-Path $PSScriptRoot 'Source\ModelStartup.cs')
+$arguments+=(Join-Path $PSScriptRoot 'Source\LlamaServer.cs')
 $arguments+=@((Join-Path $PSScriptRoot 'Source\ExperienceMemory.cs'),(Join-Path $PSScriptRoot 'Source\ExperiencePanel.cs'),(Join-Path $PSScriptRoot 'Source\WindowsStartup.cs'))
 $shared=@('SecureFiles.cs','SandboxRunner.cs','SafetyPolicy.cs','BackupService.cs')|ForEach-Object{Join-Path $PSScriptRoot ('Source\'+$_)}
 $arguments+=$shared
