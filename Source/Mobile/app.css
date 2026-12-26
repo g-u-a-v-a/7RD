@@ -1,0 +1,61 @@
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body { margin:0; display:flex; height:100vh; height:100dvh; background:#131729; color:#f5f0ea; font:16px/1.6 system-ui,sans-serif; color-scheme:dark; overflow-wrap:anywhere }
+main,aside { display:flex; flex-direction:column; padding:max(12px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left)) }
+main { min-width:0; flex:1; max-width:58rem; margin:auto; height:100%; overflow:auto }
+header,#chat { display:flex; align-items:center; gap:.6rem }
+h1,h2 { font-size:1.25rem; margin:0 auto 0 0; letter-spacing:.04em }
+h2 { font-size:1.08rem; color:#f3cb87 }
+p,label { color:#bdc5db }
+#state,#notice { margin:.45rem 0; font-size:.9rem; color:#85cfff }
+#notice { color:#f3cb87 }
+#notice:empty { display:none }
+#pair { margin:5vh auto; padding:1.4rem; max-width:30rem; background:#1c2136; border-radius:1.25rem }
+input,textarea,button { background:#292f48; color:#f5f0ea; font:inherit; padding:.6rem .8rem; border:0; border-radius:.85rem; min-height:46px }
+input,#pair button { width:100% }
+input { margin:.5rem 0 1.2rem }
+textarea { flex:1; resize:none; min-width:0 }
+button { color:#f3cb87; font-weight:600; cursor:pointer }
+form button,button[aria-current=true] { background:#f3cb87; color:#131729 }
+button:hover:enabled { filter:brightness(1.12) }
+:focus-visible { outline:3px solid #85cfff; outline-offset:2px }
+:disabled { opacity:.55; cursor:default }
+aside { width:17rem; background:#1c2136; border-right:1px solid #363e5b }
+nav { overflow:auto; padding:5px; margin:1rem -5px }
+nav button { display:block; text-align:left; width:100%; margin-bottom:.5rem; color:#f5f0ea }
+#thread { flex:1; display:flex; flex-direction:column; min-height:11rem }
+#title { border-top:1px solid #363e5b; padding:.5rem 0; width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; flex:none }
+#scroll { overflow:auto; flex:1; padding:.3rem; overflow-anchor:none; overscroll-behavior:contain }
+#older { display:block; margin:0 auto }
+article { width:fit-content; max-width:90%; margin:.8rem 0; border-radius:.2rem 1rem 1rem; background:#1e243b; padding:.7rem 1rem; white-space:pre-wrap }
+article.user { margin-left:auto; border-radius:1rem .2rem 1rem 1rem; background:#343b57 }
+strong { display:block; font-size:.82rem; color:#f3cb87; margin-bottom:.2rem }
+#chat { padding-top:.75rem }
+#menu,#close,#shade { display:none }
+#pages { display:grid; grid-template-columns:1fr 1fr; gap:.6rem; margin:1rem 0; flex:none }
+#candidates { grid-column:1/-1 }
+.choices { display:flex; flex-wrap:wrap; gap:.6rem; margin-top:1rem }
+.choices button { flex:1 0 5rem }
+dialog { background:#1e243b; color:inherit; border:1px solid #806b50; border-radius:1rem; padding:1.3rem; width:min(92%,26rem); max-height:90dvh; overflow:auto }
+dialog::backdrop { background:#080a16cc }
+#excerpt { white-space:pre-wrap; color:#f5f0ea }
+#confirm { background:#f3cb87; color:#131729 }
+#confirm.reject { background:#ffb8ad }
+aside { overflow:auto }
+#rooms { min-height:6rem }
+#panel { border-top:1px solid #363e5b; padding:.8rem .2rem; overflow:auto; flex:1; min-height:9rem }
+#hint { font-size:.9rem; margin:.4rem 0 1rem }
+#cards { display:grid; gap:.8rem; grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)) }
+#cards article { margin:0; width:100%; max-width:none; border:1px solid #393e56; border-radius:1rem; padding:1rem }
+#cards strong { font-size:1rem; margin-bottom:.6rem }
+#cards small { display:block; color:#bdc5db; margin-top:.6rem }
+.badge { display:inline-block; background:#383345; color:#ffdb99; padding:.16rem .65rem; border-radius:2rem; font-size:.9rem }
+.badge[data-state="完成"] { color:#94edd1; background:#193943 }
+.badge[data-state="未完成"],.badge[data-state="失敗"] { color:#ffb8ad; background:#492c3c }
+@media(max-width:839px){
+ #menu,#close,#shade { display:block }
+ aside { position:fixed; inset:0 auto 0 0; z-index:2; width:min(86vw,20rem) }
+ #shade { position:fixed; inset:0; background:#080a16bb; z-index:1; border-radius:0 }
+ header img { display:none }
+ header button { font-size:.9rem }
+}

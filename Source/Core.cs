@@ -11,6 +11,8 @@ using System.Threading.Tasks;
 
 namespace WhaleDesk {
  public class Settings {
+  public bool MobileEnabled {get;set;}
+  public string MobileServeHost {get;set;}
   public string Endpoint {get;set;} public string Model {get;set;} public bool AutoStartModel {get;set;}
   public double PetX {get;set;} public double PetY {get;set;}
   public bool LocalToolsEnabled {get;set;} public List<string> SearchFolders {get;set;} public List<string> ExtraApps {get;set;}

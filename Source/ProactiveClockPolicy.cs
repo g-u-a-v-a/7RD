@@ -78,7 +78,7 @@ namespace WhaleDesk {
   long serial;
   public ProactiveClockPolicy(DateTimeOffset now){Now=now;Reason="生物鐘預設關閉";}
   static DateTimeOffset Min(DateTimeOffset a,DateTimeOffset b){return a<b?a:b;}
-  bool Quiet {get{return Now.Hour>=23||Now.Hour<8;}}
+  internal bool Quiet {get{return Now.Hour>=23||Now.Hour<8;}}
   void Drop(string reason){
    Stage=ClockStage.Empty;Candidate=Guid.Empty;Next=Expiry=null;Reason=reason;
    idle=new IdleState();retry=null;

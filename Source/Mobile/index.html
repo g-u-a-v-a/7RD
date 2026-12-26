@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#131729">
+<title>7RD · Sunday</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/app.css">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<button id="shade" aria-label="收起聊天室" tabindex="-1" hidden></button>
+<aside id="sidebar" hidden>
+<header><h2>Sunday</h2><button id="close" aria-label="關閉側欄">收起</button></header>
+<div id="pages"><button id="tasks">任務</button><button id="system">系統狀態</button><button id="candidates">記憶候選</button></div>
+<h2>聊天室</h2>
+<nav id="rooms" aria-label="切換聊天室"></nav>
+</aside>
+<main id="body">
+<header><button id="menu" aria-controls="sidebar" aria-expanded="false" hidden>選單</button><img src="/icon.svg" alt="" width="44" height="44"><h1>Sunday</h1><button id="refresh">重新連線</button></header>
+<p id="state" role="status">檢查連線中…</p>
+<form id="pair" hidden>
+<h2>配對這部裝置</h2>
+<p>請從桌面「手機連線與配對」啟用 API 並產生配對碼，輸入兩分鐘內有效的配對碼。配對後可讀取所有可選聊天室的歷史、目前任務、系統狀態與候選摘要，並可批准或拒絕記憶（含桌面共用）。只在私人裝置上配對。</p>
+<label>八位數配對碼<input id="code" type="text" required inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="off"></label>
+<button>配對</button>
+</form>
+<section id="panel" hidden>
+<h2 id="heading" tabindex="-1"></h2>
+<p id="hint" role="status"></p>
+<div id="cards"></div>
+</section>
+<section id="thread" hidden>
+<h2 id="title"></h2>
+<div id="scroll" tabindex="0" role="region" aria-label="聊天紀錄">
+<button id="older" hidden>載入較早訊息</button>
+<div id="history"></div>
+</div>
+<form id="chat">
+<textarea aria-label="訊息" id="message" rows="2" maxlength="1000" required placeholder="輸入訊息 · Ctrl + Enter 送出"></textarea>
+<button id="send">送出</button>
+</form>
+</section>
+<p id="notice" role="alert"></p>
+</main>
+<dialog id="review" aria-labelledby="decision" aria-describedby="excerpt effect">
+<h2 id="decision"></h2>
+<p id="excerpt"></p>
+<p id="effect"></p>
+<div class="choices"><button id="cancel" autofocus>取消</button><button id="confirm"></button></div>
+</dialog>
+</body></html>
