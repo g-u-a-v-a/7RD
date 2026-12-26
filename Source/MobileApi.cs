@@ -12,6 +12,7 @@ namespace WhaleDesk {
  internal interface IMobileChat {
   Task<object> Status();
   Task<object> Rooms();
+  Task<object> History(string room,string cursor);
   Task<string> Send(string room,string text,CancellationToken stop);
  }
 
@@ -112,6 +113,10 @@ namespace WhaleDesk {
    switch(route){
     case "GET /api/status":result=await chat.Status();break;
     case "GET /api/rooms":result=await chat.Rooms();break;
+    case "POST /api/history":
+     var page=Parse(body,"room","cursor");
+     result=await chat.History(page["room"],page["cursor"]);
+     break;
     case "POST /api/messages":
      var data=Parse(body,"room","text");
      string room=data["room"],text=data["text"].Trim();

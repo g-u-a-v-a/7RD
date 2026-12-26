@@ -20,57 +20,120 @@ async function verify(origin, code) {
   await install;
   assert.deepEqual(cached.sort(), ['/','/app.css','/app.js','/icon.svg','/manifest.webmanifest']);
   console.log('PASS install caches only shell');
-  for (const route of ['/api/status','/api/rooms','/api/messages','/api/pair','/?code=0','/other']) {
+  for (const route of ['/api/status','/api/history','/api/rooms','/api/messages','/api/pair','/?code=0','/other']) {
     listeners.fetch({request:new Request(origin+route),respondWith:() => assert.fail('unexpected interception')});
   }
   listeners.fetch({request:new Request(origin+'/',{headers:{Authorization:'fixture'}}),
     respondWith:() => assert.fail('credentialed request')});
   console.log('PASS worker ignores API, credentials, queries and unknown paths');
-  const nodes = {};
-  const html = await (await fetch(origin)).text();
-  for (const [,id] of html.matchAll(/id="([^"]+)"/g)) {
-    nodes[id] = {value:'', replaceChildren(...rows){this.options=rows;this.value=rows[0]?.value||'';}};
+  function element() {
+    return {value:'',children:[],scrollHeight:500,focus(){},setAttribute(k,v){this[k]=v;},
+      replaceChildren(...rows){this.children=rows;},append(...rows){this.children.push(...rows);},
+      prepend(...rows){this.children.unshift(...rows);}};
   }
-  const storage = new Map();
-  const screen = () => {
-    const env = {
-      crypto:require('node:crypto').webcrypto, navigator:{onLine:true},
-      document:{getElementById:id => nodes[id],querySelectorAll:() => Object.values(nodes)},
-      window:{addEventListener:(name,fn) => listeners[name]=fn},
-      localStorage:{getItem:k => storage.get(k),setItem:(k,v) => storage.set(k,v),removeItem:k => storage.delete(k)},
-      Option:function(label,value){this.value=value;},
-      fetch:(url,opts) => fetch(origin+url,{...opts,headers:{...opts.headers,Origin:origin}})
-    };
-    return vm.createContext(env);
+  const html = await (await fetch(origin)).text();
+  const storage = () => {
+    const map = new Map();
+    return {getItem:k => map.get(k),setItem:(k,v) => map.set(k,v),removeItem:k => map.delete(k)};
   };
+  const localStorage=storage(), sessionStorage=storage();
+  const keys=[];
+  let nodes, drop=false;
   const js = await script('app.js');
-  const settle = async env => {
-    for(let i=0;i<300 && vm.runInContext('working',env);i++) await new Promise(r => setTimeout(r,10));
-    assert.equal(vm.runInContext('working',env),false);
-  };
-  const env = screen();
-  await vm.runInContext(js,env);
+  async function screen() {
+    nodes = {};
+    for (const [,id] of html.matchAll(/id="([^"]+)"/g)) nodes[id]=element();
+    const env = {
+      crypto:require('node:crypto').webcrypto, navigator:{onLine:true},AbortController,
+      document:{getElementById:id => nodes[id],querySelectorAll:() => [...Object.values(nodes),...nodes.rooms.children],
+        createElement:element},
+      window:{addEventListener:(name,fn) => listeners[name]=fn,matchMedia:() => ({matches:true,addEventListener(){}})},
+      localStorage,sessionStorage,
+      fetch:async (url,opts) => {
+        const response=await fetch(origin+url,{...opts,headers:{...opts.headers,Origin:origin}});
+        if (url==='/api/messages') {
+          keys.push(opts.headers['Idempotency-Key']);
+          if (drop) {
+            await response.text();
+            drop=false;
+            throw new TypeError('lost response');
+          }
+        }
+        return response;
+      }
+    };
+    await vm.runInNewContext(js,env);
+    return env;
+  }
+  const submit={preventDefault(){}};
+  const select=i=>nodes.rooms.children[i].onclick();
+  const type=value=>{nodes.message.value=value; nodes.message.oninput();};
+  const messages=()=>nodes.history.children.map(row=>row.children?.[1]);
+  let env=await screen();
   nodes.code.value=code;
-  nodes.pair.onsubmit({preventDefault(){}});
-  await settle(env);
-  assert.equal(nodes.chat.hidden,false);
-  assert.equal(nodes.room.options.length,2);
+  await nodes.pair.onsubmit(submit);
+  assert.equal(nodes.thread.hidden,false);
+  assert.equal(nodes.rooms.children.length,4);
   console.log('PASS pair and list rooms');
-  nodes.room.value=nodes.room.options[1].value;
-  nodes.message.value='你好 "Sunday"';
-  nodes.chat.onsubmit({preventDefault(){}});
-  await settle(env);
-  assert.equal(nodes.answer.hidden,false);
-  assert.equal(nodes.reply.textContent,'合成回覆 · 副室 · 你好 "Sunday"');
-  console.log('PASS selected room reply');
-  const reopened=screen();
-  await vm.runInContext(js,reopened);
-  assert.match(nodes.state.textContent,/合成測試/);
-  console.log('PASS automatic reconnect');
+  nodes.menu.onclick();
+  assert.equal(nodes.body.inert,true);
+  listeners.keydown({key:'Escape'});
+  assert.equal(nodes.sidebar.hidden,true);
+  console.log('PASS drawer opens and closes');
+  type('主室草稿');
+  await select(2);
+  assert.equal(nodes.message.value,'');
+  assert.equal(messages().length,24);
+  assert.ok(messages().some(x=>x.includes('桌面查看')));
+  await nodes.older.onclick();
+  await nodes.older.onclick();
+  assert.equal(messages()[0],'航程 1');
+  assert.equal(messages().length,57);
+  assert.equal(nodes.older.hidden,true);
+  console.log('PASS prepend older pages and placeholders');
+  await select(1);
+  type('你好 "Sunday"');
+  await select(0);
+  assert.equal(nodes.message.value,'主室草稿');
+  await select(1);
+  assert.equal(nodes.message.value,'你好 "Sunday"');
+  console.log('PASS isolated drafts');
+  env.navigator.onLine=false;
   listeners.offline();
-  assert.equal(nodes.chat.hidden,true);
+  await nodes.chat.onsubmit(submit);
+  assert.equal(keys.length,0);
+  assert.equal(nodes.send.disabled,true);
   assert.match(nodes.state.textContent,/離線/);
-  console.log('PASS offline disables chat');
+  assert.equal(nodes.message.value,'你好 "Sunday"');
+  console.log('PASS offline prevents send and preserves text');
+  env.navigator.onLine=true;
+  await listeners.online();
+  drop=true;
+  const sending=nodes.chat.onsubmit(submit);
+  assert.match(nodes.state.textContent,/送出中/);
+  assert.equal(nodes.send.disabled,true);
+  await sending;
+  assert.match(nodes.notice.textContent,/未確認/);
+  assert.equal(nodes.message.value,'你好 "Sunday"');
+  console.log('PASS lost response keeps unconfirmed draft');
+  env=await screen();
+  assert.match(nodes.state.textContent,/合成測試/);
+  assert.equal(nodes.title.textContent,nodes.rooms.children[1].textContent.split('　')[0]);
+  assert.equal(nodes.message.value,'你好 "Sunday"');
+  assert.equal(nodes.send.textContent,'重試');
+  console.log('PASS automatic reconnect restores room and draft');
+  await nodes.chat.onsubmit(submit);
+  assert.equal(keys.length,2);
+  assert.match(keys[0],/^[a-f0-9]{32}$/);
+  assert.equal(keys[0],keys[1]);
+  assert.deepEqual(messages(),['你好 "Sunday"','合成回覆 · 副室 · 你好 "Sunday"']);
+  assert.equal(nodes.message.value,'');
+  console.log('PASS retry reuses key and renders one turn');
+  await select(0);
+  assert.equal(nodes.message.value,'主室草稿');
+  await select(1);
+  assert.equal(nodes.message.value,'');
+  console.log('PASS success clears only sent draft');
 }
 
 async function main(){

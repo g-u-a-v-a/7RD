@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#131729">
 <title>7RD · Sunday</title>
 <link rel="manifest" href="/manifest.webmanifest">
@@ -10,21 +10,31 @@
 <script defer src="/app.js"></script>
 </head>
 <body>
-<main>
-<header><img src="/icon.svg" alt="" width="44" height="44"><h1>Sunday</h1><button id="refresh">重新連線</button></header>
+<button id="shade" aria-label="收起聊天室" tabindex="-1" hidden></button>
+<aside id="sidebar" hidden>
+<header><h2>聊天室</h2><button id="close" aria-label="關閉側欄">收起</button></header>
+<nav id="rooms" aria-label="切換聊天室"></nav>
+</aside>
+<main id="body">
+<header><button id="menu" aria-controls="sidebar" aria-expanded="false" hidden>選室</button><img src="/icon.svg" alt="" width="44" height="44"><h1>Sunday</h1><button id="refresh">重新連線</button></header>
 <p id="state" role="status">檢查連線中…</p>
 <form id="pair" hidden>
 <h2>配對這部裝置</h2>
-<p>請從桌面系統匣啟用手機連線，輸入兩分鐘內有效的配對碼。只在私人裝置上配對。</p>
+<p>請從桌面系統匣啟用手機連線，輸入兩分鐘內有效的配對碼。配對後可讀取所有未封存聊天室的歷史。只在私人裝置上配對。</p>
 <label>八位數配對碼<input id="code" type="text" required inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="off"></label>
 <button>配對</button>
 </form>
-<form id="chat" hidden>
-<label>聊天室<select id="room" required></select></label>
-<label>訊息<textarea id="message" rows="4" maxlength="1000" required placeholder="傳一則文字給 Sunday"></textarea></label>
-<button id="send">送出訊息</button>
+<section id="thread" hidden>
+<h2 id="title"></h2>
+<div id="scroll" tabindex="0" role="region" aria-label="聊天紀錄">
+<button id="older" hidden>載入較早訊息</button>
+<div id="history"></div>
+</div>
+<form id="chat">
+<textarea aria-label="訊息" id="message" rows="2" maxlength="1000" required placeholder="輸入訊息 · Ctrl + Enter 送出"></textarea>
+<button id="send">送出</button>
 </form>
+</section>
 <p id="notice" role="alert"></p>
-<section id="answer" hidden aria-live="polite"><h2>本次回覆</h2><div id="reply"></div></section>
 </main>
 </body></html>
