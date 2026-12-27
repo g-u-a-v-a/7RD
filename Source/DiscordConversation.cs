@@ -31,8 +31,15 @@ namespace WhaleDesk {
    ProactiveDiagnostics.Write(TraceEvent.task_binding,result);
    return bound==false?TaskCompleted(id):Clock.Reject(result);
   }
+  // Desktop dispatcher only. Observe the original key after admission, never the remote branch.
+  internal MoodSession Mood;
   internal bool TaskCompleted(string id){
-   if(!DiscordTasks)return Offer(ConversationItem.TaskDone(id,"完成",false));
+   if(!DiscordTasks){
+    var candidate=ConversationItem.TaskDone(id,"完成",false);
+    var accepted=Offer(candidate);
+    if(accepted&&Mood!=null&&Mood.Enabled)Mood.Complete(candidate.Key);
+    return accepted;
+   }
    TraceReason issue;long grant,number;
    var session=Remote.GetBound(out issue,out grant,out number);
    if(session==null)return Clock.Reject(issue,number);
