@@ -13,6 +13,7 @@ namespace WhaleDesk {
   readonly HashSet<string> expanded=new HashSet<string>();
   readonly CheckBox toggle;
   readonly TextBlock status;
+  internal bool Active {get{return session.Active;}}
   internal PrivateDiaryPanel(Window owner,MoodSession mood){
    this.owner=owner;
    session=new DiaryStore.PrivateDiary(mood,()=>DateTimeOffset.Now);

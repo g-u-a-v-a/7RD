@@ -45,6 +45,38 @@ namespace WhaleDesk {
   }
  }
 
+ internal sealed class LivelyOverview:StackPanel {
+  readonly Func<bool> mood,diary,footprint;
+  readonly TextBlock toneStatus,diaryStatus,footprintStatus;
+
+  internal LivelyOverview(Func<bool> mood,Func<bool> diary,Func<bool> footprint){
+   this.mood=mood;this.diary=diary;this.footprint=footprint;
+   NightPage.Label(this,"僅供查看。三項都不進聊天上下文、不送 Discord。請到「記憶」的對應分頁調整授權。","Ink");
+   toneStatus=Row("心情 · 只看不發",mood==null?null:"模擬語氣",
+    "狀態只存於記憶體，重啟 Sunday 後關閉。另勾選時，語氣標籤與取樣時間可隨私人日記保存。");
+   diaryStatus=Row("私人日記 · 只寫不發","私人日記",
+    "需先啟用本機日記。手動寫入的稿件以目前 Windows 帳戶的 DPAPI 加密保存。離開記憶工具後需重新授權，原稿保留。");
+   footprintStatus=Row("窗台足跡 · 合成試算","窗台足跡",
+    "試算只存於記憶體，關閉即清除，重啟 Sunday 後關閉。");
+   Refresh();
+  }
+  static string Status(bool? enabled){
+   return "預設關閉 · 本次工作階段"+(!enabled.HasValue?"無法使用":enabled.Value?"已授權":"未授權");
+  }
+  TextBlock Row(string title,string tab,string storage){
+   var card=JournalLayout.Card(this,title);
+   var status=NightPage.Label(card,"","Ink","Section");
+   NightPage.Label(card,storage);
+   NightPage.Label(card,tab==null?"此工作階段沒有「模擬語氣」分頁。":"入口　記憶 → "+tab,"Ink");
+   return status;
+  }
+  internal void Refresh(){
+   toneStatus.Text=Status(mood==null?(bool?)null:mood());
+   diaryStatus.Text=Status(diary());
+   footprintStatus.Text=Status(footprint());
+  }
+ }
+
  public class MemoryPanel:DockPanel {
   // Keep the preview across toolbox rebuilds, without attaching it to conversation or storage.
   static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AutoMemoryService,FootprintSession> footprints=
@@ -157,21 +189,29 @@ namespace WhaleDesk {
     AddPage(tabs,"模擬語氣",JournalLayout.Scroll(mood));
     timer.Tick+=delegate{if(conversation.Mood.Enabled&&mood.IsVisible)mood.Refresh();};
    }
-   var privatePage=new PrivateDiaryPanel(owner,schedule==null||schedule.Conversation==null?null:schedule.Conversation.Mood);
+   var tone=schedule==null||schedule.Conversation==null?null:schedule.Conversation.Mood;
+   var privatePage=new PrivateDiaryPanel(owner,tone);
    AddPage(tabs,"私人日記",JournalLayout.Scroll(privatePage));
    var footprint=new FootprintPanel(footprints.GetValue(memory,key=>new FootprintSession()));
    AddPage(tabs,"窗台足跡",JournalLayout.Scroll(footprint));
    timer.Tick+=delegate{if(footprint.Enabled&&footprint.IsVisible)footprint.Refresh();};
+   // Read only the flags. Session Read() methods advance the simulations.
+   var overview=new LivelyOverview(tone==null?null:new Func<bool>(()=>tone.Enabled),()=>privatePage.Active,()=>footprint.Enabled);
+   var overviewTab=AddPage(tabs,"授權總覽",JournalLayout.Scroll(overview));
+   tabs.SelectionChanged+=delegate{if(overviewTab.IsSelected)overview.Refresh();};
+   overview.Loaded+=delegate{overview.Refresh();};
+   timer.Tick+=delegate{if(overview.IsVisible)overview.Refresh();};
    diary.PrivatePage=privatePage;
    Unloaded+=delegate{privatePage.Close();};
    Refresh(true);
    Loaded+=(s,e)=>timer.Start();Unloaded+=(s,e)=>timer.Stop();
   }
-  void AddPage(TabControl tabs,string title,FrameworkElement content){
+  TabItem AddPage(TabControl tabs,string title,FrameworkElement content){
    content.Resources.MergedDictionaries.Add(styles);
    var tab=new TabItem{Header=title,Content=content};
    tab.SetResourceReference(FocusVisualStyleProperty,"Ring");
    tabs.Items.Add(tab);
+   return tab;
   }
   StackPanel Page(TabControl tabs,string title){
    var page=new StackPanel();
