@@ -1,11 +1,11 @@
-const cacheName = 'sunday-shell-06';
+const cacheName = 'sunday-shell-07';
 const shell = ['/', '/app.js', '/app.css', '/icon.svg', '/manifest.webmanifest'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(shell)));
 });
 // Let existing clients finish on their original shell before retiring it.
 self.addEventListener('activate', event => {
-  event.waitUntil(caches.delete('sunday-shell-05'));
+  event.waitUntil(caches.delete('sunday-shell-06'));
 });
 self.addEventListener('fetch', event => {
   const r = event.request;

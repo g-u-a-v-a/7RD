@@ -171,6 +171,37 @@ namespace WhaleDesk {
   static Task<string> Page(string room,string cursor="",int status=200){
    return Request("/api/history",status,json.Serialize(new{room,cursor}));
   }
+
+  async Task CheckTimes(){
+   var id=Guid.NewGuid().ToString("N");
+   string path=Path.Combine(Storage.Root,"Chats",id+".json");
+   Directory.CreateDirectory(Path.GetDirectoryName(path));
+   string legacy=json.Serialize(new{Id=id,Messages=new[]{new{Role="user",Text="舊問題"},new{Role="assistant",Text="舊回答"}}});
+   File.WriteAllText(path,legacy);
+   var chat=Storage.LoadChats().Single(c=>c.Id==id);
+   Check(chat.Messages.Select(m=>m.Text).SequenceEqual(new[]{"舊問題","舊回答"})&&
+    chat.Messages.All(m=>m.CreatedUtc==null)&&File.ReadAllText(path)==legacy,"legacy messages untouched, no invented time");
+   var start=DateTime.UtcNow;
+   chat.Messages.Add(new Message("user"){Text="新問題"});
+   chat.Messages.Add(SundayRuntime.OutcomeMessage(new ToolOutcome{Text="結果"},"fixture"));
+   chat.Messages.Add(new Message("assistant"){Text="新回答"});
+   var times=chat.Messages.Skip(2).Select(m=>m.CreatedUtc.Value).ToArray();
+   Check(times.All(t=>t.Kind==DateTimeKind.Utc&&t>=start&&t<=DateTime.UtcNow),"new user, tool and answer created in UTC");
+   Storage.Save(chat);
+   var saved=Storage.LoadChats().Single(c=>c.Id==id);
+   Check(saved.Messages.Select(m=>m.Text).SequenceEqual(chat.Messages.Select(m=>m.Text))&&
+    saved.Messages.Take(2).All(m=>m.CreatedUtc==null)&&saved.Messages.Skip(2).Select(m=>m.CreatedUtc.Value)
+     .SequenceEqual(times.Select(t=>t.AddTicks(-(t.Ticks%TimeSpan.TicksPerMillisecond)))),"mixed chat round trip at serializer precision");
+   var context=json.Serialize(ContextBuilder.Build(saved,settings));
+   foreach(var m in saved.Messages)m.CreatedUtc=null;
+   Check(context==json.Serialize(ContextBuilder.Build(saved,settings)),"timestamps do not affect model context");
+   plain.Messages.AddRange(chat.Messages);
+   var items=(System.Collections.ArrayList)json.Deserialize<Dictionary<string,object>>(await Page(plain.Id))["messages"];
+   Check(items.Cast<Dictionary<string,object>>().Select(m=>(string)m["created"]).SequenceEqual(
+    chat.Messages.Select(m=>m.CreatedUtc.HasValue?m.CreatedUtc.Value.ToString("yyyy-MM-ddTHH:mm:ss.fffZ",System.Globalization.CultureInfo.InvariantCulture):null)),
+    "history exposes UTC creation times and legacy nulls in order");
+   plain.Messages.Clear();
+  }
   async Task CheckPages(string rooms){
    Check(rooms.IndexOf(main.Id)<rooms.IndexOf(side.Id)&&rooms.IndexOf(side.Id)<rooms.IndexOf(twin.Id),"desktop order and pinned main");
    Check(new[]{side,twin}.All(c=>rooms.Contains("合成副室 · "+c.Id.Substring(0,8))),"duplicate labels");
@@ -416,6 +447,7 @@ namespace WhaleDesk {
      var rooms=await Request("/api/rooms",200);
      Check(rooms.Contains(chat.side.Id)&&!rooms.Contains("Messages"),"metadata");
      await chat.CheckPages(rooms);
+     await chat.CheckTimes();
      chat.offline=true;
      await Page(chat.main.Id,"",503);
      await Request("/api/status",503);

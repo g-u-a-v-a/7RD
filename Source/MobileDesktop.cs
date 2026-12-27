@@ -184,8 +184,9 @@ namespace WhaleDesk {
    else if(String.IsNullOrEmpty(m.Text)||m.Text.Length>12000||
            System.Text.RegularExpressions.Regex.IsMatch(m.Text,@"(?i)(?<![a-z])[a-z]:[\\/]|\\\\|file:/{1,3}"))kind="other";
    else kind="text";
-   if(kind=="task"&&Linked(c,m))return new{role=m.Role,kind,text=(string)null,incomplete=false,card=CardId(c)};
-   return new{role=m.Role,kind,text=kind=="text"?m.Text:null,incomplete=m.Incomplete};
+   string created=m.CreatedUtc.HasValue?m.CreatedUtc.Value.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ",System.Globalization.CultureInfo.InvariantCulture):null;
+   if(kind=="task"&&Linked(c,m))return new{role=m.Role,kind,created,text=(string)null,incomplete=false,card=CardId(c)};
+   return new{role=m.Role,kind,created,text=kind=="text"?m.Text:null,incomplete=m.Incomplete};
   }
   static string Cursor(Conversation c,int index){
    string offset=index.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -219,7 +220,7 @@ namespace WhaleDesk {
   internal static async Task<string> Run(SundayRuntime runtime,Settings settings,Conversation target,string text,CancellationToken stop){
    ChannelScope.DesktopWrite();
    stop.ThrowIfCancellationRequested();
-   var user=new Message{Role="user",Text=text};
+   var user=new Message("user"){Text=text};
    var run=await runtime.RunText(settings,target,user,stop);
    stop.ThrowIfCancellationRequested();
    if(run.State!="completed"||run.Incomplete||run.UserMessageId!=user.Id||run.ConversationId!=target.Id)

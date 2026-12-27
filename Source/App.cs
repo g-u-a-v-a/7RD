@@ -309,8 +309,8 @@ namespace WhaleDesk {
    }
    toolbox.Present(show,screenshots);
   }
-  void RecordManual(string prompt,ToolOutcome outcome){var call=QuickCommand.Parse(prompt);if(prompt.StartsWith("開啟檔案 ")||prompt.StartsWith("顯示位置 "))ExperienceMemory.Current.TryObserve("open_file",prompt,host.Settings,outcome.Success?"requested":"failed","只記錄已送出開啟／顯示位置的請求。",outcome.Text);else if(call!=null)ExperienceMemory.Current.ObserveTool(call,host.Settings,outcome);if(!current.IsMain&&current.Messages.Count==0)current.Title=prompt.Substring(0,Math.Min(18,prompt.Length));current.Messages.Add(new Message{Role="user",Text=prompt});RecordOutcome(outcome);RefreshSessions();host.Pet.Finish(outcome.Success,false);}
-  void RecordOutcome(ToolOutcome result){current.Messages.Add(new Message{Role="assistant",Source="tool",Text=result.Text,Help=result.Help,LaunchedAppId=result.LaunchedAppId,LaunchProcessId=result.LaunchProcessId,Files=result.Files,Apps=result.Apps,Knowledge=result.Knowledge,TaskId=result.TaskId,LaunchEvidence=result.LaunchEvidence});Save();Render();}
+  void RecordManual(string prompt,ToolOutcome outcome){var call=QuickCommand.Parse(prompt);if(prompt.StartsWith("開啟檔案 ")||prompt.StartsWith("顯示位置 "))ExperienceMemory.Current.TryObserve("open_file",prompt,host.Settings,outcome.Success?"requested":"failed","只記錄已送出開啟／顯示位置的請求。",outcome.Text);else if(call!=null)ExperienceMemory.Current.ObserveTool(call,host.Settings,outcome);if(!current.IsMain&&current.Messages.Count==0)current.Title=prompt.Substring(0,Math.Min(18,prompt.Length));current.Messages.Add(new Message("user"){Text=prompt});RecordOutcome(outcome);RefreshSessions();host.Pet.Finish(outcome.Success,false);}
+  void RecordOutcome(ToolOutcome result){current.Messages.Add(new Message("assistant"){Source="tool",Text=result.Text,Help=result.Help,LaunchedAppId=result.LaunchedAppId,LaunchProcessId=result.LaunchProcessId,Files=result.Files,Apps=result.Apps,Knowledge=result.Knowledge,TaskId=result.TaskId,LaunchEvidence=result.LaunchEvidence});Save();Render();}
   Button ResultButton(string label,Action action){var b=new Button{Content=label,Padding=new Thickness(8,5,8,5),Margin=new Thickness(0,6,6,0),IsEnabled=!busy&&host.Settings.LocalToolsEnabled};b.Click+=(s,e)=>{try{action();}catch(Exception ex){ExperienceMemory.Current.TryObserve("tools",label,host.Settings,"failed","結果操作未完成。",ex.Message);Notice(ex.Message);}};return b;}
   void AddResults(Message m){ShowMessageImage(m);LaunchActions(m);if(!String.IsNullOrEmpty(m.AutonomousTaskId)){AddTaskCard(m);return;}if(m.Role=="assistant"&&!String.IsNullOrEmpty(m.RuntimeTaskId)){var taskButton=new Button{Content="查看任務紀錄",Margin=new Thickness(10,0,20,8),HorizontalAlignment=HorizontalAlignment.Left,IsEnabled=!busy};taskButton.Click+=(s,e)=>{try{RuntimePanel.Show(Window,m.RuntimeTaskId);}catch(Exception ex){Notice(ex.Message);}};messages.Children.Add(taskButton);}if(m.Help!=null){HelpActions(m);return;}if(m.Knowledge!=null)foreach(var hit in m.Knowledge){
     var evidence=ResultCard("知識庫來源");
@@ -365,7 +365,7 @@ namespace WhaleDesk {
    DiscordCompletion completion;
    taskNotifications.TryGetValue(current.PendingTaskId??"",out completion);
    taskNotifications.Clear();
-   var userMessage=new Message{Role="user",Text=text,ImageId=draftImage,Completion=completion};draftImage=null;RefreshImageDraft();TextBox answer=null;SundayRun run=null;string notice="";
+   var userMessage=new Message("user"){Text=text,ImageId=draftImage,Completion=completion};draftImage=null;RefreshImageDraft();TextBox answer=null;SundayRun run=null;string notice="";
    busy=true;host.Pet.BeginThinking();BusyControls(true);input.Clear();
    cancellation=CancellationTokenSource.CreateLinkedTokenSource(SafetyPolicy.StopToken);cancellation.CancelAfter(TimeSpan.FromMinutes(4));watch=Stopwatch.StartNew();phase="正在準備任務";elapsed.Start();progress.Text=phase;
    try{

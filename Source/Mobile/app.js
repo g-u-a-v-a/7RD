@@ -48,7 +48,6 @@ function controls() {
   $('older').hidden = !next;
 }
 function reset() {
-  turns = [];
   synced = null;
   disconnected = deferred = false;
   next = null;
@@ -84,7 +83,6 @@ async function api(path, data, key, controller = request) {
   if (response.status === 401) reset();
   if (value.error === 'room') {
     $('history').replaceChildren();
-    turns = [];
     synced = null;
     $('synced').textContent = '';
     $('bottom').hidden = true;
@@ -123,18 +121,18 @@ function stamp(date, today = new Date()) {
     date.getFullYear() + '/' + two(date.getMonth()+1) + '/' + two(date.getDate()) + ' ';
   return day + two(date.getHours()) + ':' + two(date.getMinutes());
 }
-function bubble(m, observed) {
+function bubble(m) {
   const row = document.createElement('article'), label = document.createElement('strong');
   row.className = m.role;
   label.textContent = (m.role === 'user' ? '你' : m.role === 'tool' ? '工具' : 'Sunday') +
     (m.incomplete ? ' · 未完成' : '');
-  if (observed) {
+  const date = m.created ? new Date(m.created) : null;
+  if (date && Number.isFinite(date.getTime())) {
     const time = document.createElement('time');
-    time.dateTime = observed.at.toISOString();
-    time.setAttribute('data-label',observed.label);
-    time.textContent = observed.label + ' ' + stamp(observed.at);
+    time.dateTime = date.toISOString();
+    time.textContent = stamp(date);
     label.append(time);
-  }
+  } else label.textContent += ' · 時間未知';
   if (m.kind === 'task' && m.card) {
     const link = document.createElement('button');
     link.textContent = '查看任務卡';
@@ -160,11 +158,11 @@ function bottom() {
   $('scroll').scrollTop = $('scroll').scrollHeight;
   $('bottom').hidden = true;
 }
-let turns = [], synced;
+let synced;
 function updateTimes() {
-  if (synced) $('synced').textContent = '紀錄更新 ' + stamp(synced) + ' · 歷史訊息無原始時間';
+  if (synced) $('synced').textContent = '紀錄更新 ' + stamp(synced);
   for (const time of document.querySelectorAll('#history time')) {
-    time.textContent = time.getAttribute('data-label') + ' ' + stamp(new Date(time.dateTime));
+    time.textContent = stamp(new Date(time.dateTime));
   }
 }
 async function historyPage(cursor = '', force = false) {
@@ -180,20 +178,7 @@ async function historyPage(cursor = '', force = false) {
   const height = view.scrollHeight, top = view.scrollTop;
   next = page.next;
   $('older').hidden = !next;
-  const messages = page.messages;
-  // History has neither timestamps nor message IDs. Only annotate a confirmed matching tail.
-  const times = [];
-  if (!cursor) {
-    let i = messages.length;
-    for (const turn of turns) {
-      if (messages[i-2]?.role !== 'user' || messages[i-2].text !== turn.text ||
-          messages[i-1].role !== 'assistant' || messages[i-1].text !== turn.reply) break;
-      times[--i] = turn.confirmed;
-      times[--i] = turn.started;
-    }
-    turns.length = (messages.length - i) / 2;
-  }
-  const rows = messages.map((m,i) => bubble(m,times[i]));
+  const rows = page.messages.map(bubble);
   if (cursor) list.prepend(...rows);
   else list.replaceChildren(...(rows.length ? rows : ['還沒有訊息']));
   if (cursor) view.scrollTop = top + view.scrollHeight - height;
@@ -224,7 +209,6 @@ async function select(r, preserve = false) {
   room = r.id;
   if (!preserve) {
     next = synced = null;
-    turns = [];
     deferred = false;
     $('bottom').hidden = true;
     $('synced').textContent = '';
@@ -388,7 +372,6 @@ async function connect() {
   if (rooms.length) await select(original || rooms[0],!!original);
   else {
     room = '';
-    turns = [];
     showRooms();
     $('history').replaceChildren();
     $('message').value = '';
@@ -528,16 +511,14 @@ $('chat').onsubmit = event => {
     const pending = drafts[room]?.value.trim() === text ? drafts[room] : {value};
     if (!pending.key) pending.key = Array.from(crypto.getRandomValues(new Uint8Array(16)),
       n => n.toString(16).padStart(2,'0')).join('');
-    pending.started ||= Date.now();
     drafts[room] = pending;
     save();
     sending = true;
     controls();
     $('taskSummary').textContent = '任務待更新';
     state('送出中 · 等待 Sunday 回覆…');
-    let reply;
     try {
-      ({reply} = await api('messages',{room,text},pending.key));
+      await api('messages',{room,text},pending.key);
     } catch (e) {
       // These rejections precede generation. A rejected Lazy turn stays rejected for that key.
       if (['busy','offline','invalid','limit','room'].includes(e.code)) {
@@ -546,9 +527,6 @@ $('chat').onsubmit = event => {
       }
       throw e;
     }
-    turns.unshift({text,reply,started:{label:'提出',at:new Date(pending.started)},
-      confirmed:{label:'確認',at:new Date()}});
-    turns.length = Math.min(turns.length,12);
     delete drafts[room];
     $('message').value = '';
     sending = false;
