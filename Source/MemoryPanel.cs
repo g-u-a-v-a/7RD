@@ -46,6 +46,9 @@ namespace WhaleDesk {
  }
 
  public class MemoryPanel:DockPanel {
+  // Keep the preview across toolbox rebuilds, without attaching it to conversation or storage.
+  static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AutoMemoryService,FootprintSession> footprints=
+   new System.Runtime.CompilerServices.ConditionalWeakTable<AutoMemoryService,FootprintSession>();
   readonly ResourceDictionary styles=new ResourceDictionary();
   readonly AutoMemoryService service;
   readonly Window owner;
@@ -156,6 +159,9 @@ namespace WhaleDesk {
    }
    var privatePage=new PrivateDiaryPanel(owner,schedule==null||schedule.Conversation==null?null:schedule.Conversation.Mood);
    AddPage(tabs,"私人日記",JournalLayout.Scroll(privatePage));
+   var footprint=new FootprintPanel(footprints.GetValue(memory,key=>new FootprintSession()));
+   AddPage(tabs,"窗台足跡",JournalLayout.Scroll(footprint));
+   timer.Tick+=delegate{if(footprint.Enabled&&footprint.IsVisible)footprint.Refresh();};
    diary.PrivatePage=privatePage;
    Unloaded+=delegate{privatePage.Close();};
    Refresh(true);
