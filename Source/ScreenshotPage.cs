@@ -15,7 +15,8 @@ namespace WhaleDesk {
   internal readonly ScreenshotPreview Preview=new ScreenshotPreview();
   readonly CheckBox recursive=new CheckBox{Content="含子資料夾",VerticalAlignment=VerticalAlignment.Center};
   readonly TextBlock location,summary,classification;
-  readonly Button scan,classify,clear;
+  readonly Button scan,classify,clear,filter;
+  bool lowOnly;
   CancellationTokenSource running;
   internal bool Running {get{return running!=null;}}
   internal string Progress {get;private set;}
@@ -45,7 +46,7 @@ namespace WhaleDesk {
    scan.IsEnabled=false;
    var results=page.Section("整理計畫");
    var conflict=NightPage.Label(results,"","Accent");
-   NightPage.Label(results,"盤點與內容分類會先套用快取，本機 4B 只判讀未命中的圖片。清除分類只還原本次月份建議。勾選只決定搬移對象。");
+   NightPage.Label(results,"盤點與內容分類會先套用快取，本機 4B 只判讀未命中的圖片。手動改類別只更新本次建議，不寫入快取。重新盤點、內容分類或清除分類會重設手動修改。");
    results.Children.Add(bar);
    classify=NightPage.Button(bar,"內容分類");
    var cancel=NightPage.Button(bar,"取消分類");
@@ -53,6 +54,9 @@ namespace WhaleDesk {
    classify.IsEnabled=cancel.IsEnabled=clear.IsEnabled=false;
    classification=NightPage.Label(results,"","Ink");
    results.Children.Add(actions);
+   filter=NightPage.Button(actions,"只看低信心");
+   filter.IsEnabled=false;
+   filter.Click+=delegate{ShowItems(!lowOnly);};
    NightPage.Button(actions,"全選").Click+=delegate{SelectAll(true);};
    NightPage.Button(actions,"全不選").Click+=delegate{SelectAll(false);};
    var move=NightPage.Button(actions,"執行搬移");
@@ -69,6 +73,15 @@ namespace WhaleDesk {
    check.SetBinding(CheckBox.IsCheckedProperty,new Binding("Selected"){Mode=BindingMode.TwoWay,NotifyOnSourceUpdated=true});
    var row=new FrameworkElementFactory(typeof(DockPanel));
    row.AppendChild(check);
+   var choice=new FrameworkElementFactory(typeof(ComboBox));
+   choice.SetResourceReference(FrameworkElement.StyleProperty,"ToolPicker");
+   choice.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Top);
+   choice.SetValue(FrameworkElement.MarginProperty,new Thickness(0,0,8,0));
+   choice.SetValue(FrameworkElement.MinWidthProperty,98.0);
+   choice.SetValue(ItemsControl.ItemsSourceProperty,ScreenshotClassifier.Choices());
+   choice.SetBinding(System.Windows.Automation.AutomationProperties.NameProperty,new Binding("Name"){StringFormat="類別 {0}"});
+   choice.SetBinding(ComboBox.SelectedItemProperty,new Binding("Choice"){Mode=BindingMode.TwoWay,NotifyOnSourceUpdated=true});
+   row.AppendChild(choice);
    var text=new FrameworkElementFactory(typeof(TextBlock));
    text.SetBinding(TextBlock.TextProperty,new Binding("Detail"));
    text.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);
@@ -76,11 +89,14 @@ namespace WhaleDesk {
    list.ItemTemplate=new DataTemplate{VisualTree=row};
    VirtualizingStackPanel.SetVirtualizationMode(list,VirtualizationMode.Recycling);
    ScrollViewer.SetCanContentScroll(list,true);
-   Binding.AddSourceUpdatedHandler(list,(s,e)=>summary.Text=plan.Summary);
-   NightPage.Label(results,"點選列文字可在下方預覽，點圖片開啟原圖。勾選框只決定搬移對象。");
+   Binding.AddSourceUpdatedHandler(list,(s,e)=>{
+    if(e.TargetObject is ComboBox)clear.IsEnabled=true;
+    UpdateSummary();
+   });
+   NightPage.Label(results,"點選列文字可在下方預覽，點圖片開啟原圖。選「未分類」恢復月份建議。篩選時只對顯示的項目全選、全不選或搬移。");
    ToolPage.List(results,list,"盤點後會在這裡列出圖片與建議。","Detail");
    Preview.Attach(results,settings);
-   list.SelectionChanged+=delegate{Preview.Select(plan.Root,list.SelectedItem as ScreenshotItem);};
+   list.SelectionChanged+=(s,e)=>{if(e.OriginalSource==list)Preview.Select(plan.Root,list.SelectedItem as ScreenshotItem);};
    Action<string> operation=reason=>{
     bool free=reason==null;
     occupied=!free;
@@ -99,6 +115,7 @@ namespace WhaleDesk {
     if(running!=null||plan.Items.Count==0)return;
     running=CancellationTokenSource.CreateLinkedTokenSource(lifetime);
     operation("內容分類中，暫停盤點、搬移、復原與修改建議。可收合到系統匣繼續。");
+    if(lowOnly)ShowItems(false);
     classify.IsEnabled=clear.IsEnabled=false;
     cancel.IsEnabled=true;
     report.Text="";
@@ -114,6 +131,7 @@ namespace WhaleDesk {
      operation(null);
      cancel.IsEnabled=false;
      classify.IsEnabled=clear.IsEnabled=true;
+     ShowItems(false);
     }
    };
    Func<bool,Task> execute=async restore=>{
@@ -121,11 +139,11 @@ namespace WhaleDesk {
     bar.IsEnabled=false;
     feedback.ScrollToHome();
     try{
-     var batch=restore?await Task.Run(()=>ScreenshotMove.Last(),lifetime):ScreenshotBatch.Prepare(plan);
+     var batch=restore?await Task.Run(()=>ScreenshotMove.Last(),lifetime):ScreenshotBatch.Prepare(plan,lowOnly);
      if(batch==null){report.Text="沒有可復原的批次。";return;}
      string message=restore?
       "復原上一批剩餘 "+batch.Remaining.Count+" 項？\n搬回原始位置："+batch.Root+" 及其子資料夾":
-      "搬移勾選的 "+batch.Entries.Length+" 項（"+batch.Entries.Sum(i=>i.Bytes).ToString("N0")+" B）？\n目的地："+Path.Combine(batch.Root,"整理後")+
+      "搬移"+(lowOnly?"低信心清單中":"")+"勾選的 "+batch.Entries.Length+" 項（"+batch.Entries.Sum(i=>i.Bytes).ToString("N0")+" B）？\n目的地："+Path.Combine(batch.Root,"整理後")+
       "\n僅能復原最近一次有搬移成功的批次。";
      if(lifetime.IsCancellationRequested||!confirm(message+"\n同名或已變更的檔案會跳過。"))return;
      report.Text=restore?"正在復原…":"正在寫入復原紀錄並搬移…";
@@ -242,14 +260,23 @@ namespace WhaleDesk {
    plan=result;
    Progress=null;classification.Text="";
    classify.IsEnabled=plan.Items.Count>0;
-   clear.IsEnabled=plan.Items.Any(i=>ScreenshotClassifier.IsCategory(i.Category));
-   list.ItemsSource=plan.Items;
-   summary.Text=plan.Summary;
+   clear.IsEnabled=plan.Items.Any(i=>i.HasSuggestion);
+   ShowItems(false);
+  }
+  void ShowItems(bool onlyLow){
+   lowOnly=onlyLow;
+   filter.IsEnabled=plan.Items.Any(i=>i.LowConfidence);
+   filter.Content=lowOnly?"顯示全部":"只看低信心";
+   list.ItemsSource=lowOnly?plan.Items.Where(i=>i.LowConfidence).ToList():plan.Items;
+   UpdateSummary();
+  }
+  void UpdateSummary(){
+   summary.Text=plan.Summary+(lowOnly?"\n只看原判定低信心 "+list.Items.Count+" 張 · 其中已勾選 "+list.Items.Cast<ScreenshotItem>().Count(i=>i.Selected):"");
   }
   void SelectAll(bool value){
-   foreach(var item in plan.Items)item.Selected=value;
+   foreach(ScreenshotItem item in list.Items)item.Selected=value;
    list.Items.Refresh();
-   summary.Text=plan.Summary;
+   UpdateSummary();
   }
  }
 }
