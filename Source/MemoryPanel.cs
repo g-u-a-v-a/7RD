@@ -144,9 +144,17 @@ namespace WhaleDesk {
      service.Change(()=>service.Store.Clear());Refresh(true);result.Text="已清空背景記憶與待整理內容。";
     }
    },"Destructive").IsEnabled=writable;
-   Refresh(true);
    var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
-   timer.Tick+=(s,e)=>Refresh(false);Loaded+=(s,e)=>timer.Start();Unloaded+=(s,e)=>timer.Stop();
+   timer.Tick+=(s,e)=>Refresh(false);
+   if(schedule!=null&&schedule.Conversation!=null){
+    var conversation=schedule.Conversation;
+    if(conversation.Mood==null)conversation.Mood=new MoodSession();
+    var mood=new MoodPanel(conversation.Mood);
+    AddPage(tabs,"模擬語氣",JournalLayout.Scroll(mood));
+    timer.Tick+=delegate{if(conversation.Mood.Enabled&&mood.IsVisible)mood.Refresh();};
+   }
+   Refresh(true);
+   Loaded+=(s,e)=>timer.Start();Unloaded+=(s,e)=>timer.Stop();
   }
   void AddPage(TabControl tabs,string title,FrameworkElement content){
    content.Resources.MergedDictionaries.Add(styles);
