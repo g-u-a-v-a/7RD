@@ -4,12 +4,12 @@
 
 **判定方式**：「已實作」代表目前建置／介面有可達的程式流程；「部分實作」代表較大需求只有受限子集；「尚未實作」代表目前正式版未找到相應的入口與執行鏈。已實作不等於現在已啟用、已有資料，或在所有環境都驗收成功。
 
-正式版根目錄（以下稱 `P`）：[WhaleDesk](..)。文中的 `Source/檔名.cs:行號` 均相對於 P；行號是本次版本的定位提示，修改程式後需重新核對。工作區根目錄（以下稱 `W`）：[Sunday](..)。這五份文件放在 W/docs。
+原盤點以 `P` 表示正式版根目錄，`W` 表示當時的工作區。下方目錄樹與磁碟狀態沿用當時記錄。在[本儲存庫](..)中，`Source/` 與 `docs/` 位於同一層。原始碼行號僅供定位，版本變更後需重新核對。
 
 ## 1. 版本與專案邊界
 
 - 對外名稱是 **Sunday**；可執行檔與 C# 命名空間仍為 `WhaleDesk.exe`／`WhaleDesk`。Sunday 是桌面助手，不是重新訓練或改名後的 Qwen 權重。
-- W 目前主要是工作階段、測試候選與備份資料。最近的階段原始碼是 `work/SundayCoreStage6Games/Source`；實際部署位置在 P。
+- 原盤點時，W 主要存放工作階段、測試候選與備份資料，階段原始碼位於 `work/SundayCoreStage6Games/Source`，部署位置為 P。
 - 以 `P/Tests/Reports/GameExpansion/candidate-manifest.json` 為版本依據，本次核對 61 個 Source 檔案均符合清單；最新階段副本也符合。主程式 SHA-256：
   `D4283629F38CE22DADBDD0E2190D18F5956E86BF40C23C3395495266FBF350F4`。
 - `work/games-current-state.json` 的 `ProductionExpectedHash` 是部署前的版本守門值，不能誤當目前正式版雜湊。
@@ -105,7 +105,7 @@ P/Data/Tasks、Collaborations、WebResearch、Bilibili
 | HKCU Run 的 `Sunday.DesktopAssistant` | 使用者登入 Windows 後啟動桌寵 | 不等於開機前服務或自行登入 |
 | LM Studio 模型與 HoYoPlay 遊戲目錄 | 外部模型／遊戲資產 | 不在 P 快照內 |
 
-W/docs 位於 P 外，因此目前程式的「完整備份」也不會自動包含這次新增的文件。
+`docs/` 已納入版本控制。部署時是否包含文件、完整備份是否涵蓋文件，須另核對部署內容與備份清單。
 
 ## 4. Source 檔案責任對照
 
@@ -137,7 +137,7 @@ W/docs 位於 P 外，因此目前程式的「完整備份」也不會自動包�
 | 檔名索引 | FileIndex.cs | FileSystemWatcher、增量更新、新檔標記；也含 MemoryNotes |
 | 檔案預覽 | FilePreview.cs | 搜尋結果圖片縮圖與放大 |
 | 系統資訊 | SystemMonitor.cs | CPU、RAM、磁碟、GPU 引擎與專用顯存取樣 |
-| 背景記憶 | AutoMemory.cs | 記憶政策、驗證、儲存、空閒分類排程 |
+| 背景記憶 | AutoMemory.cs | S1 明確記住、驗證與儲存，舊分類佇列已凍結 |
 | 記憶 UI | MemoryPanel.cs | 手動／自動背景筆記、修改、刪除、開關與匯出 |
 | 經驗資料 | ExperienceMemory.cs | 操作條件、失敗／觀測、人工驗證、引用、匯出 |
 | 經驗 UI | ExperiencePanel.cs | 經驗的確認、修正、停用、刪除 |
@@ -180,7 +180,7 @@ W/docs 位於 P 外，因此目前程式的「完整備份」也不會自動包�
 | 依賴 | 程式碼所用方式與限制 |
 |---|---|
 | Windows x64、.NET Framework 4.8 | WPF + WinForms 系統匣／檔案對話框；P/WhaleDesk.exe.config 宣告 v4.8 |
-| LM Studio | HTTP loopback API；一般聊天 /v1/chat/completions，記憶分類另用 /api/v1/chat，模型能力檢查 /api/v1/models |
+| LM Studio | HTTP loopback API；一般聊天 /v1/chat/completions，模型能力檢查 /api/v1/models。舊記憶分類器保留 /api/v1/chat 路徑，S1 不排程分類 |
 | lms.exe | 啟動／載入由 CLI 處理，不包含下載模型功能；設定中的自訂模型可沿用已載入狀態 |
 | Qwen 9B Q4 | 預設識別名 qwen3.5-9b-q4；自動載入指定 GGUF，context 8192、gpu 0.75、parallel 1 |
 | 舊 Qwen 35B Q3 | 保留識別名 qwen3.5-35b-a3b-q3；context 4096、gpu 0.35、parallel 1 |
@@ -198,7 +198,7 @@ W/docs 位於 P 外，因此目前程式的「完整備份」也不會自動包�
 | Data/settings.json | Endpoint、Model、AutoStartModel、PetX/Y、LocalToolsEnabled、SearchFolders、ExtraApps | loopback:1234、9B、自動載入與工具啟用；4 個搜尋資料夾、3 個額外程式。未列私人路徑 |
 | Data/away-settings.json | Enabled | true；實際固定授權仍需獨立驗證 |
 | Data/safety.json | Version=1、ReadOnly、ScriptsEnabled、KnowledgeEnabled、AutoBackup | 未見檔案；程式預設 ReadOnly=false，其餘三項 true；損毀時拒絕操作 |
-| Data/auto-memory.json | Enabled、Revision、Facts、Pending、Seen | 未見檔案；程式有預設啟用與按需寫入流程 |
+| Data/auto-memory.json | Enabled、SuppressContext、Revision、Facts、Explicit、Pending、Seen | 原盤點未見檔案。新建時 Enabled 預設為 true，允許在符合條件時明確記住，舊 Pending 不自動套用（AutoMemory.cs:23–28、86–105） |
 | Data/memory.json | Text | 已存在；不在文件轉錄內容 |
 | Data/experiences.json | Version、Enabled、Cases | 已存在；不轉錄個人經驗內容 |
 | Data/app-aliases.json | Alias、AppId、Name、Path、Arguments、SourceMessageId、Updated 陣列 | 已存在；不轉錄私人名稱與路徑 |

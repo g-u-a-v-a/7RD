@@ -2,6 +2,8 @@
 
 2026-12-22，feature/chat-rooms-s5，基底 main 8ce18e619ca3977e25e1e201c1bb5537adefecf4。待 Master 真人驗收，未合併、未部署。只由 S5 腳本編譯組裝器，正式聊天與 Build.ps1 未接線。
 
+以上為開工時的紀錄。後續合成預覽已通過真人驗收，見[進度紀錄](PROJECT_STATUS.md)。基準 `810193a` 的 `Build.ps1:31` 已納入 `ChatRoomContext.cs`，桌面記憶組裝使用 `RoomContextBuilder.AddMemories`（`Source/DesktopRecall.cs:30–34`）。部署狀態未核實。
+
 ## 配額與組裝
 
 RoomContextBuilder 建構時指定 S2 store、純系統提示及可選的 ITokenCounter、IRoomContextReader。Build(roomId, limit) 回傳結構化內容與明細。系統提示是可信設定，呼叫端不可混入其他對話、日記或記憶。下表使用合成提示 1,008 個 ASCII 字元，單位為估算 token。
