@@ -88,8 +88,11 @@ internal static class ScreenshotPlanTests {
    var toggle=(System.Windows.Automation.Provider.IToggleProvider)new System.Windows.Automation.Peers.CheckBoxAutomationPeer(box);
    toggle.Toggle();layout();
    Check(selected(1),"check one");
+   Check(Find<TextBlock>(host).Any(t=>t.Text.Contains("預估搬移 "+((ScreenshotItem)box.DataContext).Bytes.ToString("N0")+" B")),
+    "single checkbox updates move estimate");
    toggle.Toggle();layout();
    Check(selected(0),"uncheck one");
+   Check(Find<TextBlock>(host).Any(t=>t.Text.Contains("預估搬移 0 B")),"uncheck clears estimate");
    click("全選");Check(selected(4)&&Find<CheckBox>(list).All(c=>c.IsChecked==true),"select all");
    click("全不選");Check(selected(0)&&Find<CheckBox>(list).All(c=>c.IsChecked==false),"clear selection");
    recursive.IsChecked=true;layout();
@@ -318,6 +321,9 @@ internal static class ScreenshotPlanTests {
     File.WriteAllText(Path.Combine(sub,"fake."+ext),ext);
    var before=Snapshot(root);
    var token=CancellationToken.None;
+   var empty=new ScreenshotPlan().Summary;
+   Check(empty.Contains("共 0 張")&&empty.Contains("原判定低信心 0 張")&&empty.Contains("已勾選 0 張")&&
+    empty.Contains("預估搬移 0 B")&&ScreenshotClassifier.Choices().All(c=>empty.Contains(c+" 0")),"empty summary includes zero categories and totals");
    var top=ScreenshotPlan.Scan(root,false,token);
    Check(top.Items.Select(i=>i.Name).SequenceEqual(new[]{"a.BMP","b.bmp","bad.png","c.png"}),"top level, case and non-image exclusion");
    var first=top.Items.First();
@@ -326,6 +332,16 @@ internal static class ScreenshotPlanTests {
    Check(first.Bytes==top.Items[1].Bytes&&top.DuplicateGroups==0,"same size different content");
    Check(first.Category=="2026-12"&&first.Target==@"整理後\2026-12\a.BMP","month and relative target");
    Check(top.Items[2].Dimensions=="尺寸讀不到"&&top.Items[2].Category=="待確認","damaged item flagged and scan continues");
+   Check(top.Summary.Contains("未分類 4"),"month and damaged suggestions count as unclassified");
+   first.Suggest("遊戲","低",cached:true);
+   top.Items[1].Suggest("文件","中");
+   top.Items[2].Suggest(failure:"尺寸讀不到");
+   top.Items[3].Suggest("遊戲","高");
+   first.Selected=top.Items[3].Selected=true;
+   var mixed=top.Summary;
+   Check(mixed.Contains("遊戲 2 · 聊天 0 · 文件 1 · 網頁 0 · 其他 0 · 未分類 1")&&mixed.Contains("原判定低信心 1 張")&&
+    mixed.Contains("已勾選 2 張")&&mixed.Contains("預估搬移 "+(first.Bytes+top.Items[3].Bytes).ToString("N0")+" B"),
+    "mixed predictions, cache hit, failure and checked bytes");
    var plan=ScreenshotPlan.Scan(root,true,token);
    Check(plan.Items.Count==12&&plan.Items.Count(i=>i.Relative.StartsWith(@"sub\"))==8,"recursive list and eight supported extensions");
    Check(plan.DuplicateGroups==2&&plan.Items.Count(i=>i.Duplicate>0)==4&&

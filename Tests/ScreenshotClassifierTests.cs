@@ -362,18 +362,26 @@ internal static class ScreenshotClassifierTests {
    Check(nested().Category=="2026-11"&&!nested().Detail.Contains("4B"),"rescan discards old classification");
    lowAt=calls+4;
    run("內容分類");
+   Func<string> summary=()=>Find<TextBlock>(host).Single(t=>t.Text.StartsWith("全體盤點")).Text;
+   Check(summary().Contains("聊天 4")&&summary().Contains("未分類 1")&&summary().Contains("原判定低信心 1 張"),
+    "classification refreshes summary");
    var entry=nested();
    var hidden=(ScreenshotItem)list.Items[0];
    hidden.Selected=true;
    click("只看低信心");
    Check(list.Items.Count==1&&nested()==entry&&entry.LowConfidence,"low confidence filter excludes high and damaged rows");
+   Check(summary().Contains("全體盤點共 5 張")&&summary().Contains("可見項目（只看低信心）")&&summary().Contains("聊天 1")&&
+    summary().Contains("未分類 0")&&summary().Contains("已勾選 0 張")&&summary().Contains("預估搬移 0 B"),
+    "visible summary excludes hidden check and retains inventory total");
    var picker=Find<ComboBox>(list).Single();
    Check(!picker.IsEditable&&picker.Items.Cast<string>().SequenceEqual(new[]{"遊戲","聊天","文件","網頁","其他","未分類"})&&
     (string)picker.SelectedItem=="聊天","row picker shows prediction and only six fixed choices");
    picker.SelectedItem="文件";layout();
+   Check(summary().Contains("聊天 0 · 文件 1")&&summary().Contains("原判定低信心 1 張"),"manual edit recounts without changing confidence");
    Check(entry.Target==@"整理後\文件\2026-11\sub\0.png"&&Find<TextBlock>(list).Any(t=>t.Text.Contains(entry.Target)&&
     t.Text.Contains("手動")&&t.Text.Contains("信心：低")&&t.Text.Contains("重複組"))&&!entry.Selected,"manual change updates bound target, retains original confidence and warnings");
    picker.SelectedItem="未分類";layout();
+   Check(summary().Contains("文件 0")&&summary().Contains("未分類 1"),"manual reset recounts unclassified");
    Check(entry.Target==@"整理後\2026-11\sub\0.png"&&entry.Choice=="未分類"&&list.Items.Count==1,"unclassified restores month and keeps reviewed row visible");
    picker.SelectedItem="網頁";layout();
    click("全選");click("全不選");
@@ -381,11 +389,16 @@ internal static class ScreenshotClassifierTests {
    batch.SelectedItem="其他";layout();
    Check(!button("套用至勾選項目").IsEnabled,"hidden check alone cannot enable batch");
    click("全選");click("套用至勾選項目");
+   Check(summary().Contains("網頁 0 · 其他 1")&&summary().Contains("已勾選 1 張")&&
+    summary().Contains("預估搬移 "+entry.Bytes.ToString("N0")+" B"),"filtered batch recounts visible category and bytes");
    Check(hidden.Choice=="聊天"&&hidden.Selected&&entry.Selected&&(string)Find<ComboBox>(list).Single().SelectedItem=="其他"&&
     Find<TextBlock>(list).Any(t=>t.Text.Contains(@"整理後\其他\2026-11\sub\0.png")),"filtered batch refreshes picker and path immediately");
    click("復原批次改類別");
+   Check(summary().Contains("網頁 1 · 其他 0"),"undo refreshes category totals");
    Check(entry.Choice=="網頁"&&entry.LowConfidence&&!button("復原批次改類別").IsEnabled,"batch undo restores manual override in filtered view");
    click("顯示全部");
+   Check(summary().Contains("全部項目")&&summary().Contains("聊天 3")&&summary().Contains("已勾選 2 張")&&
+    summary().Contains("預估搬移 "+(entry.Bytes+hidden.Bytes).ToString("N0")+" B"),"show all restores hidden counts and bytes");
    Check(list.Items.Count==5&&nested().Choice=="網頁"&&hidden.Selected,"show all keeps overrides and checks");
    click("只看低信心");click("全選");
    batch.SelectedItem="網頁";layout();

@@ -74,11 +74,11 @@ namespace WhaleDesk {
    batchChoice.SelectionChanged+=delegate{UpdateBatchButtons();};
    applyBatch.Click+=delegate{
     plan.ApplyBatch((string)batchChoice.SelectedItem,lowOnly);
-    UpdateBatchButtons();
+    UpdateSummary();
    };
    undoBatch.Click+=delegate{
     plan.UndoBatch();
-    UpdateBatchButtons();
+    UpdateSummary();
    };
    UpdateBatchButtons();
    var report=new TextBlock{TextWrapping=TextWrapping.Wrap};
@@ -288,11 +288,11 @@ namespace WhaleDesk {
    lowOnly=onlyLow;
    filter.IsEnabled=plan.Items.Any(i=>i.LowConfidence);
    filter.Content=lowOnly?"顯示全部":"只看低信心";
-   list.ItemsSource=lowOnly?plan.Items.Where(i=>i.LowConfidence).ToList():plan.Items;
+   list.ItemsSource=lowOnly?plan.VisibleItems(true).ToList():plan.Items;
    UpdateSummary();
   }
   void UpdateSummary(){
-   summary.Text=plan.Summary+(lowOnly?"\n只看原判定低信心 "+list.Items.Count+" 張 · 其中已勾選 "+list.Items.Cast<ScreenshotItem>().Count(i=>i.Selected):"");
+   summary.Text=plan.SummaryFor(lowOnly);
    UpdateBatchButtons();
   }
   void UpdateBatchButtons(){
