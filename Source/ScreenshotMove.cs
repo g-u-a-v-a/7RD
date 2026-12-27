@@ -18,7 +18,7 @@ namespace WhaleDesk {
   internal readonly HashSet<int> Remaining=new HashSet<int>();
   internal MoveHistoryItem History;
   internal static ScreenshotBatch Prepare(ScreenshotPlan plan,bool lowOnly=false){
-   var entries=plan.Items.Where(i=>i.Selected&&(!lowOnly||i.LowConfidence)).Select(i=>new ScreenshotEntry{
+   var entries=plan.CheckedItems(lowOnly).Select(i=>new ScreenshotEntry{
     Relative=i.Relative,Target=i.Target,Bytes=i.Bytes,UtcTicks=i.Modified.ToUniversalTime().Ticks,Digest=i.Digest,FileId=i.FileId
    }).ToArray();
    if(entries.Length==0)throw new InvalidOperationException("請先勾選要搬移的圖片。");

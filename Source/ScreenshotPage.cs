@@ -15,7 +15,8 @@ namespace WhaleDesk {
   internal readonly ScreenshotPreview Preview=new ScreenshotPreview();
   readonly CheckBox recursive=new CheckBox{Content="含子資料夾",VerticalAlignment=VerticalAlignment.Center};
   readonly TextBlock location,summary,classification;
-  readonly Button scan,classify,clear,filter;
+  readonly Button scan,classify,clear,filter,applyBatch,undoBatch;
+  readonly ComboBox batchChoice=new ComboBox{ItemsSource=ScreenshotClassifier.Choices(),MinWidth=98};
   bool lowOnly;
   CancellationTokenSource running;
   internal bool Running {get{return running!=null;}}
@@ -62,6 +63,24 @@ namespace WhaleDesk {
    var move=NightPage.Button(actions,"執行搬移");
    var undo=NightPage.Button(actions,"復原上一批");
    var history=new MoveHistoryPanel(results,actions,ScreenshotMove.History,lifetime);
+   var edits=new WrapPanel();
+   results.Children.Add(edits);
+   edits.SetBinding(UIElement.IsEnabledProperty,new Binding("IsEnabled"){Source=actions});
+   NightPage.Label(edits,"批次類別","Ink").VerticalAlignment=VerticalAlignment.Center;
+   System.Windows.Automation.AutomationProperties.SetName(batchChoice,"批次類別");
+   edits.Children.Add(batchChoice);
+   applyBatch=NightPage.Button(edits,"套用至勾選項目");
+   undoBatch=NightPage.Button(edits,"復原批次改類別");
+   batchChoice.SelectionChanged+=delegate{UpdateBatchButtons();};
+   applyBatch.Click+=delegate{
+    plan.ApplyBatch((string)batchChoice.SelectedItem,lowOnly);
+    UpdateBatchButtons();
+   };
+   undoBatch.Click+=delegate{
+    plan.UndoBatch();
+    UpdateBatchButtons();
+   };
+   UpdateBatchButtons();
    var report=new TextBlock{TextWrapping=TextWrapping.Wrap};
    report.SetResourceReference(TextBlock.ForegroundProperty,"Ink");
    var feedback=new ScrollViewer{Content=report,MaxHeight=160,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
@@ -91,10 +110,9 @@ namespace WhaleDesk {
    VirtualizingStackPanel.SetVirtualizationMode(list,VirtualizationMode.Recycling);
    ScrollViewer.SetCanContentScroll(list,true);
    Binding.AddSourceUpdatedHandler(list,(s,e)=>{
-    if(e.TargetObject is ComboBox)clear.IsEnabled=true;
     UpdateSummary();
    });
-   NightPage.Label(results,"點選列文字可在下方預覽，點圖片開啟原圖。選「未分類」恢復月份建議。篩選時只對顯示的項目全選、全不選或搬移。");
+   NightPage.Label(results,"篩選時只對顯示的項目全選、全不選、套用類別或搬移。可復原最近一次批次改類別，保留之後的逐張修改。選「未分類」恢復月份建議。點選列文字可在下方預覽，點圖片開啟原圖。");
    ToolPage.List(results,list,"盤點後會在這裡列出圖片與建議。","Detail");
    Preview.Attach(results,settings);
    list.SelectionChanged+=(s,e)=>{if(e.OriginalSource==list)Preview.Select(plan.Root,list.SelectedItem as ScreenshotItem);};
@@ -263,7 +281,7 @@ namespace WhaleDesk {
    plan=result;
    Progress=null;classification.Text="";
    classify.IsEnabled=plan.Items.Count>0;
-   clear.IsEnabled=plan.Items.Any(i=>i.HasSuggestion);
+   batchChoice.SelectedIndex=-1;
    ShowItems(false);
   }
   void ShowItems(bool onlyLow){
@@ -275,6 +293,14 @@ namespace WhaleDesk {
   }
   void UpdateSummary(){
    summary.Text=plan.Summary+(lowOnly?"\n只看原判定低信心 "+list.Items.Count+" 張 · 其中已勾選 "+list.Items.Cast<ScreenshotItem>().Count(i=>i.Selected):"");
+   UpdateBatchButtons();
+  }
+  void UpdateBatchButtons(){
+   clear.IsEnabled=!Running&&plan.Items.Any(i=>i.HasSuggestion);
+   batchChoice.IsEnabled=plan.Items.Count>0;
+   var choice=batchChoice.SelectedItem as string;
+   applyBatch.IsEnabled=choice!=null&&plan.CheckedItems(lowOnly).Any(i=>i.Choice!=choice);
+   undoBatch.IsEnabled=plan.CanUndoBatch;
   }
   void SelectAll(bool value){
    foreach(ScreenshotItem item in list.Items)item.Selected=value;

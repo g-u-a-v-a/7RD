@@ -271,7 +271,16 @@ internal static class ScreenshotAutoTests {
    var priorCache=File.ReadAllText(cache);
    item.Choice="文件";
    Check(item.Choice!=original&&File.ReadAllText(cache)==priorCache,"editing a cached suggestion leaves persisted cache unchanged");
+   click("全選");
+   var batch=ScreenshotClassifierTests.Find<ComboBox>(host).Single(c=>System.Windows.Automation.AutomationProperties.GetName(c)=="批次類別");
+   var stamp=File.GetLastWriteTimeUtc(cache);
+   batch.SelectedItem="未分類";click("套用至勾選項目");
+   Check(item.Choice=="未分類"&&File.ReadAllText(cache)==priorCache&&File.GetLastWriteTimeUtc(cache)==stamp,"batch leaves cache untouched");
+   click("復原批次改類別");
+   Check(item.Choice=="文件"&&File.ReadAllText(cache)==priorCache&&File.GetLastWriteTimeUtc(cache)==stamp,"undo restores override without rewriting cache");
+   click("套用至勾選項目");
    click("清除分類");
+   Check(!button("復原批次改類別").IsEnabled,"clear drops batch undo");
    Check(item.Category=="2026-11"&&!button("清除分類").IsEnabled,"tool page restores month only");
    int count=calls;
    click("內容分類");

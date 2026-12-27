@@ -128,11 +128,45 @@ internal static class ScreenshotClassifierTests {
    var before=Snapshot(root);
    var plan=ScreenshotPlan.Scan(root,false,CancellationToken.None);
    if(args.Contains("--live"))Live(plan);
-   else Test(plan);
+   else{Test(plan);Batch(plan);}
    Check(before.SequenceEqual(Snapshot(root))&&!Directory.Exists(SecureFiles.Home),"read-only paths, UTC ticks, SHA-256 and no app storage");
    if(!args.Contains("--live"))Page(root);
    Console.WriteLine(passed+" passed");return 0;
   }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
+ }
+ static void Batch(ScreenshotPlan plan){
+  var items=plan.Items;
+  items[0].Suggest("遊戲","低",cached:true);
+  items[1].Suggest(failure:"測試失敗");
+  items[2].Suggest("文件","低");
+  items[2].Choice="其他";
+  items[0].Selected=items[1].Selected=true;
+  items[2].Selected=false;
+  var prior=items.Select(i=>i.Detail).ToArray();
+  plan.ApplyBatch("聊天",false);
+  Check(items[0].Target==@"整理後\聊天\2026-11\0.png"&&items[1].Target==@"整理後\聊天\2026-11\1.png"&&
+   items[2].Detail==prior[2]&&!items[2].Selected,"batch updates both checked paths and leaves unchecked low row untouched");
+  foreach(var invalid in new[]{null,"","照片","文件 ",@"..\聊天","待確認"}){
+   bool refused=false;
+   try{plan.ApplyBatch(invalid,false);}catch(ArgumentException){refused=true;}
+   Check(refused&&items.Take(2).All(i=>i.Choice=="聊天")&&plan.CanUndoBatch,"reject batch without losing undo ["+invalid+"]");
+  }
+  plan.ApplyBatch("聊天",false);
+  items[1].Selected=false;
+  plan.UndoBatch();
+  Check(prior.SequenceEqual(items.Select(i=>i.Detail))&&!items[1].Selected&&!plan.CanUndoBatch,
+   "undo after no-op restores cached prediction and failure regardless of later check changes");
+  items[1].Selected=items[2].Selected=true;
+  plan.ApplyBatch("網頁",true);
+  Check(items[1].Detail==prior[1]&&items[1].Selected&&items.Where(i=>i.LowConfidence).All(i=>i.Choice=="網頁"),
+   "filtered batch updates both low rows only");
+  plan.ApplyBatch("未分類",true);
+  Check(items[0].Target==@"整理後\2026-11\0.png"&&items[2].Target==@"整理後\2026-11\2.png",
+   "batch unclassified restores month suggestions");
+  items[0].Choice="文件";
+  plan.UndoBatch();
+  Check(items[0].Choice=="文件"&&items[2].Choice=="網頁"&&!plan.CanUndoBatch,
+   "only latest batch undone and newer individual edit preserved");
  }
  static void Test(ScreenshotPlan plan){
   var items=plan.Items;
@@ -266,6 +300,9 @@ internal static class ScreenshotClassifierTests {
    };
    Action<string> run=name=>{click(name);wait(()=>button("開始盤點").IsEnabled);};
    var list=Find<ListBox>(host).Single();
+   var batch=Find<ComboBox>(host).Single(c=>System.Windows.Automation.AutomationProperties.GetName(c)=="批次類別");
+   Check(!batch.IsEnabled&&batch.SelectedIndex==-1&&!button("套用至勾選項目").IsEnabled&&!button("復原批次改類別").IsEnabled,
+    "batch starts inactive with no default target");
    Func<ScreenshotItem> nested=()=>list.Items.Cast<ScreenshotItem>().Single(i=>i.Relative==@"sub\0.png");
    Check(!button("內容分類").IsEnabled,"classification unavailable before scan");
    page.Choose(root);
@@ -341,10 +378,20 @@ internal static class ScreenshotClassifierTests {
    picker.SelectedItem="網頁";layout();
    click("全選");click("全不選");
    Check(hidden.Selected&&!entry.Selected,"filtered selection does not modify hidden checks");
+   batch.SelectedItem="其他";layout();
+   Check(!button("套用至勾選項目").IsEnabled,"hidden check alone cannot enable batch");
+   click("全選");click("套用至勾選項目");
+   Check(hidden.Choice=="聊天"&&hidden.Selected&&entry.Selected&&(string)Find<ComboBox>(list).Single().SelectedItem=="其他"&&
+    Find<TextBlock>(list).Any(t=>t.Text.Contains(@"整理後\其他\2026-11\sub\0.png")),"filtered batch refreshes picker and path immediately");
+   click("復原批次改類別");
+   Check(entry.Choice=="網頁"&&entry.LowConfidence&&!button("復原批次改類別").IsEnabled,"batch undo restores manual override in filtered view");
    click("顯示全部");
    Check(list.Items.Count==5&&nested().Choice=="網頁"&&hidden.Selected,"show all keeps overrides and checks");
    click("只看低信心");click("全選");
-   Check(entry.Target==@"整理後\網頁\2026-11\sub\0.png"&&before.SequenceEqual(Snapshot(root))&&!Directory.Exists(Storage.Root),
+   batch.SelectedItem="網頁";layout();
+   Check(!button("套用至勾選項目").IsEnabled,"unchanged selection disables apply");
+   batch.SelectedItem="文件";click("套用至勾選項目");
+   Check(entry.Target==@"整理後\文件\2026-11\sub\0.png"&&before.SequenceEqual(Snapshot(root))&&!Directory.Exists(Storage.Root),
     "editing and filtering write neither files nor journal");
    run("執行搬移");
    Check(moveBlocked,"move preview disables classification with reason");
@@ -352,6 +399,7 @@ internal static class ScreenshotClassifierTests {
    approve=true;
    run("執行搬移");
    var last=ScreenshotMove.Last();
+   Check(!button("復原批次改類別").IsEnabled&&batch.SelectedIndex==-1,"new plan after move forgets batch and target");
    Check(prompts==2&&last.Entries.Single().Target==entry.Target&&SecureFiles.HashFile(Path.Combine(root,entry.Target))==entry.Digest&&
     !File.Exists(Path.Combine(root,entry.Relative)),"confirmed classified move uses journal and selected nested path");
    run("復原上一批");
