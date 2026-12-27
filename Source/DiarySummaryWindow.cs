@@ -10,6 +10,7 @@ using System.Net.Http;
 
 namespace WhaleDesk {
  internal sealed class DiarySummaryWindow:Window {
+  internal PrivateDiaryPanel PrivatePage;
   readonly IDiarySummarizer model;
   bool writable,enabled,offline;
   readonly DateTime day;
@@ -67,7 +68,11 @@ namespace WhaleDesk {
    reload=Add(bar,"重新讀取",()=>{if(!Dirty()||Ask("捨棄未儲存的修改？"))Refresh();});
    var danger=new WrapPanel{Margin=new Thickness(12,0,0,0)};bar.Children.Add(danger);
    clear=Add(danger,"清除摘要",()=>{
-    if(Ask("永久清除當日摘要與修正？原始日記事件會保留。")){DiaryStore.ClearSummary(view);Refresh("已清除摘要，原始日記保留。");reload.Focus();}
+    if(Ask("永久清除當日摘要與修正？原始日記事件會保留。")){
+     DiaryStore.ClearSummary(view);
+     if(PrivatePage!=null)PrivatePage.SourceRemoved(this,day);
+     Refresh("已清除摘要，原始日記保留。");reload.Focus();
+    }
    });
    var body=new StackPanel();
    root.Children.Add(JournalLayout.Scroll(body));

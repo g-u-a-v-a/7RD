@@ -132,7 +132,8 @@ namespace WhaleDesk {
    if(!JournalLayout.CanWrite()){notes.IsReadOnly=true;write.IsEnabled=false;NightPage.Label(manual,"唯讀 · 請檢查寫入權限。");}
    try{notes.Text=MemoryNotes.ReadChecked();}
    catch{notes.IsReadOnly=true;write.IsEnabled=false;NightPage.Label(manual,"筆記讀取失敗，請檢查原檔後重新開啟。","Warning","Feedback");}
-   AddPage(tabs,"本機日記",new DiaryPanel(owner,settings,model));
+   var diary=new DiaryPanel(owner,settings,model);
+   AddPage(tabs,"本機日記",diary);
    if(schedule!=null&&schedule.Speech!=null)tabs.Items.Add(new TabItem{Header="發言審核",Content=new ScrollViewer{Content=new SpeechReviewPanel(schedule.Speech,schedule.Speech.Desktop),VerticalScrollBarVisibility=ScrollBarVisibility.Auto}});
    if(schedule!=null&&schedule.Proactive!=null)tabs.Items.Add(new TabItem{Header="生物鐘",Content=new ScrollViewer{Content=new ProactiveClockPanel(schedule.Proactive),VerticalScrollBarVisibility=ScrollBarVisibility.Auto}});
    if(schedule!=null&&schedule.Conversation!=null)tabs.Items.Add(new TabItem{Header="主動搭話",Content=new ScrollViewer{Content=new ConversationPanel(schedule.Conversation),VerticalScrollBarVisibility=ScrollBarVisibility.Auto}});
@@ -153,6 +154,10 @@ namespace WhaleDesk {
     AddPage(tabs,"模擬語氣",JournalLayout.Scroll(mood));
     timer.Tick+=delegate{if(conversation.Mood.Enabled&&mood.IsVisible)mood.Refresh();};
    }
+   var privatePage=new PrivateDiaryPanel(owner,schedule==null||schedule.Conversation==null?null:schedule.Conversation.Mood);
+   AddPage(tabs,"私人日記",JournalLayout.Scroll(privatePage));
+   diary.PrivatePage=privatePage;
+   Unloaded+=delegate{privatePage.Close();};
    Refresh(true);
    Loaded+=(s,e)=>timer.Start();Unloaded+=(s,e)=>timer.Stop();
   }

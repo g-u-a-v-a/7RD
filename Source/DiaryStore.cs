@@ -38,13 +38,16 @@ namespace WhaleDesk {
    if(changed!=null)changed(name);
   }
   static void Write(string name,object value) {
+   WriteEncrypted(name,value);
+   ReferenceChange(name);
+  }
+  static void WriteEncrypted(string name,object value) {
    byte[] data=Encoding.UTF8.GetBytes(SecureFiles.Json().Serialize(value));
    try {
     string cipher=Convert.ToBase64String(ProtectedData.Protect(data,Scope(name),DataProtectionScope.CurrentUser));
     if(cipher.Length>8*1024*1024-2)throw new IOException("當日日記已達容量上限。");
     SafetyPolicy.Demand("write",ActionOrigin.UserInterface);
     SecureFiles.Save(PathFor(name),cipher);
-    ReferenceChange(name);
    }finally{Array.Clear(data,0,data.Length);}
   }
   public static bool Enabled {
