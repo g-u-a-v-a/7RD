@@ -29,17 +29,36 @@ namespace WhaleDesk {
   internal string Failure,MoveStatus;
   string confidence,prediction;
   bool cached,manual;
+  Action undoChoice;
+  internal bool CanUndoChoice {get{return undoChoice!=null;}}
+  internal static void ValidateChoice(string value){
+   if(value!="未分類"&&!ScreenshotClassifier.IsCategory(value))throw new ArgumentException("無效的截圖類別。");
+  }
   internal bool HasSuggestion {get{return manual||Failure!=null||prediction!=null;}}
   internal bool LowConfidence {get{return confidence=="低";}}
   public string Choice {
    get{return ScreenshotClassifier.IsCategory(Category)?Category:"未分類";}
    set{
-    if(value!="未分類"&&!ScreenshotClassifier.IsCategory(value))throw new ArgumentException("無效的截圖類別。");
+    ValidateChoice(value);
     if(value==Choice)return;
     manual=true;
     Failure=null;
     UpdateTarget(value=="未分類"?null:value);
    }
+  }
+  internal void ApplyBatchChoice(string value){
+   string prior=Choice,failure=Failure;
+   bool wasManual=manual;
+   Choice=value;
+   undoChoice=delegate{
+    manual=wasManual;
+    Failure=failure;
+    UpdateTarget(prior=="未分類"?null:prior);
+   };
+  }
+  internal void FinishBatchChoice(bool restore){
+   if(restore&&undoChoice!=null)undoChoice();
+   undoChoice=null;
   }
   internal void KeepSuggestion(ScreenshotItem previous){
    if(Digest==null||Digest!=previous.Digest||Modified!=previous.Modified||FileId!=previous.FileId)return;
@@ -69,6 +88,8 @@ namespace WhaleDesk {
    UpdateTarget(category);
   }
   void UpdateTarget(string category){
+   // A later individual edit or a fresh prediction supersedes the batch for this row.
+   undoChoice=null;
    bool unknown=Dimensions=="尺寸讀不到";
    string month=Modified.ToString("yyyy-MM",CultureInfo.InvariantCulture);
    Category=category??(unknown?"待確認":month);
@@ -92,6 +113,20 @@ namespace WhaleDesk {
   internal readonly List<ScreenshotItem> Items=new List<ScreenshotItem>();
   internal int DuplicateGroups,Skipped;
   internal bool Truncated;
+  internal IEnumerable<ScreenshotItem> CheckedItems(bool lowOnly){
+   return Items.Where(i=>i.Selected&&(!lowOnly||i.LowConfidence));
+  }
+  internal bool CanUndoBatch {get{return Items.Any(i=>i.CanUndoChoice);}}
+  internal void ApplyBatch(string choice,bool lowOnly){
+   ScreenshotItem.ValidateChoice(choice);
+   var changed=CheckedItems(lowOnly).Where(i=>i.Choice!=choice).ToArray();
+   if(changed.Length==0)return;
+   foreach(var item in Items)item.FinishBatchChoice(false);
+   foreach(var item in changed)item.ApplyBatchChoice(choice);
+  }
+  internal void UndoBatch(){
+   foreach(var item in Items)item.FinishBatchChoice(true);
+  }
   internal string Summary {
    get {
     return String.Format("共 {0} 張 · {1:N0} B · 重複 {2} 組 · 已勾選 {3}",Items.Count,Items.Sum(i=>i.Bytes),
