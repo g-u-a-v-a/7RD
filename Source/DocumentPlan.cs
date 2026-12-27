@@ -25,6 +25,25 @@ namespace WhaleDesk {
   }
  }
 
+ internal sealed class DocumentDuplicateGroup {
+  internal readonly DocumentItem[] Copies;
+  internal readonly decimal Reclaimable;
+  internal DocumentDuplicateGroup(IEnumerable<DocumentItem> items,int number){
+   Copies=items.OrderBy(i=>i.Modified).ThenBy(i=>i.Relative,StringComparer.Ordinal).ToArray();
+   foreach(var item in Copies)item.Duplicate=number;
+   // Multiple paths to the same file share storage.
+   Reclaimable=(decimal)Copies[0].Bytes*(Copies.Select(i=>i.FileId).Distinct().Count()-1);
+  }
+  internal IEnumerable<string> Rows(){
+   var keep=Copies[0];
+   yield return String.Format("重複組 {0} · {1} 份 · 預估可釋放 {2:N0} B\nSHA-256  {3}",
+    keep.Duplicate,Copies.Length,Reclaimable,keep.Digest);
+   foreach(var item in Copies)
+    yield return (item==keep?"建議保留 · ":"")+item.Relative+"\n"+
+     item.Bytes.ToString("N0")+" B · 修改 "+item.Modified.ToString("yyyy-MM-dd HH:mm:ss");
+  }
+ }
+
  internal sealed class DocumentPlan {
   internal const int Limit=2000;
   static readonly Dictionary<string,string> Types=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase){
@@ -39,7 +58,9 @@ namespace WhaleDesk {
   }
   internal static string Extensions {get{return String.Join("、",Types.Keys);}}
   internal readonly List<DocumentItem> Items=new List<DocumentItem>();
-  internal int DuplicateGroups,Skipped;
+  internal readonly List<DocumentDuplicateGroup> Groups=new List<DocumentDuplicateGroup>();
+  internal int DuplicateGroups {get{return Groups.Count;}}
+  internal int Skipped;
   internal bool Truncated;
   internal string Summary {
    get{return String.Format("共 {0} 筆 · {1:N0} B · 重複 {2} 組 · 已勾選 {3} · 略過 {4} 項",
@@ -90,10 +111,8 @@ namespace WhaleDesk {
      catch(System.Security.SecurityException){plan.Skipped++;}
    }
    plan.Items.Sort((a,b)=>StringComparer.Ordinal.Compare(a.Relative,b.Relative));
-   foreach(var group in plan.Items.GroupBy(i=>i.Digest).Where(g=>g.Count()>1)){
-    plan.DuplicateGroups++;
-    foreach(var item in group)item.Duplicate=plan.DuplicateGroups;
-   }
+   foreach(var group in plan.Items.GroupBy(i=>i.Digest).Where(g=>g.Count()>1))
+    plan.Groups.Add(new DocumentDuplicateGroup(group,plan.Groups.Count+1));
    return plan;
   }
  }
