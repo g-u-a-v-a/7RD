@@ -19,8 +19,11 @@ internal static class DocumentPlanTests {
  }
  static IEnumerable<string> Snapshot(string root){
   foreach(var entry in new DirectoryInfo(root).EnumerateFileSystemInfos().OrderBy(e=>e.Name,StringComparer.Ordinal)){
-   string info=entry.FullName+" "+entry.LastWriteTimeUtc.Ticks;
-   if((entry.Attributes&FileAttributes.ReparsePoint)!=0)yield return "L "+info;
+   bool link=(entry.Attributes&FileAttributes.ReparsePoint)!=0;
+   // NTFS parent enumeration can still report the directory timestamp from before its children were created.
+   var modified=entry is DirectoryInfo&&!link?Directory.GetLastWriteTimeUtc(entry.FullName):entry.LastWriteTimeUtc;
+   string info=entry.FullName+" "+modified.Ticks;
+   if(link)yield return "L "+info;
    else if(entry is DirectoryInfo){
     yield return "D "+info;
     foreach(string line in Snapshot(entry.FullName))yield return line;
