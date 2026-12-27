@@ -20,13 +20,32 @@ namespace WhaleDesk {
   public string Detail {
    get {
     string mark=Duplicate>0?"重複組 "+Duplicate+" · ":HashFailed?"比對失敗 · ":"";
-    return mark+Name+" · "+Dimensions+" · "+Bytes.ToString("N0")+" B · "+Modified.ToString("yyyy-MM-dd HH:mm:ss")+
+    string status=MoveStatus+(Failure!=null?"【未分類】":Category=="待確認"?"【待確認】":
+     ScreenshotClassifier.IsCategory(Category)?"":"【待分類】");
+    return status+mark+Name+" · "+Dimensions+" · "+Bytes.ToString("N0")+" B · "+Modified.ToString("yyyy-MM-dd HH:mm:ss")+
      "\n來源　"+Relative+"\n建議　"+Category+" → "+Target+"\n理由　"+Reason;
    }
   }
-  internal string Failure;
+  internal string Failure,MoveStatus;
+  string confidence;
+  bool cached;
+  internal void KeepSuggestion(ScreenshotItem previous){
+   if(Digest==null||Digest!=previous.Digest||Modified!=previous.Modified||FileId!=previous.FileId)return;
+   if(previous.Failure!=null||ScreenshotClassifier.IsCategory(previous.Category))
+    Suggest(previous.Failure==null?previous.Category:null,previous.confidence,previous.Failure,previous.cached);
+  }
+  internal void MarkMove(string status){
+   MoveStatus=status;
+   NotifyDetail();
+  }
+  void NotifyDetail(){
+   var changed=PropertyChanged;
+   if(changed!=null)changed(this,new PropertyChangedEventArgs("Detail"));
+  }
   internal void Suggest(string category=null,string confidence=null,string failure=null,bool cached=false){
    Failure=failure;
+   this.confidence=confidence;
+   this.cached=cached;
    bool unknown=Dimensions=="尺寸讀不到";
    string month=Modified.ToString("yyyy-MM",CultureInfo.InvariantCulture);
    Category=category??(unknown?"待確認":month);
@@ -35,8 +54,7 @@ namespace WhaleDesk {
     (failure==null?"":"未分類（程式："+failure+"）。")+(unknown?"可能損壞或缺少解碼器，請先檢查。":"依修改月份分類，保留原目錄層級。");
    if(Duplicate>0)Reason+=" 同組內容相同，請核對後只保留一份。";
    if(HashFailed)Reason+=" 無法讀取完整內容，未完成重複比對。";
-   var changed=PropertyChanged;
-   if(changed!=null)changed(this,new PropertyChangedEventArgs("Detail"));
+   NotifyDetail();
   }
  }
 

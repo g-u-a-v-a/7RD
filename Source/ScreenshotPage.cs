@@ -12,6 +12,7 @@ namespace WhaleDesk {
  internal sealed class ScreenshotPage {
   internal const string Title="整理截圖";
   readonly ListBox list=new ListBox{Height=300};
+  internal readonly ScreenshotPreview Preview=new ScreenshotPreview();
   readonly CheckBox recursive=new CheckBox{Content="含子資料夾",VerticalAlignment=VerticalAlignment.Center};
   readonly TextBlock location,summary,classification;
   readonly Button scan,classify,clear;
@@ -62,11 +63,24 @@ namespace WhaleDesk {
    results.Children.Add(feedback);
    summary=NightPage.Label(results,plan.Summary,"Ink");
    var check=new FrameworkElementFactory(typeof(CheckBox));
-   check.SetBinding(CheckBox.ContentProperty,new Binding("Detail"));
+   check.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Top);
+   check.SetValue(FrameworkElement.MarginProperty,new Thickness(0,2,6,0));
+   check.SetBinding(System.Windows.Automation.AutomationProperties.NameProperty,new Binding("Name"));
    check.SetBinding(CheckBox.IsCheckedProperty,new Binding("Selected"){Mode=BindingMode.TwoWay,NotifyOnSourceUpdated=true});
-   list.ItemTemplate=new DataTemplate{VisualTree=check};
+   var row=new FrameworkElementFactory(typeof(DockPanel));
+   row.AppendChild(check);
+   var text=new FrameworkElementFactory(typeof(TextBlock));
+   text.SetBinding(TextBlock.TextProperty,new Binding("Detail"));
+   text.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);
+   row.AppendChild(text);
+   list.ItemTemplate=new DataTemplate{VisualTree=row};
+   VirtualizingStackPanel.SetVirtualizationMode(list,VirtualizationMode.Recycling);
+   ScrollViewer.SetCanContentScroll(list,true);
    Binding.AddSourceUpdatedHandler(list,(s,e)=>summary.Text=plan.Summary);
+   NightPage.Label(results,"點選列文字可在下方預覽，點圖片開啟原圖。勾選框只決定搬移對象。");
    ToolPage.List(results,list,"盤點後會在這裡列出圖片與建議。","Detail");
+   Preview.Attach(results,settings);
+   list.SelectionChanged+=delegate{Preview.Select(plan.Root,list.SelectedItem as ScreenshotItem);};
    Action<string> operation=reason=>{
     bool free=reason==null;
     occupied=!free;
@@ -117,13 +131,34 @@ namespace WhaleDesk {
      report.Text=restore?"正在復原…":"正在寫入復原紀錄並搬移…";
      var result=await Task.Run(()=>ScreenshotMove.Run(batch,restore));
      report.Text=(restore?"復原":"搬移")+"結果　"+result.Summary;
+     if(!restore)Preview.Reset();
      if(result.Success>0){
+      if(!restore)report.Text+="\n已搬移 "+result.Success+" 項至「整理後」，下方只列剩餘圖片。";
+      var previous=plan;
       Display(new ScreenshotPlan());
       if(folder!=null){
        bool include=recursive.IsChecked==true;
-       try{Display(await Task.Run(()=>ScreenshotPlan.Scan(folder,include,lifetime,auto:auto),lifetime));}
+       try{
+        var next=await Task.Run(()=>ScreenshotPlan.Scan(folder,include,lifetime,auto:auto),lifetime);
+        if(!restore){
+         var old=previous.Items.ToDictionary(i=>i.Relative);
+         foreach(var item in next.Items){
+          ScreenshotItem prior;
+          if(old.TryGetValue(item.Relative,out prior))item.KeepSuggestion(prior);
+         }
+        }
+        Display(next);
+       }
        catch(Exception ex){summary.Text="重新盤點未完成。"+ex.Message;}
       }
+     }
+     if(!restore){
+      foreach(var item in plan.Items){
+       string status;
+       result.Issues.TryGetValue(item.Relative,out status);
+       item.MarkMove(status);
+      }
+      Preview.Select(plan.Root,list.SelectedItem as ScreenshotItem);
      }
     }catch(Exception ex){report.Text=(restore?"無法讀取紀錄或復原。":"無法準備搬移或寫入復原紀錄。")+ex.Message;}
     finally{operation(null);bar.IsEnabled=true;}
@@ -203,6 +238,7 @@ namespace WhaleDesk {
    Display(new ScreenshotPlan());
   }
   void Display(ScreenshotPlan result){
+   if(result!=plan)Preview.Reset();
    plan=result;
    Progress=null;classification.Text="";
    classify.IsEnabled=plan.Items.Count>0;
