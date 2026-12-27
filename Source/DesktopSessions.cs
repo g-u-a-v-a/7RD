@@ -12,7 +12,7 @@ using System.Windows.Media.Animation;
 
 namespace WhaleDesk {
  // Presentation metadata only. Keep old conversation IDs, titles and timestamps intact.
- internal sealed class DesktopSessions {
+ internal sealed partial class DesktopSessions {
   internal sealed class Preference {
    public string Name {get;set;}
    public bool Archived {get;set;}
@@ -147,8 +147,13 @@ namespace WhaleDesk {
    if(menu==null){
     menu=new ContextMenu();
     window.RegisterName("RoomMenu",menu);
-    foreach(string key in new[]{"RenameRoom","ArchiveRoom"}){
+    foreach(string key in new[]{"RenameRoom","ArchiveRoom","DeleteRoom"}){
      var item=new MenuItem{Style=(Style)window.FindResource("RoomAction")};
+     if(key=="DeleteRoom"){
+      menu.Items.Add(new Separator());
+      item.Header="刪除";
+      item.SetResourceReference(Control.ForegroundProperty,"Danger");
+     }
      window.RegisterName(key,item);
      menu.Items.Add(item);
     }
@@ -162,6 +167,9 @@ namespace WhaleDesk {
   internal void ConfigureMenu(ContextMenu menu,Conversation current){
    var rename=(MenuItem)menu.Items[0];
    var archive=(MenuItem)menu.Items[1];
+   var delete=(MenuItem)menu.Items[3];
+   delete.IsEnabled=Archived(current)&&!ReadOnly;
+   delete.Visibility=((Separator)menu.Items[2]).Visibility=Archived(current)?Visibility.Visible:Visibility.Collapsed;
    menu.Tag=current;
    rename.Header=current.IsMain?"主聊天室固定，不可改名或封存":"改名";
    rename.IsEnabled=!current.IsMain&&!ReadOnly;
@@ -311,9 +319,6 @@ namespace WhaleDesk {
    if(editing!=null)CloseEditor();
    origin=(Button)((Grid)button.Parent).Children[0];
    rooms.ConfigureMenu(roomMenu,row.Chat);
-   foreach(string key in new[]{"Surface","Raised","Ink","Focus","Muted"})roomMenu.Resources[key]=Window.FindResource(key);
-   roomMenu.Background=(Brush)Window.FindResource("Surface");
-   roomMenu.Foreground=(Brush)Window.FindResource("Ink");
    roomMenu.PlacementTarget=button;
    roomMenu.Placement=PlacementMode.Bottom;
    roomMenu.IsOpen=true;
@@ -334,6 +339,10 @@ namespace WhaleDesk {
    search=Find<TextBox>("Search");
    LoadRooms();
    roomMenu=Find<ContextMenu>("RoomMenu");
+   roomMenu.Resources.MergedDictionaries.Add(Window.Resources);
+   roomMenu.SetResourceReference(Control.BackgroundProperty,"Surface");
+   roomMenu.SetResourceReference(Control.ForegroundProperty,"Ink");
+   Find<MenuItem>("DeleteRoom").Click+=delegate{DeleteRoom();};
    var name=Find<TextBox>("RoomName");
    var error=Find<TextBlock>("EditError");
    Window.SizeChanged+=delegate{
@@ -380,7 +389,7 @@ namespace WhaleDesk {
     }
    };
    roomMenu.Opened+=delegate{
-    var first=roomMenu.Items.Cast<MenuItem>().FirstOrDefault(i=>i.IsEnabled&&i.IsVisible);
+    var first=roomMenu.Items.OfType<MenuItem>().FirstOrDefault(i=>i.IsEnabled&&i.IsVisible);
     if(first!=null)first.Focus();
    };
    roomMenu.PreviewKeyDown+=(s,e)=>{
@@ -420,6 +429,58 @@ namespace WhaleDesk {
      search.Focus();
     }
    };
+  }
+  bool ConfirmDeletion(string title,string code){
+   var dialog=new Window{Owner=Window,Title="刪除封存副室",Width=384,SizeToContent=SizeToContent.Height,
+    ResizeMode=ResizeMode.NoResize,WindowStartupLocation=WindowStartupLocation.CenterOwner,
+    ShowInTaskbar=false,FontFamily=Window.FontFamily,FontSize=14};
+   dialog.Resources.MergedDictionaries.Add(Window.Resources);
+   dialog.SetResourceReference(Control.BackgroundProperty,"Surface");
+   var panel=new StackPanel{Margin=new Thickness(20)};
+   dialog.Content=panel;
+   Action<string,string> label=(text,brush)=>{
+    var line=new TextBlock{Text=text,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,12)};
+    line.SetResourceReference(TextBlock.ForegroundProperty,brush);
+    panel.Children.Add(line);
+   };
+   label("封存副室  ·  "+code,"Accent");
+   var name=new TextBlock{Text=title,TextWrapping=TextWrapping.Wrap,FontWeight=FontWeights.SemiBold};
+   name.SetResourceReference(TextBlock.ForegroundProperty,"Ink");
+   panel.Children.Add(new ScrollViewer{Content=name,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+    MaxHeight=104,Margin=new Thickness(0,0,0,14)});
+   label("永久刪除後無法復原。","Danger");
+   label("將刪除房間紀錄、訊息、草稿、本室記憶候選、已生效的本室記憶、歷史版本與本室摘要。","Ink");
+   label("保留其他房間、桌面共用記憶、圖片檔、任務與執行紀錄、日記及獨立備份。記憶版本編號可能調整。","Muted");
+   var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
+   var cancel=new Button{Content="取消",IsCancel=true,MinWidth=78,Margin=new Thickness(4)};
+   var confirm=new Button{Content="永久刪除",Margin=new Thickness(8,4,4,4)};
+   confirm.SetResourceReference(Control.ForegroundProperty,"Danger");
+   confirm.SetResourceReference(Control.BorderBrushProperty,"Danger");
+   actions.Children.Add(cancel);actions.Children.Add(confirm);panel.Children.Add(actions);
+   dialog.Loaded+=delegate{cancel.Focus();};
+   confirm.Click+=delegate{dialog.DialogResult=true;};
+   return dialog.ShowDialog()==true;
+  }
+  void DeleteRoom(){
+   var target=roomMenu.Tag as Conversation;
+   roomMenu.IsOpen=false;
+   var row=archivedRows.FirstOrDefault(r=>r.Chat==target);
+   if(!archivedView||row==null||rooms.ReadOnly||!rooms.Archived(target)||busy||preparingImage)return;
+   if(!ConfirmDeletion(row.Title,row.ShortId))return;
+   if(busy||preparingImage||target==current&&rooms.Main==null){
+    RoomNotice("目前無法刪除，請檢查主室與聊天狀態後重試。");return;
+   }
+   string identity=row.ShortId+" · "+SecureFiles.Clip(row.Title,24)+(row.Title.Length>24?"…":"");
+   try{rooms.DeleteArchived(target,host==null?new MemoryStore(Storage.Root):host.Memory.Store);}
+   catch(AggregateException){RoomNotice("刪除失敗且無法完整還原，請先檢查資料 · "+identity);return;}
+   catch(Exception){RoomNotice("刪除失敗 · "+identity+"，請檢查檔案與權限後重試。");return;}
+   if(current==target){SwitchConversation(rooms.Main);Render();}
+   drafts.Remove(target.Id);
+   roomMenu.Tag=null;roomMenu.PlacementTarget=null;origin=null;
+   if(rooms.Chats.All(c=>!rooms.Archived(c)))search.Clear();
+   RefreshSessions();
+   RoomNotice("已刪除副室 "+identity+(archivedRows.Length==0?" · 封存室已空":""));
+   search.Focus();
   }
   internal static bool MenuKey(Key key,ModifierKeys modifiers){
    return key==Key.Apps||(key==Key.F10&&modifiers==ModifierKeys.Shift);
