@@ -113,8 +113,11 @@ namespace WhaleDesk {
   internal readonly List<ScreenshotItem> Items=new List<ScreenshotItem>();
   internal int DuplicateGroups,Skipped;
   internal bool Truncated;
+  internal IEnumerable<ScreenshotItem> VisibleItems(bool lowOnly){
+   return lowOnly?Items.Where(i=>i.LowConfidence):Items;
+  }
   internal IEnumerable<ScreenshotItem> CheckedItems(bool lowOnly){
-   return Items.Where(i=>i.Selected&&(!lowOnly||i.LowConfidence));
+   return VisibleItems(lowOnly).Where(i=>i.Selected);
   }
   internal bool CanUndoBatch {get{return Items.Any(i=>i.CanUndoChoice);}}
   internal void ApplyBatch(string choice,bool lowOnly){
@@ -127,13 +130,24 @@ namespace WhaleDesk {
   internal void UndoBatch(){
    foreach(var item in Items)item.FinishBatchChoice(true);
   }
-  internal string Summary {
-   get {
-    return String.Format("共 {0} 張 · {1:N0} B · 重複 {2} 組 · 已勾選 {3}",Items.Count,Items.Sum(i=>i.Bytes),
-     DuplicateGroups,Items.Count(i=>i.Selected))+
-     (Truncated?"\n已截斷，僅列出並比對前 "+Items.Count+" 張。":"")+
-     (Skipped>0?"\n略過 "+Skipped+" 個連結、離線或無法讀取的項目（可能包含子目錄）。":"");
+  internal string Summary {get{return SummaryFor(false);}}
+  internal string SummaryFor(bool lowOnly){
+   var choices=ScreenshotClassifier.Choices();
+   var counts=choices.ToDictionary(c=>c,c=>0);
+   int low=0,selected=0;
+   long bytes=0;
+   foreach(var item in VisibleItems(lowOnly)){
+    counts[item.Choice]++;
+    if(item.LowConfidence)low++;
+    if(item.Selected){selected++;bytes+=item.Bytes;}
    }
+   return String.Format("全體盤點共 {0} 張 · {1:N0} B · 重複 {2} 組",Items.Count,Items.Sum(i=>i.Bytes),DuplicateGroups)+
+    (Truncated?"\n已截斷，僅列出並比對前 "+Items.Count+" 張。":"")+
+    (Skipped>0?"\n略過 "+Skipped+" 個連結、離線或無法讀取的項目（可能包含子目錄）。":"")+
+    (lowOnly?"\n可見項目（只看低信心）":"\n全部項目")+
+    String.Format(" · 原判定低信心 {0} 張 · 已勾選 {1} 張 · 預估搬移 {2:N0} B",
+     low,selected,bytes)+
+    "\n"+String.Join(" · ",choices.Select(c=>c+" "+counts[c]));
   }
 
   internal static DirectoryInfo LocalRoot(string folder){
