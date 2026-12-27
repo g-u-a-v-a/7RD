@@ -3,13 +3,12 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Threading;
 using System.Windows.Media.Imaging;
 
 namespace WhaleDesk {
  internal sealed class ScreenshotItem {
-  internal string Relative,Dimensions,Category,Target,Reason;
+  internal string Relative,Dimensions,Category,Target,Reason,Digest,FileId;
   internal long Bytes;
   internal DateTime Modified;
   internal int Duplicate;
@@ -34,6 +33,7 @@ namespace WhaleDesk {
  }
 
  internal sealed class ScreenshotPlan {
+  internal string Root {get;private set;}
   internal const int Limit=2000;
   internal readonly List<ScreenshotItem> Items=new List<ScreenshotItem>();
   internal int DuplicateGroups,Skipped;
@@ -47,17 +47,21 @@ namespace WhaleDesk {
    }
   }
 
-  internal static ScreenshotPlan Scan(string folder,bool recursive,CancellationToken token,int limit=Limit){
-   ChannelScope.DesktopRead();
-   if(String.IsNullOrWhiteSpace(folder)||!Path.IsPathRooted(folder)||limit<1||limit>Limit)
-    throw new ArgumentException("請指定資料夾及有效上限。");
+  internal static DirectoryInfo LocalRoot(string folder){
+   if(String.IsNullOrWhiteSpace(folder)||!Path.IsPathRooted(folder))throw new ArgumentException("請指定資料夾。");
    var root=new DirectoryInfo(folder);
    if(root.Parent==null||root.FullName.StartsWith(@"\\")||new DriveInfo(root.Root.FullName).DriveType==DriveType.Network)
     throw new IOException("請選擇本機磁碟內的資料夾，不能選整個磁碟或網路位置。");
    for(var dir=root;dir!=null;dir=dir.Parent)
     if(Excluded(dir.Attributes))throw new IOException("請選擇可讀取的本機實體資料夾。");
 
-   var plan=new ScreenshotPlan();
+   return root;
+  }
+  internal static ScreenshotPlan Scan(string folder,bool recursive,CancellationToken token,int limit=Limit){
+   ChannelScope.DesktopRead();
+   if(limit<1||limit>Limit)throw new ArgumentException("請指定有效上限。");
+   var root=LocalRoot(folder);
+   var plan=new ScreenshotPlan{Root=root.FullName.TrimEnd('\\')};
    string prefix=root.FullName.TrimEnd('\\')+"\\";
    var pending=new Stack<DirectoryInfo>();
    pending.Push(root);
@@ -72,7 +76,10 @@ namespace WhaleDesk {
       if(child==null&&FileHit.Kind(entry.Name)!="圖片")continue;
       try{
        if(Excluded(entry.Attributes)){plan.Skipped++;continue;}
-       if(child!=null){pending.Push(child);continue;}
+       if(child!=null){
+        if(current==root&&child.Name.Equals("整理後",StringComparison.OrdinalIgnoreCase))continue;
+        pending.Push(child);continue;
+       }
        if(plan.Items.Count==limit){plan.Truncated=true;break;}
        var file=(FileInfo)entry;
        plan.Items.Add(new ScreenshotItem{Relative=file.FullName.Substring(prefix.Length),Bytes=file.Length,
@@ -104,19 +111,20 @@ namespace WhaleDesk {
    }catch(Exception){return "尺寸讀不到";}
   }
   void FindDuplicates(string prefix,CancellationToken token){
-   foreach(var size in Items.GroupBy(i=>i.Bytes).Where(g=>g.Count()>1)){
+   foreach(var size in Items.GroupBy(i=>i.Bytes)){
     var first=new Dictionary<string,ScreenshotItem>();
     foreach(var item in size){
      token.ThrowIfCancellationRequested();
      try{
-      string digest;
-      using(var stream=File.OpenRead(Path.Combine(prefix,item.Relative)))
-      using(var sha=SHA256.Create())digest=Convert.ToBase64String(sha.ComputeHash(stream));
+      using(var stream=File.OpenRead(Path.Combine(prefix,item.Relative))){
+       item.FileId=SecureFiles.FileIdentity(stream);
+       item.Digest=SecureFiles.HashStream(stream);
+      }
       ScreenshotItem match;
-      if(first.TryGetValue(digest,out match)){
+      if(first.TryGetValue(item.Digest,out match)){
        if(match.Duplicate==0)match.Duplicate=++DuplicateGroups;
        item.Duplicate=match.Duplicate;
-      }else first.Add(digest,item);
+      }else first.Add(item.Digest,item);
      }catch(IOException){item.HashFailed=true;}
       catch(UnauthorizedAccessException){item.HashFailed=true;}
     }

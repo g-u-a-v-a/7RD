@@ -17,6 +17,7 @@ foreach($file in @('index.html','app.js','app.css','sw.js','manifest.webmanifest
 }
 $arguments+=(Join-Path $PSScriptRoot 'Source\ManualDiagnostics.cs')
 $arguments+=(Join-Path $PSScriptRoot 'Source\ScreenshotPlan.cs')
+$arguments+=(Join-Path $PSScriptRoot 'Source\ScreenshotMove.cs')
 $arguments+=(Join-Path $PSScriptRoot 'Source\ScreenshotPage.cs')
 $arguments+=(Join-Path $PSScriptRoot 'Source\SettingsWindow.cs')
 $arguments+=@((Join-Path $PSScriptRoot 'Source\Core.cs'),(Join-Path $PSScriptRoot 'Source\App.cs'),(Join-Path $PSScriptRoot 'Source\LocalTools.cs'),(Join-Path $PSScriptRoot 'Source\OperationHelp.cs'),(Join-Path $PSScriptRoot 'Source\Toolbox.cs'),(Join-Path $PSScriptRoot 'Source\ToolPage.cs'),(Join-Path $PSScriptRoot 'Source\AppPicker.cs'))

@@ -32,10 +32,12 @@ internal static class ScreenshotPlanTests {
    foreach(var element in Find<T>(child))yield return element;
   }
  }
- static void TestPage(string root){
+ static void TestPage(string root,bool exerciseMoves=false){
   SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
   var host=new DockPanel();
-  var page=new ScreenshotPage(host,CancellationToken.None);
+  string prompt=null;
+  bool approve=false;
+  var page=new ScreenshotPage(host,CancellationToken.None,message=>{prompt=message;return approve;});
   var window=new Window{Content=host,Width=480,Height=560,ShowInTaskbar=false};
   try{
    window.Show();
@@ -47,8 +49,24 @@ internal static class ScreenshotPlanTests {
    Func<int,bool> selected=n=>list.Items.Cast<ScreenshotItem>().Count(i=>i.Selected)==n&&
     Find<TextBlock>(host).Any(t=>t.Text.Contains("已勾選 "+n));
    var recursive=Find<CheckBox>(host).Single();
-   Check(!button("開始盤點").IsEnabled&&recursive.IsChecked==false&&list.Items.Count==0,"idle, recursion off");
+   if(!exerciseMoves)Check(!button("開始盤點").IsEnabled&&recursive.IsChecked==false&&list.Items.Count==0,"idle, recursion off");
    page.Choose(root);layout();
+   if(exerciseMoves){
+    Action<string> run=name=>{
+     click(name);
+     var wait=System.Diagnostics.Stopwatch.StartNew();
+     while(!button("開始盤點").IsEnabled&&wait.ElapsedMilliseconds<5000){Thread.Sleep(10);layout();}
+    };
+    run("開始盤點");click("全選");approve=true;run("執行搬移");
+    Check(list.Items.Count==0&&ScreenshotMove.Last().Remaining.Count==4,"approved move refreshes page");
+    approve=false;run("復原上一批");
+    Check(prompt.Contains("4 項")&&prompt.Contains(root)&&ScreenshotMove.Last().Remaining.Count==4,"undo preview and cancel");
+    approve=true;run("復原上一批");
+    Check(list.Items.Count==4&&selected(0)&&ScreenshotMove.Last()==null,"approved undo refreshes unchecked list");
+    run("復原上一批");
+    Check(Find<TextBlock>(host).Any(t=>t.Text.Contains("沒有可復原")),"empty undo feedback");
+    return;
+   }
    Check(button("開始盤點").IsEnabled&&list.Items.Count==0,"choosing alone does not scan");
    click("開始盤點");
    var timer=System.Diagnostics.Stopwatch.StartNew();
@@ -67,11 +85,113 @@ internal static class ScreenshotPlanTests {
    click("開始盤點");timer.Restart();
    while(!button("開始盤點").IsEnabled&&timer.ElapsedMilliseconds<5000){Thread.Sleep(10);layout();}
    Check(list.Items.Count==12&&selected(0),"recursive manual scan");
+   var before=Snapshot(root);
+   click("執行搬移");
+   Check(prompt==null&&Find<TextBlock>(host).Any(t=>t.Text.Contains("請先勾選")),"empty selection blocked before confirmation");
+   click("全選");click("執行搬移");
+   Check(prompt.Contains("12 項")&&prompt.Contains(" B")&&prompt.Contains(Path.Combine(root,"整理後"))&&
+    before.SequenceEqual(Snapshot(root))&&!Directory.Exists(Storage.Root),"cancelled preview includes count, bytes and destination without writes");
   }finally{window.Close();}
  }
- [STAThread] static int Main(){
+ static bool Refused(Action action){
+  try{action();return false;}catch(IOException){return true;}catch(InvalidOperationException){return true;}
+ }
+ static void TestMoves(string root){
+  var token=CancellationToken.None;
+  Check(Refused(()=>ScreenshotPlan.Scan(Path.GetPathRoot(root),false,token))&&
+   Refused(()=>ScreenshotPlan.Scan(@"\\invalid\share",false,token)),"drive root and UNC rejected");
+  var plan=ScreenshotPlan.Scan(root,true,token);
+  Check(Refused(()=>ScreenshotBatch.Prepare(plan)),"empty batch rejected");
+  foreach(var i in plan.Items)i.Selected=i.Name=="a.BMP";
+  var batch=ScreenshotBatch.Prepare(plan);
+  var before=Snapshot(root);
+  var data=Storage.Root;
+  Storage.Root=data+"-blocked";
+  File.WriteAllText(Storage.Root,"blocked");
+  Check(Refused(()=>ScreenshotMove.Run(batch,false))&&before.SequenceEqual(Snapshot(root)),"journal unavailable prevents all moves");
+  Storage.Root=data;
+  var result=ScreenshotMove.Run(ScreenshotBatch.Prepare(plan),false);
+  Check(result.Success==2&&result.Skipped+result.Failed==0&&plan.Items.All(i=>
+   File.Exists(Path.Combine(root,i.Relative))!=i.Selected&&File.Exists(Path.Combine(root,i.Target))==i.Selected&&
+   SecureFiles.HashFile(Path.Combine(root,i.Selected?i.Target:i.Relative))==i.Digest),"only selected files moved, nested paths and SHA-256 preserved");
+  Check(ScreenshotPlan.Scan(root,true,token).Items.Count==10,"rescan excludes output tree");
+  var last=ScreenshotMove.Last();
+  Check(last.Root==root&&last.Remaining.Count==2&&File.Exists(Path.Combine(data,"ScreenshotMoves",last.Id+".jsonl")),"persisted batch outside image folder");
+  var lines=File.ReadAllLines(Path.Combine(data,"ScreenshotMoves",last.Id+".jsonl"));
+  Storage.Root=data+"-interrupted";
+  string recovery=Directory.CreateDirectory(Path.Combine(Storage.Root,"ScreenshotMoves")).FullName;
+  File.WriteAllLines(Path.Combine(recovery,last.Id+".jsonl"),lines.Take(lines.Length-1));
+  Check(ScreenshotMove.Last().Remaining.SetEquals(new[]{0,1}),"missing final receipt reconciled by file identity");
+  Storage.Root=data;
+  result=ScreenshotMove.Run(last,true);
+  Check(result.Success==2&&plan.Items.All(i=>SecureFiles.HashFile(Path.Combine(root,i.Relative))==i.Digest)&&
+   Directory.Exists(Path.Combine(root,@"整理後\2026-12\sub")),"restore originals and hashes, retain empty folders");
+  Check(ScreenshotMove.Last()==null&&Refused(()=>ScreenshotMove.Run(last,true)),"completed undo cannot replay");
+
+  plan=ScreenshotPlan.Scan(root,true,token);
+  foreach(var i in plan.Items)i.Selected=true;
+  Func<int,string> source=n=>Path.Combine(root,plan.Items[n].Relative);
+  Func<int,string> target=n=>Path.Combine(root,plan.Items[n].Target);
+  File.WriteAllText(target(0),"occupied");
+  File.Move(source(1),source(1)+".away");
+  File.WriteAllBytes(source(2),new byte[plan.Items[2].Bytes]);
+  File.SetLastWriteTimeUtc(source(2),plan.Items[2].Modified.ToUniversalTime());
+  using(var held=new FileStream(source(3),FileMode.Open,FileAccess.Read,FileShare.Read))
+   result=ScreenshotMove.Run(ScreenshotBatch.Prepare(plan),false);
+  Check(result.Skipped==3&&result.Failed==1&&result.Success==8&&result.Details.Count==4&&
+   plan.Items.Take(4).All(i=>result.Summary.Contains(i.Relative))&&result.Summary.Contains("內容已變更"),"collision, missing source, same-size same-time edit and rename denial reported");
+  Check(File.ReadAllText(target(0))=="occupied"&&File.Exists(source(0))&&File.Exists(source(3)),"existing destination and blocked source untouched");
+  last=ScreenshotMove.Last();
+  Check(last.Remaining.Count==8,"partial batch includes successes only");
+  File.WriteAllText(source(4),"new");
+  File.Move(target(5),target(5)+".away");
+  File.AppendAllText(target(6),"changed");
+  result=ScreenshotMove.Run(last,true);
+  Check(result.Success==5&&result.Skipped==3&&result.Failed==0&&result.Details.Count==3&&
+   result.Summary.Contains("同名")&&result.Summary.Contains("找不到")&&result.Summary.Contains("已變更"),"undo skips occupied, missing and changed files individually");
+  Check(File.ReadAllText(source(4))=="new"&&File.Exists(target(4))&&!File.Exists(source(5))&&!File.Exists(source(6))&&
+   plan.Items.Skip(7).All(i=>SecureFiles.HashFile(Path.Combine(root,i.Relative))==i.Digest),"undo preserves conflicts and restores unaffected hashes");
+  Check(Refused(()=>ScreenshotMove.Run(last,true))&&ScreenshotMove.Last().Remaining.SetEquals(new[]{4,5,6}),"only unresolved entries remain eligible");
+  File.Move(source(4),source(4)+".away");
+  File.Move(target(5)+".away",target(5));
+  result=ScreenshotMove.Run(ScreenshotMove.Last(),true);
+  Check(result.Success==2&&result.Skipped==1&&ScreenshotMove.Last().Remaining.SetEquals(new[]{6}),"retry resolves only repaired conflicts");
+  plan=ScreenshotPlan.Scan(root,true,token);
+  var one=plan.Items.First();
+  one.Selected=true;
+  one.Target=@"整理後\..\..\outside.png";
+  result=ScreenshotMove.Run(ScreenshotBatch.Prepare(plan),false);
+  Check(result.Failed==1&&File.Exists(Path.Combine(root,one.Relative))&&ScreenshotMove.Last().Id==last.Id,"escape rejected and failed batch does not obscure undo");
+  one.Selected=false;
+  one=plan.Items.Single(i=>i.Name=="c.png");
+  one.Selected=true;
+  var path=Path.Combine(root,one.Relative);
+  File.Move(path,path+".original");
+  File.Copy(path+".original",path);
+  result=ScreenshotMove.Run(ScreenshotBatch.Prepare(plan),false);
+  Check(result.Skipped==1&&result.Summary.Contains("替換")&&File.Exists(path),"identical replacement with a different file identity skipped");
+ }
+ static void TestBoundaries(string fixture,string outside){
+  string source=Path.Combine(fixture,"image.png");
+  File.WriteAllText(source,"synthetic");
+  var plan=ScreenshotPlan.Scan(fixture,true,CancellationToken.None);
+  plan.Items.Single().Selected=true;
+  var result=ScreenshotMove.Run(ScreenshotBatch.Prepare(plan),false);
+  Check(result.Failed==1&&result.Summary.Contains("連結")&&File.Exists(source)&&
+   !Directory.EnumerateFileSystemEntries(outside).Any(),"output junction cannot redirect moves or directory creation");
+  var home=SecureFiles.Home;
+  SecureFiles.Home=fixture+"-policy";
+  SafetyPolicy.Save(new SafetySettings{ReadOnly=true});
+  var batch=ScreenshotBatch.Prepare(plan);
+  bool denied=false;
+  try{ScreenshotMove.Run(batch,false);}catch(UnauthorizedAccessException){denied=true;}
+  Check(denied&&batch.Id==null,"read-only policy blocks writes before journal creation");
+  SecureFiles.Home=home;
+ }
+ [STAThread] static int Main(string[] args){
   try{
    string root=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"Plan-"+Guid.NewGuid().ToString("N"))).FullName;
+   Storage.Root=root+"-Data";
    string sub=Directory.CreateDirectory(Path.Combine(root,"sub")).FullName;
    string a=Path.Combine(root,"a.BMP"),b=Path.Combine(root,"b.bmp");
    using(var pic=new System.Drawing.Bitmap(13,7)){
@@ -109,6 +229,9 @@ internal static class ScreenshotPlanTests {
    Check(cut.Items.Count==4&&cut.Truncated&&cut.Summary.Contains("已截斷"),"overflow explicitly flagged");
    TestPage(root);
    Check(before.SequenceEqual(Snapshot(root)),"all paths, SHA-256 hashes and UTC modification ticks unchanged");
+   TestPage(root,true);
+   TestMoves(root);
+   TestBoundaries(args[0],args[1]);
    Console.WriteLine(count+" passed");return 0;
   }catch(Exception e){Console.Error.WriteLine(e);return 1;}
  }
