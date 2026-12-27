@@ -6,7 +6,7 @@ using System.Threading;
 
 namespace WhaleDesk {
  internal sealed class DocumentItem {
-  internal string Relative,Category;
+  internal string Relative,Category,Digest,FileId;
   internal long Bytes;
   internal DateTime Modified;
   internal int Duplicate;
@@ -31,6 +31,12 @@ namespace WhaleDesk {
    {".pdf","PDF"},{".doc","文件"},{".docx","文件"},{".xls","試算表"},{".xlsx","試算表"},
    {".ppt","簡報"},{".pptx","簡報"},{".txt","文字"},{".md","文字"},{".csv","試算表"},{".zip","壓縮檔"}
   };
+  internal string Root;
+  internal static bool ValidTarget(string relative,string target){
+   string category;
+   return relative.IndexOf('/')<0&&!relative.StartsWith(@"整理後\",StringComparison.OrdinalIgnoreCase)&&
+    Types.TryGetValue(Path.GetExtension(relative),out category)&&target==Path.Combine("整理後",category,relative);
+  }
   internal static string Extensions {get{return String.Join("、",Types.Keys);}}
   internal readonly List<DocumentItem> Items=new List<DocumentItem>();
   internal int DuplicateGroups,Skipped;
@@ -49,7 +55,7 @@ namespace WhaleDesk {
     throw new IOException("請選擇本機磁碟內的資料夾，不接受網路位置或相對路徑。");
    var root=ScreenshotPlan.LocalRoot(folder);
    string prefix=root.FullName.TrimEnd('\\')+"\\";
-   var plan=new DocumentPlan();
+   var plan=new DocumentPlan{Root=root.FullName.TrimEnd('\\')};
    var pending=new Stack<DirectoryInfo>();
    pending.Push(root);
    while(pending.Count>0&&!plan.Truncated){
@@ -63,16 +69,17 @@ namespace WhaleDesk {
        if(Excluded(entry.Attributes)){plan.Skipped++;continue;}
        var child=entry as DirectoryInfo;
        if(child!=null){
-        if(recursive)pending.Push(child);
+        if(recursive&&!(current==root&&child.Name=="整理後"))pending.Push(child);
         continue;
        }
        string category;
        if(!Types.TryGetValue(entry.Extension,out category))continue;
-       // Check read access without reading content for unique sizes.
-       using(var stream=File.OpenRead(entry.FullName)){
+       string relative=entry.FullName.Substring(prefix.Length);
+       using(var stream=File.OpenRead(SecureFiles.Inside(plan.Root,relative))){
         if(plan.Items.Count==Limit){plan.Truncated=true;break;}
-        plan.Items.Add(new DocumentItem{Relative=entry.FullName.Substring(prefix.Length),
-         Bytes=stream.Length,Modified=entry.LastWriteTime,Category=category});
+        plan.Items.Add(new DocumentItem{Relative=relative,Bytes=stream.Length,
+         Modified=File.GetLastWriteTime(entry.FullName),Category=category,
+         FileId=SecureFiles.FileIdentity(stream),Digest=SecureFiles.HashStream(stream)});
        }
       }catch(IOException){plan.Skipped++;}
        catch(UnauthorizedAccessException){plan.Skipped++;}
@@ -83,35 +90,11 @@ namespace WhaleDesk {
      catch(System.Security.SecurityException){plan.Skipped++;}
    }
    plan.Items.Sort((a,b)=>StringComparer.Ordinal.Compare(a.Relative,b.Relative));
-   plan.FindDuplicates(prefix,token);
-   return plan;
-  }
-  void FindDuplicates(string prefix,CancellationToken token){
-   var unreadable=new HashSet<DocumentItem>();
-   foreach(var size in Items.GroupBy(i=>i.Bytes).Where(g=>g.Count()>1)){
-    var first=new Dictionary<string,DocumentItem>();
-    foreach(var item in size){
-     token.ThrowIfCancellationRequested();
-     try{
-      string path=Path.Combine(prefix,item.Relative);
-      ScreenshotPlan.LocalRoot(Path.GetDirectoryName(path));
-      if(Excluded(File.GetAttributes(path))){unreadable.Add(item);continue;}
-      string digest;
-      using(var stream=File.OpenRead(path)){
-       if(stream.Length!=item.Bytes||File.GetLastWriteTime(path)!=item.Modified){unreadable.Add(item);continue;}
-       digest=SecureFiles.HashStream(stream);
-      }
-      DocumentItem match;
-      if(first.TryGetValue(digest,out match)){
-       if(match.Duplicate==0)match.Duplicate=++DuplicateGroups;
-       item.Duplicate=match.Duplicate;
-      }else first.Add(digest,item);
-     }catch(IOException){unreadable.Add(item);}
-      catch(UnauthorizedAccessException){unreadable.Add(item);}
-      catch(System.Security.SecurityException){unreadable.Add(item);}
-    }
+   foreach(var group in plan.Items.GroupBy(i=>i.Digest).Where(g=>g.Count()>1)){
+    plan.DuplicateGroups++;
+    foreach(var item in group)item.Duplicate=plan.DuplicateGroups;
    }
-   Skipped+=Items.RemoveAll(unreadable.Contains);
+   return plan;
   }
  }
 }

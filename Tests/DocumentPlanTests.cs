@@ -46,7 +46,10 @@ internal static class DocumentPlanTests {
  static void Page(string root){
   SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
   var host=new DockPanel();
-  var page=new DocumentPage(host,CancellationToken.None);
+  string prompt=null;
+  int prompts=0;
+  bool approve=false;
+  var page=new DocumentPage(host,CancellationToken.None,message=>{prompt=message;prompts++;return approve;});
   var window=new Window{Content=host,Width=480,Height=560,ShowInTaskbar=false};
   try{
    window.Show();
@@ -58,33 +61,60 @@ internal static class DocumentPlanTests {
    Action<string> click=name=>{button(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));layout();};
    Func<string,bool> shown=value=>Find<TextBlock>(host).Any(t=>t.Text.Contains(value));
    Func<int,bool> selected=n=>list.Items.Cast<DocumentItem>().Count(i=>i.Selected)==n&&shown("已勾選 "+n+" ·");
-   Action scan=()=>{
-    click("開始盤點");
+   Action<string> execute=name=>{
+    click(name);
     var timer=System.Diagnostics.Stopwatch.StartNew();
     while(!button("開始盤點").IsEnabled&&timer.ElapsedMilliseconds<5000){Thread.Sleep(10);layout();}
    };
+   Action scan=()=>execute("開始盤點");
    Check(!button("開始盤點").IsEnabled&&recursive.IsChecked==false&&list.Items.Count==0,"idle without recursion");
    Check(Find<Button>(host).Where(b=>b.Content is string).Select(b=>b.Content).SequenceEqual(
-    new object[]{"選擇資料夾","開始盤點","全選","全不選"}),"only browse, scan and selection buttons");
+    new object[]{"選擇資料夾","開始盤點","全選","全不選","搬移勾選項目","復原上一批"}),"manual plan, move and undo controls");
+   Check(!button("搬移勾選項目").IsEnabled,"move disabled before scan");
    page.Choose(root);layout();
    Check(button("開始盤點").IsEnabled&&list.Items.Count==0,"choosing alone does not scan");
    scan();
    Check(list.Items.Count==11&&selected(0)&&shown("略過 2 項")&&shown("未截斷"),"manual scan and visible skipped count");
    var box=Find<CheckBox>(list).First();
    var toggle=(System.Windows.Automation.Provider.IToggleProvider)new System.Windows.Automation.Peers.CheckBoxAutomationPeer(box);
-   toggle.Toggle();layout();Check(selected(1),"check one");
-   toggle.Toggle();layout();Check(selected(0),"uncheck one");
+   toggle.Toggle();layout();Check(selected(1)&&button("搬移勾選項目").IsEnabled,"check one enables move");
+   var picked=list.Items.Cast<DocumentItem>().Single(i=>i.Selected);
+   click("搬移勾選項目");
+   Check(prompts==1&&prompt.Contains("1 項")&&prompt.Contains(picked.Bytes+" B")&&prompt.Contains(Path.Combine(root,"整理後"))&&
+    selected(1)&&!Directory.Exists(Storage.Root)&&!Directory.Exists(Path.Combine(root,"整理後")),"cancel one confirmation without journal or move");
+   toggle.Toggle();layout();Check(selected(0)&&!button("搬移勾選項目").IsEnabled,"uncheck disables move");
    click("全選");Check(selected(11)&&Find<CheckBox>(list).All(c=>c.IsChecked==true),"select all");
    click("全不選");Check(selected(0)&&Find<CheckBox>(list).All(c=>c.IsChecked==false),"clear selection");
    recursive.IsChecked=true;layout();
    Check(list.Items.Count==0,"changing scope clears without scanning");
    scan();
    Check(list.Items.Count==14&&selected(0)&&shown("重複 2 組"),"recursive results");
+   string demo=Directory.CreateDirectory(root+"-page").FullName;
+   string original=Path.Combine(demo,"demo.md");
+   File.WriteAllText(original,"demo");
+   page.Choose(demo);
+   scan();
+   click("全選");
+   approve=true;
+   execute("搬移勾選項目");
+   Check(prompts==2&&shown("搬移結果")&&list.Items.Count==0&&!button("搬移勾選項目").IsEnabled&&
+    !File.Exists(original)&&DocumentMove.Last().Remaining.Count==1,"approved move clears stale plan and reports result");
+   approve=false;
+   execute("復原上一批");
+   Check(prompts==3&&prompt.Contains(demo)&&prompt.Contains("1 項")&&!File.Exists(original)&&
+    DocumentMove.Last().Remaining.Count==1,"cancel undo retains pending item");
+   approve=true;
+   execute("復原上一批");
+   Check(prompts==4&&shown("復原結果")&&File.ReadAllText(original)=="demo"&&DocumentMove.Last()==null,"approved undo restores document");
+   execute("復原上一批");
+   Check(prompts==4&&shown("沒有可復原的批次"),"no replay prompt");
   }finally{window.Close();}
  }
  [STAThread] static int Main(string[] args){
   try{
    string root=args[0],outside=args[1];
+   Storage.Root=root+"-Data";
+   SecureFiles.Home=root+"-Home";
    string sub=Directory.CreateDirectory(Path.Combine(root,"子目錄")).FullName;
    string locked=Path.Combine(root,"locked.txt");
    var extensions="PDF doc DOCX xls XLSX ppt PPTX txt MD csv ZIP".Split(' ');
@@ -140,7 +170,9 @@ internal static class DocumentPlanTests {
     string source=File.ReadAllText(Path.Combine(args[2],name));
     Check(!Regex.IsMatch(source,@"\b(FileMode|FileAccess|StreamWriter|BinaryWriter|FileStream|ScreenshotMove|Process)\b|\.(Write\w*|Append\w*|Create\w*|Delete|Copy|Move|MoveTo|Replace|SetAttributes|SetLastWriteTime\w*|Save)\s*\("),"no common mutation APIs in "+name);
    }
-   Console.WriteLine(count+" passed");return 0;
+   Console.WriteLine("DocumentPlan "+count+" passed");
+   DocumentMoveTests.Run(args[3],args[4],args[2]);
+   return 0;
   }catch(Exception e){Console.Error.WriteLine(e);return 1;}
  }
 }

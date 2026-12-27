@@ -38,13 +38,40 @@ namespace WhaleDesk {
  }
 
  internal static class ScreenshotMove {
-  sealed class Attempt {
+  static readonly MoveJournal journal=new MoveJournal("ScreenshotMoves",ValidTarget);
+  internal static ScreenshotBatch Last(){return journal.Last();}
+  internal static ScreenshotResult Run(ScreenshotBatch request,bool undo){return journal.Run(request,undo);}
+  static bool ValidTarget(string relative,string target){
+   var parts=target.Split('\\');
+   // Verify the recorded month without recalculating it in a potentially different time zone on undo.
+   DateTime month;
+   bool classified=parts.Length>=4&&ScreenshotClassifier.IsCategory(parts[1])&&
+    DateTime.TryParseExact(parts[2],"yyyy-MM",System.Globalization.CultureInfo.InvariantCulture,
+     System.Globalization.DateTimeStyles.None,out month)&&target==Path.Combine("整理後",parts[1],parts[2],relative);
+   return parts.Length>=3&&parts[0]=="整理後"&&(classified||target==Path.Combine("整理後",parts[1],relative))&&
+    FileHit.Kind(relative)=="圖片"&&!relative.StartsWith(@"整理後\",StringComparison.OrdinalIgnoreCase);
+  }
+ }
+
+ // Keep the existing screenshot DTOs and on-disk schema. Each tool owns its
+ // own journal directory, target policy and latest successful batch.
+ internal sealed class MoveJournal {
+  readonly string directory;
+  readonly Func<string,string,bool> validTarget;
+  readonly bool recordIssues;
+  internal MoveJournal(string directory,Func<string,string,bool> validTarget,bool recordIssues=false){
+   this.directory=directory;this.validTarget=validTarget;this.recordIssues=recordIssues;
+  }
+  class Attempt {
    public int Index;
    public bool Undo;
    public string FileId;
   }
+  sealed class Record:Attempt {
+   public string Issue {get;set;}
+  }
   static readonly object gate=new object();
-  static string Folder {get{return SecureFiles.Inside(Storage.Root,"ScreenshotMoves");}}
+  string Folder {get{return SecureFiles.Inside(Storage.Root,directory);}}
   // No replace-existing or cross-volume copy/delete fallback.
   [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
   static extern bool MoveFileEx(string from,string to,uint flags);
@@ -63,7 +90,7 @@ namespace WhaleDesk {
    if(!File.Exists(path))return false;
    using(var stream=File.OpenRead(path))return SecureFiles.FileIdentity(stream)==attempt.FileId;
   }
-  internal static ScreenshotBatch Last(){
+  internal ScreenshotBatch Last(){
    ChannelScope.DesktopRead();
    lock(gate){
     if(!Directory.Exists(Folder))return null;
@@ -76,7 +103,8 @@ namespace WhaleDesk {
      bool moved=false;
      for(int i=1;i<lines.Length;i++){
       if(!lines[i].EndsWith("}"))continue; // Interrupted intent, before rename.
-      var attempt=Storage.Json().Deserialize<Attempt>(lines[i]);
+      var attempt=Storage.Json().Deserialize<Record>(lines[i]);
+      if(recordIssues&&attempt.Issue!=null)continue;
       if(attempt.Index<0||attempt.Index>=batch.Entries.Length)throw new InvalidDataException("復原紀錄項次錯誤。");
       bool ok;
       if(i+1<lines.Length&&(lines[i+1]=="1"||lines[i+1]=="0"))ok=lines[++i]=="1";
@@ -95,7 +123,7 @@ namespace WhaleDesk {
     return null;
    }
   }
-  internal static ScreenshotResult Run(ScreenshotBatch request,bool undo){
+  internal ScreenshotResult Run(ScreenshotBatch request,bool undo){
    ChannelScope.DesktopWrite();
    lock(gate){
     string action=undo?"restore":"write";
@@ -107,7 +135,7 @@ namespace WhaleDesk {
         !batch.Remaining.SetEquals(request.Remaining))
       throw new InvalidOperationException("上一批已變更或已復原，請重新確認。");
     }else{
-     if(batch.Entries.Length==0||batch.Id!=null)throw new InvalidOperationException("請重新盤點並勾選圖片。");
+     if(batch.Entries.Length==0||batch.Id!=null)throw new InvalidOperationException("請重新盤點並勾選項目。");
      batch.Id=DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffffffZ",System.Globalization.CultureInfo.InvariantCulture)+"-"+Guid.NewGuid().ToString("N");
     }
     ScreenshotPlan.LocalRoot(batch.Root);
@@ -136,15 +164,18 @@ namespace WhaleDesk {
         result.Skipped++;
         result.Issues[entry.Relative]="【跳過】";
         result.Details.Add("跳過 "+entry.Relative+"　"+reason);
+        if(recordIssues)journal.Issue(i,undo,"skipped",reason);
         continue;
        }
       }catch(Exception ex){
        result.Failed++;
        result.Issues[entry.Relative]="【失敗】";
        result.Details.Add("失敗 "+entry.Relative+"　"+ex.Message);
+       if(recordIssues)journal.Issue(i,undo,"failed",ex.Message);
        continue;
       }
       result.Success++;
+      if(recordIssues)result.Details.Add("成功 "+entry.Relative);
      }
      return result;
     }
@@ -156,6 +187,11 @@ namespace WhaleDesk {
    readonly ScreenshotResult result;
    internal string Stop;
    internal Journal(FileStream file,ScreenshotResult result){this.file=file;this.result=result;}
+   internal void Issue(int index,bool undo,string status,string reason){
+    if(Stop!=null)return;
+    try{Append(file,Storage.Json().Serialize(new{Issue=status,Index=index,Undo=undo,Reason=reason}));}
+    catch(Exception ex){Stop="寫入逐項結果失敗，已停止。"+ex.Message;result.Details.Add(Stop);}
+   }
    internal int Rename(FileStream source,string from,string to,int index,bool undo){
     var attempt=new Attempt{Index=index,Undo=undo,FileId=SecureFiles.FileIdentity(source)};
     try{Append(file,Storage.Json().Serialize(attempt));}
@@ -179,18 +215,10 @@ namespace WhaleDesk {
     }
    }
   }
-  static string Transfer(string root,ScreenshotEntry item,bool undo,Journal journal,int index){
+  string Transfer(string root,ScreenshotEntry item,bool undo,Journal journal,int index){
    string original=SecureFiles.Inside(root,item.Relative);
    string target=SecureFiles.Inside(root,item.Target);
-   var parts=item.Target.Split('\\');
-   // Verify the recorded month without recalculating it in a potentially different time zone on undo.
-   DateTime month;
-   bool classified=parts.Length>=4&&ScreenshotClassifier.IsCategory(parts[1])&&
-    DateTime.TryParseExact(parts[2],"yyyy-MM",System.Globalization.CultureInfo.InvariantCulture,
-     System.Globalization.DateTimeStyles.None,out month)&&item.Target==Path.Combine("整理後",parts[1],parts[2],item.Relative);
-   if(parts.Length<3||parts[0]!="整理後"||(!classified&&item.Target!=Path.Combine("整理後",parts[1],item.Relative))||
-      FileHit.Kind(item.Relative)!="圖片"||item.Relative.StartsWith(@"整理後\",StringComparison.OrdinalIgnoreCase))
-    throw new IOException("路徑不符合整理計畫。");
+   if(!validTarget(item.Relative,item.Target))throw new IOException("路徑不符合整理計畫。");
    string from=undo?target:original,to=undo?original:target;
    if(File.Exists(to)||Directory.Exists(to))return "目的地已有同名項目："+to;
    var info=new FileInfo(from);
@@ -200,6 +228,7 @@ namespace WhaleDesk {
    using(var stream=new FileStream(from,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete)){
     if(SecureFiles.FileIdentity(stream)!=item.FileId)return "檔案已被替換："+from;
     if(SecureFiles.HashStream(stream)!=item.Digest)return "檔案內容已變更："+from;
+    SecureFiles.NoLinks(to);
     Directory.CreateDirectory(Path.GetDirectoryName(to));
     int error=journal.Rename(stream,from,to,index,undo);
     if(error!=0){
