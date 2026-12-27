@@ -6,6 +6,7 @@ using System.Windows.Controls;
 
 namespace WhaleDesk {
  internal sealed class DiaryPanel:DockPanel {
+  internal PrivateDiaryPanel PrivatePage;
   readonly CheckBox enabled=new CheckBox{Content="啟用本機日記"};
   readonly TextBox note=new TextBox{AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,Height=66,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
   readonly ComboBox tasks=new ComboBox{Margin=new Thickness(0,4,0,4)};
@@ -57,7 +58,7 @@ namespace WhaleDesk {
    NightPage.Label(header,"以 Windows 帳戶加密，僅保存手動加入的內容，不自動帶入聊天。停用後仍可查閱與清除。");
    enabled.Click+=(s,e)=>Run(()=>{
     try{DiaryStore.SetEnabled(enabled.IsChecked==true);}
-    finally{Sync();}
+    finally{if(PrivatePage!=null)PrivatePage.Close();Sync();}
     status.Text=input.IsEnabled?"已啟用本機日記。":"已停用新增，原有日記保留。";
    });
    var today=JournalLayout.Card(page,"今天 · 最多 1,500 字");
@@ -97,7 +98,7 @@ namespace WhaleDesk {
    Command(bar,"查詢",ShowDay,"Primary");
    Command(bar,"每日摘要",()=>{
     if(!date.SelectedDate.HasValue)throw new InvalidOperationException("請選擇日期。");
-    new DiarySummaryWindow(owner,date.SelectedDate.Value,settings??new Settings(),model).ShowDialog();
+    new DiarySummaryWindow(owner,date.SelectedDate.Value,settings??new Settings(),model){PrivatePage=PrivatePage}.ShowDialog();
     ShowDay();
    });
    history.Children.Add(entries);
@@ -106,6 +107,7 @@ namespace WhaleDesk {
     var day=date.SelectedDate.Value;
     if(MessageBox.Show(owner,"永久清除 "+day.ToString("yyyy-MM-dd")+" 的所有日記與當日摘要（含手動修正）？聊天、任務與記憶會保留。","清除當日日記",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
     DiaryStore.ClearDay(day);
+    if(PrivatePage!=null)PrivatePage.SourceRemoved(owner,day);
     ShowDay();status.Text="已清除當日日記與摘要。";
    },"Destructive").IsEnabled=enabled.IsEnabled;
    Run(Sync);
