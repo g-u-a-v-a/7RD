@@ -198,7 +198,7 @@ namespace WhaleDesk {
    if(id!=null)throw new MobileError(404,"task");
    return new{tasks=cards,limited,unavailable};
   }
-  static object Project(Conversation c,Message m){
+  static string Kind(Message m){
    string kind;
    if(m.ImageId!=null||m.Source=="vision")kind="image";
    else if(m.TaskId!=null||m.AutonomousTaskId!=null)kind="task";
@@ -206,9 +206,15 @@ namespace WhaleDesk {
    else if(m.Source=="tool"||m.Role=="tool"||m.Apps!=null||m.Help!=null||m.LaunchEvidence!=null||
            m.LaunchedAppId!=null||m.LaunchProcessId!=0)kind="tool";
    else if(String.IsNullOrEmpty(m.Text)||m.Text.Length>12000||
-           System.Text.RegularExpressions.Regex.IsMatch(m.Text,@"(?i)(?<![a-z])[a-z]:[\\/]|\\\\|file:/{1,3}"))kind="other";
+           System.Text.RegularExpressions.Regex.IsMatch(m.Text,@"(?i)[a-z]:\\|(?<![a-z])[a-z]:/|\\\\|file:/{1,3}"))kind="other";
    else kind="text";
-   string created=m.CreatedUtc.HasValue?m.CreatedUtc.Value.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ",System.Globalization.CultureInfo.InvariantCulture):null;
+   return kind;
+  }
+  static string Created(Message m){
+   return m.CreatedUtc.HasValue?m.CreatedUtc.Value.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ",System.Globalization.CultureInfo.InvariantCulture):null;
+  }
+  static object Project(Conversation c,Message m){
+   string kind=Kind(m),created=Created(m);
    if(kind=="task"&&Linked(c,m))return new{role=m.Role,kind,created,text=(string)null,incomplete=false,card=CardId(c)};
    return new{role=m.Role,kind,created,text=kind=="text"?m.Text:null,incomplete=m.Incomplete};
   }
@@ -220,23 +226,52 @@ namespace WhaleDesk {
    return m!=null&&m.Completion==null&&(m.Role=="user"||m.Role=="assistant"||m.Role=="tool")&&
     (String.IsNullOrEmpty(m.Source)||m.Source=="tool"||m.Source=="vision");
   }
+  internal object Search(string room,string query){
+   var c=Find(room);
+   var results=new List<object>();
+   for(int i=c.Messages.Count-1;i>=0;i--){
+    var m=c.Messages[i];
+    // Only search text that history would expose, before clipping any snippet.
+    if(!Visible(m)||Kind(m)!="text")continue;
+    int hit=m.Text.IndexOf(query,StringComparison.OrdinalIgnoreCase);
+    if(hit<0)continue;
+    if(results.Count==PageSize)return new{results,limited=true};
+    int start=Math.Max(0,hit-32),end=Math.Min(m.Text.Length,hit+query.Length+32);
+    if(Char.IsLowSurrogate(m.Text[start]))start++;
+    if(end<m.Text.Length&&Char.IsLowSurrogate(m.Text[end]))end--;
+    string snippet=(start>0?"…":"")+m.Text.Substring(start,end-start)+(end<m.Text.Length?"…":"");
+    results.Add(new{role=m.Role,created=Created(m),snippet,cursor="at:"+Cursor(c,i)});
+   }
+   return new{results,limited=false};
+  }
   internal object History(string room,string cursor){
    var c=Find(room);
-   int end=c.Messages.Count;
-   if(cursor.Length!=0){
+   int end=c.Messages.Count,target=-1;
+   bool jump=cursor.StartsWith("at:",StringComparison.Ordinal);
+   if(jump)cursor=cursor.Substring(3);
+   if(jump||cursor.Length!=0){
     int dot=cursor.IndexOf('.');
-    if(dot<1||dot>10||!Int32.TryParse(cursor.Substring(0,dot),out end)||end<=0||
+    if(dot<1||dot>10||!Int32.TryParse(cursor.Substring(0,dot),out end)||end<(jump?0:1)||
        end>=c.Messages.Count||!Visible(c.Messages[end])||cursor!=Cursor(c,end))throw new MobileError(404,"room");
+    if(jump){
+     target=end++;
+     int newer=PageSize/2;
+     while(end<c.Messages.Count&&newer>0)if(Visible(c.Messages[end++]))newer--;
+    }
    }
    var items=new List<object>();
+   int after=0;
    while(end>0&&items.Count<PageSize){
     var m=c.Messages[--end];
+    if(end==target)after=items.Count;
     if(Visible(m))items.Add(Project(c,m));
    }
    items.Reverse();
    int anchor=end;
    while(end>0&&!Visible(c.Messages[end-1]))end--;
-   return new{messages=items,next=end>0?Cursor(c,anchor):null};
+   string next=end>0?Cursor(c,anchor):null;
+   if(jump)return new{messages=items,next,focus=items.Count-1-after};
+   return new{messages=items,next};
   }
  }
 
@@ -284,6 +319,9 @@ namespace WhaleDesk {
   }
   Task<object> IMobileChat.History(string room,string cursor){
    return Window.Dispatcher.InvokeAsync<object>(()=>MobileRooms().History(room,cursor)).Task;
+  }
+  Task<object> IMobileChat.Search(string room,string query){
+   return Window.Dispatcher.InvokeAsync<object>(()=>MobileRooms().Search(room,query)).Task;
   }
   Task<object> IMobileChat.Tasks(string id){
    return Window.Dispatcher.InvokeAsync<object>(()=>MobileRooms().Tasks(id)).Task;

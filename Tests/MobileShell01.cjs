@@ -27,7 +27,7 @@ async function verify(origin, code, command) {
   const cache = {addAll: paths => cached.push(...paths), match: async p => p};
   vm.runInNewContext(await script('sw.js'), {
     URL, self:{location:{origin},addEventListener:(name,fn) => listeners[name]=fn},
-    caches:{open:async name => {assert.equal(name,'sunday-shell-09');return cache;},
+    caches:{open:async name => {assert.equal(name,'sunday-shell-10');return cache;},
       delete:async name => retired.push(name)}
   });
   let install;
@@ -38,14 +38,14 @@ async function verify(origin, code, command) {
   assert.equal(retired.length,0);
   listeners.activate({waitUntil:p => install=p});
   await install;
-  assert.deepEqual(retired,['sunday-shell-08']);
+  assert.deepEqual(retired,['sunday-shell-09']);
   for (const route of cached) {
     let response;
     listeners.fetch({request:new Request(origin+route),respondWith:p => response=p});
     assert.equal(await response,route);
   }
-  console.log('PASS new worker retires only 08 at activation and serves cached assets offline');
-  for (const route of ['/api/manage','/api/candidates','/api/candidate','/api/status','/api/tasks','/api/task','/api/history','/api/rooms','/api/messages','/api/pair','/?code=0','/other']) {
+  console.log('PASS new worker retires only 09 at activation and serves cached assets offline');
+  for (const route of ['/api/search','/api/manage','/api/candidates','/api/candidate','/api/status','/api/tasks','/api/task','/api/history','/api/rooms','/api/messages','/api/pair','/?code=0','/other']) {
     listeners.fetch({request:new Request(origin+route),respondWith:() => assert.fail('unexpected interception')});
   }
   listeners.fetch({request:new Request(origin+'/',{headers:{Authorization:'fixture'}}),
@@ -53,7 +53,8 @@ async function verify(origin, code, command) {
   console.log('PASS worker ignores API, credentials, queries and unknown paths');
   function element() {
     return {value:'',children:[],scrollHeight:500,scrollTop:0,clientHeight:500,offsetHeight:500,
-      style:{setProperty(k,v){this[k]=v;}},classList:{toggle(k,v){this[k]=v;}},focus(){},setAttribute(k,v){this[k]=v;},
+      style:{setProperty(k,v){this[k]=v;}},classList:{toggle(k,v){this[k]=v;},add(k){this[k]=true;}},
+      focus(){},scrollIntoView(opts){this.scrolled=opts.block;},setAttribute(k,v){this[k]=v;},
       showModal(){this.open=true;},close(){this.open=false;},
       replaceChildren(...rows){this.children=rows;},append(...rows){this.children.push(...rows);},
       prepend(...rows){this.children.unshift(...rows);}};
@@ -191,6 +192,39 @@ async function verify(origin, code, command) {
   assert.equal(nodes.message.value,'');
   assert.equal(messages().length,24);
   assert.ok(messages().some(x=>typeof x==='string' && x.includes('桌面查看')));
+  nodes.search.onclick();
+  assert.equal(nodes.finder.open,true);
+  const saved=sessionStorage.getItem('sunday-chat');
+  nodes.query.value='不存在';
+  await nodes.searchForm.onsubmit(submit);
+  assert.match(nodes.searchStatus.textContent,/找不到/);
+  nodes.query.value='航程';
+  await nodes.searchForm.onsubmit(submit);
+  assert.equal(nodes.results.children.length,24);
+  assert.match(nodes.searchStatus.textContent,/最新 24/);
+  assert.equal(nodes.results.children[0].children[1],'航程 53');
+  assert.match(nodes.results.children[0].children[0].textContent,/你.*時間未知/);
+  nodes.query.oninput();
+  assert.equal(nodes.results.children.length,0);
+  console.log('PASS search no matches, capped hits and legacy timestamps');
+  nodes.query.value='航程 20';
+  await nodes.searchForm.onsubmit(submit);
+  await nodes.results.children[0].onclick();
+  assert.equal(nodes.finder.open,false);
+  assert.equal(nodes.query.value,'');
+  assert.equal(nodes.results.children.length,0);
+  assert.equal(sessionStorage.getItem('sunday-chat'),saved);
+  assert.equal(keys.length,0);
+  const focused=nodes.history.children.find(row=>row.classList.match);
+  assert.equal(focused.children[1],'航程 20');
+  assert.equal(focused.scrolled,'center');
+  await nodes.older.onclick();
+  assert.equal(messages()[0],'航程 1');
+  assert.equal(nodes.bottom.hidden,false);
+  await nodes.bottom.onclick();
+  assert.equal(messages().length,24);
+  assert.ok(messages().includes('航程 53'));
+  console.log('PASS search jumps to exact older hit, pages and returns without sending or saving');
   await nodes.older.onclick();
   await nodes.older.onclick();
   assert.equal(messages()[0],'航程 1');
@@ -498,8 +532,17 @@ async function verify(origin, code, command) {
   assert.equal(nodes.message.value,'保留副室草稿');
   assert.equal(nodes.send.disabled,false);
   console.log('PASS archive removes chat and restore retains its draft');
+  await select(3);
+  nodes.search.onclick();
+  nodes.query.value='航程';
+  await nodes.searchForm.onsubmit(submit);
+  assert.ok(nodes.results.children.length);
   await command('revoke');
-  await nodes.refresh.onclick();
+  await listeners.tick();
+  assert.equal(nodes.finder.open,false);
+  assert.equal(nodes.query.value,'');
+  assert.equal(nodes.results.children.length,0);
+  console.log('PASS revocation clears open search and results');
   assert.equal(nodes.pair.hidden,false);
   assert.equal(nodes.history.children.length,0);
   assert.equal(localStorage.getItem('sunday-device'),undefined);
