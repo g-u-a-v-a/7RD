@@ -21,7 +21,7 @@ namespace WhaleDesk {
   public Toolbox(Window owner,LocalTools engine,Settings config,Action<string,ToolOutcome> onResult,Message show=null,AutoMemoryService autoMemory=null,Action<string> modelRequest=null)
    :this(owner,engine,config,onResult,show,autoMemory,modelRequest,null){}
   readonly DiarySchedule schedule;
-  internal Toolbox(Window owner,LocalTools engine,Settings config,Action<string,ToolOutcome> onResult,Message show,AutoMemoryService autoMemory,Action<string> modelRequest,DiarySchedule schedule){
+  internal Toolbox(Window owner,LocalTools engine,Settings config,Action<string,ToolOutcome> onResult,Message show,AutoMemoryService autoMemory,Action<string> modelRequest,DiarySchedule schedule,ScreenshotAuto screenshots=null){
    this.schedule=schedule;
    request=modelRequest;memory=autoMemory;tools=engine;settings=config;record=onResult;Title="7RD // SUNDAY · 本機工具";Width=900;Height=780;MinWidth=700;MinHeight=620;Owner=owner;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=new SolidColorBrush(Color.FromRgb(22,25,43));Foreground=Ink;FontFamily=owner.FontFamily;FontSize=14;
    var root=new DockPanel{Margin=new Thickness(20)};Content=root;
@@ -47,7 +47,7 @@ namespace WhaleDesk {
     {"網路研究",p=>p.Children.Add(new WebResearchPanel(this,settings))},
     {"Bilibili 影片",p=>p.Children.Add(new BilibiliPanel(this,settings))},
     {"檔案整理",p=>p.Children.Add(new OrganizePanel(this))},
-    {ScreenshotPage.Title,p=>new ScreenshotPage(p,appLifetime.Token,settings:settings)},
+    {ScreenshotPage.Title,p=>new ScreenshotPage(p,appLifetime.Token,settings:settings,auto:screenshots)},
     {"無人值守",p=>p.Children.Add(new AwayPanel())},
     {"Discord",p=>p.Children.Add(new ScrollViewer{Content=new DiscordPanel(settings,schedule==null?null:schedule.Speech),VerticalScrollBarVisibility=ScrollBarVisibility.Auto})},
    });

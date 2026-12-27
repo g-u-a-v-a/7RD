@@ -95,6 +95,7 @@ namespace WhaleDesk {
  }
  public class Host:IDisposable {
   internal DiarySchedule Schedule;
+  internal ScreenshotAuto Screenshots;
   public ChatTaskService Tasks;public Settings Settings;public AutoMemoryService Memory;public LocalTools Tools;public PetWindow Pet;public ChatWindow Chat;public bool Quitting;Forms.NotifyIcon tray;HwndSource source;bool registered,stopRegistered;
   [DllImport("user32.dll")]static extern bool RegisterHotKey(IntPtr h,int id,uint mods,uint key);
   [DllImport("user32.dll")]static extern bool UnregisterHotKey(IntPtr h,int id);
@@ -103,6 +104,7 @@ namespace WhaleDesk {
    icon.ShowBalloonTip(5000,"7RD · Discord 發言授權已失效","請到記憶 → 發言審核重新啟用。舊候選不會補發。",Forms.ToolTipIcon.Warning);
   }
   public void Start(bool quiet=false){
+   Screenshots=new ScreenshotAuto(new ScreenshotClassifier(Settings),new DiaryIdleProbe(Chat.ScheduleActivity));
    Schedule=new DiarySchedule(new DiaryIdleProbe(Chat.ScheduleActivity),()=>new LocalDiarySummarizer(Settings),null,new ProactiveClock());
    var conversation=Schedule.Conversation=new DesktopConversation(Schedule.Proactive,new DiaryIdleProbe(Chat.ScheduleActivity),
     DesktopConversation.Local(Settings),()=>String.IsNullOrEmpty(DiscordBot.ActiveChatId)&&String.IsNullOrEmpty((DiscordStore.Desktop().BindingProfile()??new DiscordProfile()).ChatId));
@@ -126,7 +128,7 @@ namespace WhaleDesk {
   public void ShowChat(){if(!Pet.IsVisible)Pet.Show();if(!Chat.Window.IsVisible){var area=SystemParameters.WorkArea;Chat.Window.Left=Math.Max(area.Left,Math.Min(Pet.Left-Chat.Window.Width-12,area.Right-Chat.Window.Width));Chat.Window.Top=Math.Max(area.Top,Math.Min(Pet.Top-Chat.Window.Height-10,area.Bottom-Chat.Window.Height));Chat.Window.Show();}Chat.Window.Activate();Chat.FocusInput();}
   public void ToggleChat(){foreach(Window child in Chat.Window.OwnedWindows)if(child.IsVisible){child.Activate();return;}if(Chat.Window.IsVisible)Chat.Window.Hide();else ShowChat();}
   public void Quit(){Quitting=true;Chat.StopMobile();Tasks.Dispose();Chat.Cancel();Pet.Stop();Application.Current.Shutdown();}
-  public void Dispose(){Chat.StopMobile();LlamaServer.StopOwned();if(Schedule!=null)Schedule.Dispose();DiscordBot.Stop();Tasks.Dispose();Memory.Dispose();Tools.Dispose();if(source!=null&&registered)UnregisterHotKey(source.Handle,1);if(source!=null&&stopRegistered)UnregisterHotKey(source.Handle,2);if(tray!=null)tray.Dispose();}
+  public void Dispose(){if(Screenshots!=null)Screenshots.Dispose();Chat.StopMobile();LlamaServer.StopOwned();if(Schedule!=null)Schedule.Dispose();DiscordBot.Stop();Tasks.Dispose();Memory.Dispose();Tools.Dispose();if(source!=null&&registered)UnregisterHotKey(source.Handle,1);if(source!=null&&stopRegistered)UnregisterHotKey(source.Handle,2);if(tray!=null)tray.Dispose();}
  }
  internal static class PetPreferences {
   internal static double Height(Func<object> read){
@@ -266,7 +268,7 @@ namespace WhaleDesk {
    var border=new Border{Child=stack,CornerRadius=new CornerRadius(12),Padding=new Thickness(14),Margin=role=="user"?new Thickness(36,0,0,12):new Thickness(0,0,18,12)};
    border.SetResourceReference(Border.BackgroundProperty,role=="user"?"Raised":"Surface");messages.Children.Add(border);return box;
   }
-  async void ShowTools(Message show){if(busy)return;await host.Memory.Foreground();try{new Toolbox(Window,host.Tools,host.Settings,RecordManual,show,host.Memory,SendSelection,host.Schedule).ShowDialog();Render();}finally{host.Memory.Idle();}}
+  async void ShowTools(Message show){if(busy)return;await host.Memory.Foreground();try{new Toolbox(Window,host.Tools,host.Settings,RecordManual,show,host.Memory,SendSelection,host.Schedule,host.Screenshots).ShowDialog();Render();}finally{host.Memory.Idle();}}
   void RecordManual(string prompt,ToolOutcome outcome){var call=QuickCommand.Parse(prompt);if(prompt.StartsWith("開啟檔案 ")||prompt.StartsWith("顯示位置 "))ExperienceMemory.Current.TryObserve("open_file",prompt,host.Settings,outcome.Success?"requested":"failed","只記錄已送出開啟／顯示位置的請求。",outcome.Text);else if(call!=null)ExperienceMemory.Current.ObserveTool(call,host.Settings,outcome);if(!current.IsMain&&current.Messages.Count==0)current.Title=prompt.Substring(0,Math.Min(18,prompt.Length));current.Messages.Add(new Message{Role="user",Text=prompt});RecordOutcome(outcome);RefreshSessions();host.Pet.Finish(outcome.Success,false);}
   void RecordOutcome(ToolOutcome result){current.Messages.Add(new Message{Role="assistant",Source="tool",Text=result.Text,Help=result.Help,LaunchedAppId=result.LaunchedAppId,LaunchProcessId=result.LaunchProcessId,Files=result.Files,Apps=result.Apps,Knowledge=result.Knowledge,TaskId=result.TaskId,LaunchEvidence=result.LaunchEvidence});Save();Render();}
   Button ResultButton(string label,Action action){var b=new Button{Content=label,Padding=new Thickness(8,5,8,5),Margin=new Thickness(0,6,6,0),IsEnabled=!busy&&host.Settings.LocalToolsEnabled};b.Click+=(s,e)=>{try{action();}catch(Exception ex){ExperienceMemory.Current.TryObserve("tools",label,host.Settings,"failed","結果操作未完成。",ex.Message);Notice(ex.Message);}};return b;}

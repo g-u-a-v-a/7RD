@@ -117,6 +117,7 @@ namespace WhaleDesk {
   async Task<ModelReply> ReplyMessages(Settings settings,List<object> context,object[] tools,Action<string,string> delta,CancellationToken token,int maxTokens,bool directAnswer,object schema=null,bool requireTool=false,bool allowRedirect=true){
    Interlocked.Increment(ref activeRequests);
    try{
+   BackgroundInference.InterruptScreenshot();
    string model=settings.Model,endpoint=Base(settings.Endpoint);
    bool llama=model==LlamaServer.Alias;
    if(llama)await LlamaServer.Ensure(endpoint,settings.AutoStartModel,token);

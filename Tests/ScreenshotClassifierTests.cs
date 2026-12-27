@@ -20,11 +20,11 @@ internal static class ScreenshotClassifierTests {
   if(!ok)throw new Exception(label);
   Console.WriteLine("PASS "+label);passed++;
  }
- static string[] Snapshot(string root){
+ internal static string[] Snapshot(string root){
   return Directory.GetFileSystemEntries(root,"*",SearchOption.AllDirectories).Concat(new[]{root}).OrderBy(p=>p)
    .Select(p=>p+" "+File.GetLastWriteTimeUtc(p).Ticks+" "+(Directory.Exists(p)?"":SecureFiles.HashFile(p))).ToArray();
  }
- static void Draw(string path,int kind){
+ internal static void Draw(string path,int kind){
   using(var pic=new Bitmap(1080,720))
   using(var g=Graphics.FromImage(pic))
   using(var title=new Font("Arial",24, System.Drawing.FontStyle.Bold))
@@ -167,7 +167,7 @@ internal static class ScreenshotClassifierTests {
   summary=Run(plan,(body,ct)=>Task.FromResult(@"..\外部|高"));
   Check(items.All(i=>i.Failure!=null&&i.Category=="2026-11"),"path-like model text never enters a target");
  }
- static IEnumerable<T> Find<T>(DependencyObject parent) where T:DependencyObject{
+ internal static IEnumerable<T> Find<T>(DependencyObject parent) where T:DependencyObject{
   for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++){
    var child=VisualTreeHelper.GetChild(parent,i);
    if(child is T)yield return (T)child;

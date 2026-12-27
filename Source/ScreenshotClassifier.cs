@@ -58,7 +58,7 @@ namespace WhaleDesk {
    var info=new FileInfo(path);
    if((info.Attributes&FileAttributes.Offline)!=0||info.LastWriteTimeUtc!=item.Modified.ToUniversalTime()||
     info.Length!=item.Bytes||item.Bytes>VisionStore.MaxBytes)throw new IOException();
-   using(var file=File.OpenRead(path)){
+   using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete)){
     if(SecureFiles.FileIdentity(file)!=item.FileId||SecureFiles.HashStream(file)!=item.Digest)throw new IOException();
     file.Position=0;
     var frame=BitmapDecoder.Create(file,BitmapCreateOptions.IgnoreColorProfile,BitmapCacheOption.OnDemand).Frames[0];
@@ -91,7 +91,7 @@ namespace WhaleDesk {
     }
    }
   }
-  sealed class Prediction {
+  internal sealed class Prediction {
    internal string Category,Confidence,Failure;
    internal Prediction(string failure){Failure=failure;}
    internal static Prediction Parse(string reply){
@@ -100,14 +100,15 @@ namespace WhaleDesk {
     return new Prediction(null){Category=fields[0],Confidence=fields[1]};
    }
   }
-  async Task<Prediction> One(string root,ScreenshotItem item,CancellationToken token,Action<string> status){
+  async Task<Prediction> One(string root,ScreenshotItem item,CancellationToken token,Action<string> status,Action checkIdle){
    if(item.Dimensions=="尺寸讀不到")return new Prediction("尺寸讀不到");
    if(!Allowed())return new Prediction("模型設定已變更");
    if(send==null){
     var props=await LlamaServer.Inspect(LlamaServer.Endpoint,token);
     if(props==null||props.modalities==null||!props.modalities.vision)return new Prediction(Offline);
    }
-   while(true){
+   // Background calls have already passed the stricter RequireIdle policy.
+   while(checkIdle==null){
     var decision=new IdleDecision();
     IdlePolicy.Evaluate(decision,state,DateTimeOffset.Now,probe,token,InputPolicy.Proactive);
     if(decision.Ready&&!LocalClient.ModelBusy){
@@ -123,48 +124,54 @@ namespace WhaleDesk {
     if(decision.Failed&&!LocalClient.ModelBusy&&!DiaryStore.ManualBusy)break;
    }
    string body;
+   token.ThrowIfCancellationRequested();
    try{body=Request(root,item);}catch(Exception){return new Prediction("圖片無法讀取、過大或已變更");}
-   while(LocalClient.ModelBusy||DiaryStore.ManualBusy)await Task.Delay(500,token);
+   if(checkIdle!=null)checkIdle();
+   else while(LocalClient.ModelBusy||DiaryStore.ManualBusy)await Task.Delay(500,token);
    token.ThrowIfCancellationRequested();
    if(!Allowed())return new Prediction("模型設定已變更");
-   status("本機 4B 判讀中");
+   if(status!=null)status("本機 4B 判讀中");
    try{
     return Prediction.Parse(await (send??Send)(body,token));
    }catch(ArgumentException){return new Prediction(Invalid);}
     catch(InvalidOperationException){return new Prediction(Invalid);}
   }
+  internal async Task<Prediction> Predict(string root,ScreenshotItem item,CancellationToken token,Action<string> status,Action checkIdle){
+   using(var limit=CancellationTokenSource.CreateLinkedTokenSource(token)){
+    limit.CancelAfter(timeoutMs);
+    try{
+     var ct=limit.Token;
+     var work=Task.Run(()=>One(root,item,ct,status,checkIdle),ct);
+     var timeout=Task.Delay(Timeout.Infinite,ct);
+     if(await Task.WhenAny(work,timeout)==work){
+      var result=await work;
+      if(!ct.IsCancellationRequested)return result;
+     }else Observe(work);
+    }catch(OperationCanceledException){}
+     catch(TimeoutException){}
+     catch(Exception){return new Prediction(Offline);}
+    return new Prediction("逾時");
+   }
+  }
   // Only the caller's UI context changes the plan. No pending requests for later rows.
-  internal async Task<string> Run(ScreenshotPlan plan,CancellationToken token,Action<string> progress){
+  internal async Task<string> Run(ScreenshotPlan plan,CancellationToken token,Action<string> progress,ScreenshotAuto auto=null){
    if(!Allowed())return "拒絕分類：僅允許本機 "+LlamaServer.Alias+"（"+LlamaServer.Endpoint+"），未傳送圖片。";
    foreach(var item in plan.Items)item.Suggest();
    int done=0;
    foreach(var item in plan.Items){
     if(token.IsCancellationRequested)break;
+    if(auto!=null&&auto.Apply(item)){done++;continue;}
     string prefix=done+"/"+plan.Items.Count+" · "+item.Name+" · ";
     progress(prefix+"檢查中");
     int index=done;
     IProgress<string> notice=new Progress<string>(s=>{if(index==done&&!token.IsCancellationRequested)progress(prefix+s);});
-    Prediction outcome;
-    using(var limit=CancellationTokenSource.CreateLinkedTokenSource(token)){
-     limit.CancelAfter(timeoutMs);
-     try{
-      var ct=limit.Token;
-      var work=Task.Run(()=>One(plan.Root,item,ct,notice.Report),ct);
-      if(await Task.WhenAny(work,Task.Delay(Timeout.Infinite,ct))==work)outcome=await work;
-      else{
-       Observe(work);
-       outcome=new Prediction("逾時");
-      }
-     }catch(OperationCanceledException){outcome=new Prediction("逾時");}
-      catch(TimeoutException){outcome=new Prediction("逾時");}
-      catch(Exception){outcome=new Prediction(Offline);}
-     if(token.IsCancellationRequested)break;
-     if(limit.IsCancellationRequested)outcome=new Prediction("逾時");
-    }
+    var outcome=await Predict(plan.Root,item,token,notice.Report,null);
+    if(token.IsCancellationRequested)break;
+    if(auto!=null&&auto.Enabled&&outcome.Category!=null)await Task.Run(()=>auto.Remember(item,outcome));
     item.Suggest(outcome.Category,outcome.Confidence,outcome.Failure);
     done++;
    }
-   foreach(var item in plan.Items.Skip(done))item.Suggest(failure:Cancelled);
+   foreach(var item in plan.Items.Skip(done))if(auto==null||!auto.Apply(item))item.Suggest(failure:Cancelled);
    var failures=plan.Items.Where(i=>i.Failure!=null).ToArray();
    return (done<plan.Items.Count?"已取消":"分類完成")+" · "+done+"/"+plan.Items.Count+
     " · 成功 "+(plan.Items.Count-failures.Length)+" 張 · 未分類 "+failures.Length+" 張"+
