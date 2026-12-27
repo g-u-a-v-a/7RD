@@ -14,6 +14,7 @@ namespace WhaleDesk {
   Task<object> Tasks(string id);
   Task<object> Candidates(string id,bool approve,CancellationToken stop);
   Task<object> Rooms();
+  Task<object> Manage(string action,string room,string name,CancellationToken stop);
   Task<object> History(string room,string cursor);
   Task<string> Send(string room,string text,CancellationToken stop);
  }
@@ -51,6 +52,11 @@ namespace WhaleDesk {
    internal Lazy<Task<string>> Answer;
   }
   readonly Dictionary<string,Turn> turns=new Dictionary<string,Turn>();
+  sealed class Edit {
+   internal string Action,Room,Name;
+   internal Lazy<Task<object>> Result;
+  }
+  readonly Dictionary<string,Edit> edits=new Dictionary<string,Edit>();
 
   static byte[] RandomBytes(int size){
    var bytes=new byte[size];
@@ -85,7 +91,7 @@ namespace WhaleDesk {
    return diff==0;
   }
   public void Dispose(){
-   lock(gate){tokenHash=codeHash=null;turns.Clear();}
+   lock(gate){tokenHash=codeHash=null;turns.Clear();edits.Clear();}
    stop.Cancel();
   }
   object Pair(string code){
@@ -149,6 +155,27 @@ namespace WhaleDesk {
      break;
     case "POST /api/task":result=await chat.Tasks(Parse(body,"id")["id"]);break;
     case "GET /api/rooms":result=await chat.Rooms();break;
+    case "GET /api/manage":result=await chat.Manage(null,null,null,stop.Token);break;
+    case "POST /api/manage":
+     var edit=Parse(body,"action","room","name");
+     string action=edit["action"],target=edit["room"],name=edit["name"];
+     Guid targetId;
+     if(!Regex.IsMatch(key,@"\A[a-f0-9]{32}\z")||
+        (action!="create"&&action!="rename"&&action!="archive"&&action!="restore")||
+        (action=="create"?target!="":!Guid.TryParseExact(target,"N",out targetId)||targetId==Guid.Empty)||
+        (action!="rename"&&name!=""))throw new MobileError(400,"invalid");
+     Edit operation;
+     lock(gate){
+      if(!edits.TryGetValue(key,out operation)){
+       if(edits.Count>=256)throw new MobileError(429,"limit");
+       operation=new Edit{Action=action,Room=target,Name=name,
+        Result=new Lazy<Task<object>>(()=>chat.Manage(action,target,name,stop.Token))};
+       edits.Add(key,operation);
+      }else if(operation.Action!=action||operation.Room!=target||operation.Name!=name)
+       throw new MobileError(409,"conflict");
+     }
+     result=await operation.Result.Value;
+     break;
     case "POST /api/history":
      var page=Parse(body,"room","cursor");
      result=await chat.History(page["room"],page["cursor"]);

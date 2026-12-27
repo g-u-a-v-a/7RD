@@ -16,7 +16,7 @@
 <aside id="sidebar" hidden>
 <header><h2>Sunday</h2><button id="close" aria-label="關閉側欄">收起</button></header>
 <div id="pages"><button id="tasks">任務</button><button id="system">系統狀態</button><button id="candidates">記憶候選</button></div>
-<h2>聊天室</h2>
+<header><h2>聊天室</h2><button id="manage">管理聊天室</button></header>
 <nav id="rooms" aria-label="切換聊天室"></nav>
 </aside>
 <main id="body">
@@ -24,12 +24,13 @@
 <p id="state" role="status">檢查連線中…</p>
 <form id="pair" hidden>
 <h2>配對這部裝置</h2>
-<p>請從桌面「手機連線與配對」啟用 API 並產生配對碼，輸入兩分鐘內有效的配對碼。配對後可讀取所有可選聊天室的歷史、目前任務、系統狀態與候選摘要，並可批准或拒絕記憶（含桌面共用）。只在私人裝置上配對。</p>
+<p>請從桌面「手機連線與配對」啟用 API 並產生配對碼，輸入兩分鐘內有效的配對碼。配對後可新增、改名、封存及取消封存副室，讀取所有可選聊天室的歷史、目前任務、系統狀態與候選摘要，並可批准或拒絕記憶（含桌面共用）。只在私人裝置上配對。</p>
 <label>八位數配對碼<input id="code" type="text" required inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="off"></label>
 <button>配對</button>
 </form>
 <section id="panel" hidden>
 <h2 id="heading" tabindex="-1"></h2>
+<button id="createRoom" hidden>新增副聊天室</button>
 <p id="hint" role="status"></p>
 <div id="cards"></div>
 </section>
@@ -52,6 +53,15 @@
 </section>
 <p id="notice" role="alert"></p>
 </main>
+<dialog id="editor" aria-labelledby="editTitle" aria-describedby="editHint">
+<form id="roomForm">
+<h2 id="editTitle"></h2>
+<p id="editHint"></p>
+<label id="nameLabel">副室名稱（最多 128 字元）<input id="roomName" maxlength="128" autocomplete="off"></label>
+<p id="editError" role="alert"></p>
+<div class="choices"><button id="cancelEdit" type="button">取消</button><button id="saveRoom">確認</button></div>
+</form>
+</dialog>
 <dialog id="review" aria-labelledby="decision" aria-describedby="excerpt effect">
 <h2 id="decision"></h2>
 <p id="excerpt"></p>

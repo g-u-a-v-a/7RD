@@ -55,6 +55,9 @@ dialog::backdrop { background:#080a16cc }
 #excerpt { white-space:pre-wrap; color:var(--ink) }
 #confirm { background:var(--accent); color:var(--canvas) }
 #confirm.reject { background:var(--danger) }
+#cancelEdit { background:var(--raised); color:var(--ink) }
+#editError { color:var(--danger) }
+#createRoom { margin-top:.75rem }
 aside { overflow:auto }
 #rooms { min-height:6rem }
 #panel { border-top:1px solid var(--divider); padding:.8rem .2rem; overflow:auto; flex:1; min-height:9rem }

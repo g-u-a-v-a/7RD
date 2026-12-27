@@ -81,7 +81,7 @@ namespace WhaleDesk {
    Enable=NightPage.Button(switches,"啟用 API","Primary");
    Disable=NightPage.Button(switches,"關閉並撤銷","Destructive");
    var scope=Card(LeftPane,"僅限自己的裝置");
-   NightPage.Label(scope,"配對後可讀取各室歷史、任務、狀態與候選摘要，傳送訊息、取得含記憶脈絡的回覆，並批准或拒絕記憶（含桌面共用）。","Ink");
+   NightPage.Label(scope,"配對後可新增、改名、封存及取消封存副室，讀取未封存的聊天紀錄、任務、狀態與候選摘要，傳送訊息、取得含記憶脈絡的回覆，並批准或拒絕記憶（含桌面共用）。","Ink");
    var pairing=Card(RightPane,"一次性配對碼");
    NightPage.Label(pairing,"2 分鐘內有效，最多試 5 次。重新產生或關閉視窗會取消未用的碼，請勿分享。");
    Code=NightPage.Label(pairing,"","Accent","Section");Code.FontSize=26;
