@@ -5,21 +5,33 @@ const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { createInterface } = require('node:readline');
 const path = require('node:path');
+const fs = require('node:fs');
 
 async function verify(origin, code, command) {
   const script = async name => (await fetch(origin + '/' + name)).text();
   const listeners = {};
-  const cached = [];
+  const cached = [], retired = [];
   const cache = {addAll: paths => cached.push(...paths), match: async p => p};
   vm.runInNewContext(await script('sw.js'), {
     URL, self:{location:{origin},addEventListener:(name,fn) => listeners[name]=fn},
-    caches:{open:async () => cache}
+    caches:{open:async name => {assert.equal(name,'sunday-shell-06');return cache;},
+      delete:async name => retired.push(name)}
   });
   let install;
   listeners.install({waitUntil:p => install=p});
   await install;
   assert.deepEqual(cached.sort(), ['/','/app.css','/app.js','/icon.svg','/manifest.webmanifest']);
   console.log('PASS install caches only shell');
+  assert.equal(retired.length,0);
+  listeners.activate({waitUntil:p => install=p});
+  await install;
+  assert.deepEqual(retired,['sunday-shell-05']);
+  for (const route of cached) {
+    let response;
+    listeners.fetch({request:new Request(origin+route),respondWith:p => response=p});
+    assert.equal(await response,route);
+  }
+  console.log('PASS new worker retires only 05 at activation and serves cached assets offline');
   for (const route of ['/api/candidates','/api/candidate','/api/status','/api/tasks','/api/task','/api/history','/api/rooms','/api/messages','/api/pair','/?code=0','/other']) {
     listeners.fetch({request:new Request(origin+route),respondWith:() => assert.fail('unexpected interception')});
   }
@@ -27,12 +39,30 @@ async function verify(origin, code, command) {
     respondWith:() => assert.fail('credentialed request')});
   console.log('PASS worker ignores API, credentials, queries and unknown paths');
   function element() {
-    return {value:'',children:[],scrollHeight:500,focus(){},setAttribute(k,v){this[k]=v;},
+    return {value:'',children:[],scrollHeight:500,scrollTop:0,clientHeight:500,offsetHeight:500,
+      style:{setProperty(k,v){this[k]=v;}},classList:{toggle(k,v){this[k]=v;}},focus(){},setAttribute(k,v){this[k]=v;},
       showModal(){this.open=true;},close(){this.open=false;},
       replaceChildren(...rows){this.children=rows;},append(...rows){this.children.push(...rows);},
       prepend(...rows){this.children.unshift(...rows);}};
   }
   const html = await (await fetch(origin)).text();
+  const css = await script('app.css');
+  assert.match(html,/viewport-fit=cover,interactive-widget=resizes-content/);
+  for (const side of ['top','bottom','left','right']) assert.ok(css.includes('env(safe-area-inset-'+side+')'));
+  for (const id of ['state','delivery','notice']) assert.match(html,new RegExp('id="'+id+'" role="(status|alert)"'));
+  assert.match(html,/<button id="bottom" hidden>回到底部/);
+  assert.match(html,/<textarea aria-label="訊息" id="message"/);
+  assert.match(css,/input,textarea,button\s*\{[^}]*min-height:46px; min-width:46px/);
+  assert.match(css,/textarea\s*\{[^}]*max-height:min\(144px/);
+  assert.match(css,/:focus-visible\s*\{[^}]*outline:3px/);
+  console.log('PASS chat structure, accessible labels, focus, touch targets and safe viewport');
+  const desktop = fs.readFileSync(path.join(__dirname,'../Source/NightPage.xaml'),'utf8');
+  for (const name of ['Canvas','Surface','Raised','Ink','Muted','Accent','Focus','Divider','Success','Danger']) {
+    const color = desktop.match(new RegExp('x:Key="'+name+'" Color="(#[A-F0-9]+)"'))[1];
+    assert.ok(css.includes('--'+name.toLowerCase()+':'+color+';'));
+    assert.ok(css.includes('var(--'+name.toLowerCase()+')'));
+  }
+  console.log('PASS palette matches desktop XAML');
   const storage = () => {
     const map = new Map();
     return {getItem:k => map.get(k),setItem:(k,v) => map.set(k,v),removeItem:k => map.delete(k)};
@@ -46,9 +76,12 @@ async function verify(origin, code, command) {
     for (const [,id] of html.matchAll(/id="([^"]+)"/g)) nodes[id]=element();
     const env = {
       crypto:require('node:crypto').webcrypto, navigator:{onLine:true},AbortController,
-      document:{getElementById:id => nodes[id],querySelectorAll:() => [...Object.values(nodes),...nodes.rooms.children],
+      setTimeout,clearTimeout,setInterval:(fn,ms)=>{listeners.tick=fn;assert.equal(ms,15000);},
+      document:{body:element(),addEventListener:(name,fn)=>listeners[name]=fn,getElementById:id => nodes[id],
+        querySelectorAll:s => s==='#history time' ? [] : [...Object.values(nodes),...nodes.rooms.children],
         createElement:element},
-      window:{addEventListener:(name,fn) => listeners[name]=fn,matchMedia:() => ({matches:true,addEventListener(){}})},
+      window:{innerHeight:640,visualViewport:{height:640,scale:1,addEventListener:(name,fn)=>listeners['visual'+name]=fn},
+        addEventListener:(name,fn) => listeners[name]=fn,matchMedia:() => ({matches:true,addEventListener(){}})},
       localStorage,sessionStorage,
       fetch:async (url,opts) => {
         if (url==='/api/candidate') decisions++;
@@ -91,6 +124,47 @@ async function verify(origin, code, command) {
   assert.equal(nodes.thread.hidden,false);
   assert.equal(nodes.rooms.children.length,4);
   console.log('PASS pair and list rooms');
+  assert.match(nodes.state.textContent,/已連線 · 閒置/);
+  assert.match(nodes.taskSummary.textContent,/任務 · /);
+  await command('busy');
+  await listeners.tick();
+  assert.match(nodes.state.textContent,/忙線中/);
+  assert.equal(nodes.send.disabled,true);
+  await command('idle');
+  await command('offline');
+  await listeners.tick();
+  assert.match(nodes.state.textContent,/斷線/);
+  assert.doesNotMatch(nodes.state.textContent,/合成測試/);
+  assert.equal(nodes.taskSummary.textContent,'任務待更新');
+  await command('online');
+  const recovering=listeners.tick();
+  assert.match(nodes.state.textContent,/重連中/);
+  await recovering;
+  assert.match(nodes.state.textContent,/閒置/);
+  assert.equal(nodes.send.disabled,false);
+  console.log('PASS status probes reflect busy, disconnect, invalidation and recovery');
+  const today=new Date(2026,11,28,0,1);
+  assert.equal(env.stamp(today,today),'00:01');
+  assert.equal(env.stamp(new Date(2026,11,27,23,58),today),'2026/12/27 23:58');
+  const codeBlock=env.bubble({kind:'text',role:'assistant',text:'前\n```<img src=x>\n  x```後'});
+  assert.equal(codeBlock.children[2].textContent,'<img src=x>\n  x');
+  console.log('PASS local time, previous day and literal fenced code');
+  Object.assign(env.window.visualViewport,{height:280,offsetTop:17});
+  listeners.visualresize();
+  assert.equal(env.document.body.style['--screen'],'280px');
+  assert.equal(env.document.body.style['--offset'],'17px');
+  assert.equal(env.document.body.classList.compact,true);
+  nodes.message.scrollHeight=108;
+  type('第一行\n第二行');
+  assert.equal(nodes.message.style.height,'108px');
+  let submits=0;
+  nodes.chat.requestSubmit=()=>submits++;
+  for (const flags of [{},{ctrlKey:true,isComposing:true},{ctrlKey:true,keyCode:229}])
+    nodes.message.onkeydown({key:'Enter',...flags});
+  assert.equal(submits,0);
+  nodes.message.onkeydown({key:'Enter',ctrlKey:true,...submit});
+  assert.equal(submits,1);
+  console.log('PASS visual viewport, growing input, newline and IME guard');
   nodes.menu.onclick();
   assert.equal(nodes.body.inert,true);
   listeners.keydown({key:'Escape'});
@@ -107,6 +181,24 @@ async function verify(origin, code, command) {
   assert.equal(messages().length,57);
   assert.equal(nodes.older.hidden,true);
   console.log('PASS prepend older pages and placeholders');
+  const view=nodes.scroll;
+  Object.assign(view,{scrollHeight:1200,clientHeight:400,scrollTop:752});
+  assert.equal(env.nearBottom(),true);
+  view.scrollTop--;
+  assert.equal(env.nearBottom(),false);
+  view.onscroll();
+  assert.equal(nodes.bottom.hidden,false);
+  await nodes.refresh.onclick();
+  assert.equal(view.scrollTop,751);
+  assert.equal(messages().length,57);
+  assert.match(nodes.bottom.textContent,/更新/);
+  await nodes.bottom.onclick();
+  assert.equal(view.scrollTop,1200);
+  assert.equal(messages().length,24);
+  assert.equal(nodes.bottom.hidden,true);
+  await nodes.older.onclick();
+  await nodes.older.onclick();
+  console.log('PASS 48px boundary, reconnect preserves older pages until explicit jump');
   await messages().find(x=>x?.textContent==='查看任務卡').onclick();
   assert.equal(nodes.thread.hidden,true);
   assert.equal(nodes.cards.children.length,1);
@@ -237,16 +329,20 @@ async function verify(origin, code, command) {
   assert.equal(keys.length,0);
   assert.equal(nodes.send.disabled,true);
   assert.match(nodes.state.textContent,/離線/);
+  assert.match(nodes.delivery.textContent,/未送出/);
   assert.equal(nodes.message.value,'你好 "Sunday"');
   console.log('PASS offline prevents send and preserves text');
   env.navigator.onLine=true;
   await listeners.online();
   drop=true;
   const sending=nodes.chat.onsubmit(submit);
+  await nodes.chat.onsubmit(submit);
   assert.match(nodes.state.textContent,/送出中/);
   assert.equal(nodes.send.disabled,true);
   await sending;
   assert.match(nodes.notice.textContent,/未確認/);
+  assert.equal(keys.length,1);
+  assert.match(nodes.delivery.textContent,/未確認/);
   assert.equal(nodes.message.value,'你好 "Sunday"');
   console.log('PASS lost response keeps unconfirmed draft');
   env=await screen();
@@ -254,6 +350,8 @@ async function verify(origin, code, command) {
   assert.equal(nodes.title.textContent,nodes.rooms.children[1].textContent.split('　')[0]);
   assert.equal(nodes.message.value,'你好 "Sunday"');
   assert.equal(nodes.send.textContent,'重試');
+  await listeners.tick();
+  assert.equal(keys.length,1);
   console.log('PASS automatic reconnect restores room and draft');
   await nodes.chat.onsubmit(submit);
   assert.equal(keys.length,2);
@@ -261,6 +359,9 @@ async function verify(origin, code, command) {
   assert.equal(keys[0],keys[1]);
   assert.equal(messages()[0].textContent,'查看任務卡');
   assert.deepEqual(messages().slice(1),['你好 "Sunday"','合成回覆 · 副室 · 你好 "Sunday"']);
+  assert.match(nodes.history.children[1].children[0].children[0].textContent,/提出 \d\d:\d\d/);
+  assert.match(nodes.history.children[2].children[0].children[0].textContent,/確認 \d\d:\d\d/);
+  assert.equal(nodes.delivery.textContent,'');
   assert.equal(nodes.message.value,'');
   console.log('PASS retry reuses key and renders one turn');
   await select(0);
@@ -268,6 +369,48 @@ async function verify(origin, code, command) {
   await select(1);
   assert.equal(nodes.message.value,'');
   console.log('PASS success clears only sent draft');
+  const transport=env.fetch;
+  type('服務忙線');
+  env.fetch=async (url,opts)=>url==='/api/messages' ?
+    Response.json({error:'busy'},{status:409}) : transport(url,opts);
+  await nodes.chat.onsubmit(submit);
+  assert.match(nodes.delivery.textContent,/未送出/);
+  assert.match(nodes.notice.textContent,/忙線/);
+  assert.equal(nodes.message.value,'服務忙線');
+  assert.equal(nodes.send.textContent,'送出');
+  env.fetch=transport;
+  await nodes.refresh.onclick();
+  assert.equal(keys.length,2);
+  console.log('PASS explicit busy rejection stays unsent without replay');
+  type('翻閱時收到回覆');
+  const active=nodes.chat.onsubmit(submit);
+  Object.assign(nodes.scroll,{scrollHeight:1600,clientHeight:300,scrollTop:340});
+  nodes.scroll.onscroll();
+  await active;
+  assert.equal(nodes.scroll.scrollTop,340);
+  assert.match(nodes.bottom.textContent,/更新/);
+  assert.equal(nodes.message.value,'');
+  await nodes.bottom.onclick();
+  assert.equal(messages().at(-1),'合成回覆 · 副室 · 翻閱時收到回覆');
+  assert.equal(keys.length,3);
+  console.log('PASS reading during send defers the reply without losing it');
+  let resume;
+  env.fetch=async (url,opts)=>{
+    if(url==='/api/status') await new Promise(resolve=>resume=resolve);
+    return transport(url,opts);
+  };
+  const pending=listeners.tick();
+  env.navigator.onLine=false;
+  listeners.offline();
+  resume();
+  await pending;
+  assert.equal(nodes.send.disabled,true);
+  assert.match(nodes.state.textContent,/離線/);
+  env.fetch=transport;
+  env.navigator.onLine=true;
+  await listeners.online();
+  assert.equal(keys.length,3);
+  console.log('PASS late probe cannot overwrite offline or replay on recovery');
   await command('revoke');
   await nodes.refresh.onclick();
   assert.equal(nodes.pair.hidden,false);
@@ -301,4 +444,4 @@ async function main(){
   }
   assert.ok(verified,'preview failed');
 }
-main().catch(e => {console.error(e.message);process.exitCode=1;});
+main().catch(e => {console.error(e.stack);process.exitCode=1;});

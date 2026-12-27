@@ -32,15 +32,21 @@
 <div id="cards"></div>
 </section>
 <section id="thread" hidden>
-<h2 id="title"></h2>
+<div id="summary">
+<h2 id="title"></h2><button id="taskSummary" title="查看所有聊天室的任務">任務待更新</button>
+</div>
+<p id="synced"></p>
 <div id="scroll" tabindex="0" role="region" aria-label="聊天紀錄">
 <button id="older" hidden>載入較早訊息</button>
 <div id="history"></div>
 </div>
+<div id="composer">
+<button id="bottom" hidden>回到底部 ↓</button>
+<p id="delivery" role="status"></p>
 <form id="chat">
-<textarea aria-label="訊息" id="message" rows="2" maxlength="1000" required placeholder="輸入訊息 · Ctrl + Enter 送出"></textarea>
+<textarea aria-label="訊息" id="message" rows="1" maxlength="1000" required placeholder="輸入訊息 · Enter 換行"></textarea>
 <button id="send">送出</button>
-</form>
+</form></div>
 </section>
 <p id="notice" role="alert"></p>
 </main>
