@@ -1,0 +1,256 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Brushes=System.Drawing.Brushes;
+using Color=System.Drawing.Color;
+using WhaleDesk;
+
+internal static class ScreenshotClassifierTests {
+ static int passed;
+ static readonly string[] expected={"遊戲","聊天","文件"};
+ static void Check(bool ok,string label){
+  if(!ok)throw new Exception(label);
+  Console.WriteLine("PASS "+label);passed++;
+ }
+ static string[] Snapshot(string root){
+  return Directory.GetFileSystemEntries(root,"*",SearchOption.AllDirectories).Concat(new[]{root}).OrderBy(p=>p)
+   .Select(p=>p+" "+File.GetLastWriteTimeUtc(p).Ticks+" "+(Directory.Exists(p)?"":SecureFiles.HashFile(p))).ToArray();
+ }
+ static void Draw(string path,int kind){
+  using(var pic=new Bitmap(1080,720))
+  using(var g=Graphics.FromImage(pic))
+  using(var title=new Font("Arial",24, System.Drawing.FontStyle.Bold))
+  using(var text=new Font("Arial",16)){
+   g.Clear(Color.WhiteSmoke);
+   if(kind==0){
+    g.Clear(Color.SkyBlue);
+    g.FillRectangle(Brushes.ForestGreen,0,610,1080,110);
+    g.FillRectangle(Brushes.SaddleBrown,0,640,1080,80);
+    g.DrawString("HP",title,Brushes.DarkRed,30,20);
+    g.FillRectangle(Brushes.Red,100,25,210,30);
+    g.DrawString("LEVEL 03       SCORE 002450       TIME  01:45",title,Brushes.Navy,340,20);
+    for(int i=0;i<3;i++){
+     int x=330+i*245,y=480-i*105;
+     g.FillRectangle(Brushes.Sienna,x,y,175,35);
+     for(int j=0;j<3;j++){
+      g.FillEllipse(Brushes.Gold,x+10+j*52,y-75,32,44);
+      g.DrawEllipse(Pens.OrangeRed,x+10+j*52,y-75,32,44);
+     }
+    }
+    g.FillRectangle(Brushes.Blue,175,530,56,80);
+    g.FillRectangle(Brushes.Bisque,175,475,56,55);
+    g.FillRectangle(Brushes.Purple,165,460,80,22);
+    g.FillRectangle(Brushes.Black,213,490,10,10);
+    g.FillRectangle(Brushes.Gray,960,350,8,260);
+    g.FillRectangle(Brushes.Red,968,350,80,60);
+   }else if(kind==1){
+    g.FillRectangle(Brushes.MidnightBlue,0,0,1080,85);
+    g.DrawString("Messages    /    Alex   (online)",title,Brushes.White,36,22);
+    int y=110;
+    foreach(string line in new[]{"Hi!  Are you free today?","Yes! Want to get lunch?","How about noon?","Sounds good! See you there."}){
+     bool left=y%240==110;
+     int x=left?100:505;
+     g.FillEllipse(left?Brushes.Gray:Brushes.Teal,left?20:990,y,62,62);
+     g.FillRectangle(left?Brushes.LightGray:Brushes.LightGreen,x,y,465,84);
+     g.DrawString(line,text,Brushes.Black,x+20,y+10);
+     g.DrawString("10:32",text,Brushes.Gray,x+390,y+50);
+     y+=120;
+    }
+    g.FillRectangle(Brushes.White,30,620,1000,70);
+    g.DrawString("Type a message ...",text,Brushes.Gray,60,640);
+    g.DrawString("Send",title,Brushes.Blue,900,635);
+   }else{
+    g.Clear(Color.LightGray);
+    g.FillRectangle(Brushes.White,125,0,830,720);
+    g.DrawString("Quarterly Project Report",title,Brushes.Black,210,65);
+    g.DrawLine(Pens.Black,210,122,865,122);
+    for(int i=0;i<3;i++){
+     g.DrawString((i+1)+". "+new[]{"Overview","Methods","Results"}[i],title,Brushes.Black,210,145+i*160);
+     g.DrawString("The research team reviewed the quarterly survey results.\nThe following section summarizes the project milestones\nand key recommendations for the next reporting period.",text,Brushes.Black,210,195+i*160);
+    }
+    g.DrawString("Page 1 of 6",text,Brushes.Gray,470,665);
+   }
+   pic.Save(path,System.Drawing.Imaging.ImageFormat.Png);
+  }
+  File.SetLastWriteTime(path,new DateTime(2026,11,2,13,0,0));
+ }
+ sealed class Probe:IDiaryProbe {
+  public bool Busy;
+  public DiaryActivity Activity(){return new DiaryActivity{FullScreen=false,IdleMinutes=0};}
+  public DiaryResources Resources(CancellationToken token){return new DiaryResources{Cpu=Busy?95:10,AvailableGiB=8,AvailablePercent=60};}
+  public double Gpu(CancellationToken token){return 1;}
+ }
+ static string Run(ScreenshotPlan plan,Func<string,CancellationToken,Task<string>> send,int timeout=30000,
+  Settings settings=null,CancellationToken cancel=default(CancellationToken),Probe probe=null){
+  return new ScreenshotClassifier(settings??new Settings(),send,timeout,probe??new Probe()).Run(plan,cancel,s=>{}).GetAwaiter().GetResult();
+ }
+ static void Live(ScreenshotPlan plan){
+  var watch=System.Diagnostics.Stopwatch.StartNew();
+  Console.WriteLine(new ScreenshotClassifier(new Settings()).Run(plan,CancellationToken.None,Console.WriteLine).GetAwaiter().GetResult());
+  int correct=0,classified=0;
+  for(int i=0;i<3;i++){
+   var item=plan.Items[i];
+   if(item.Failure==null)classified++;
+   if(item.Category==expected[i])correct++;
+   Console.WriteLine(item.Name+" expected "+expected[i]+" actual "+(item.Failure==null?item.Category:"未分類")+" "+item.Reason);
+  }
+  Console.WriteLine("Live classified "+classified+"/3, correct "+correct+"/3, elapsed "+watch.Elapsed);
+ }
+ [STAThread] static int Main(string[] args){
+  try{
+   SecureFiles.Home=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"isolated");
+   Storage.Root=Path.Combine(SecureFiles.Home,"Data");
+   string root=Directory.CreateDirectory(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"images")).FullName;
+   for(int i=0;i<3;i++)Draw(Path.Combine(root,i+".png"),i);
+   var before=Snapshot(root);
+   var plan=ScreenshotPlan.Scan(root,false,CancellationToken.None);
+   if(args.Contains("--live"))Live(plan);
+   else Test(plan);
+   Check(before.SequenceEqual(Snapshot(root))&&!Directory.Exists(SecureFiles.Home),"read-only paths, UTC ticks, SHA-256 and no app storage");
+   if(!args.Contains("--live"))Page(root);
+   Console.WriteLine(passed+" passed");return 0;
+  }catch(Exception ex){Console.Error.WriteLine(ex);return 1;}
+ }
+ static void Test(ScreenshotPlan plan){
+  var items=plan.Items;
+  items[1].Selected=true;
+  int calls=0;
+  bool clean=true;
+  var summary=Run(plan,(body,ct)=>{
+   clean&=body.Contains("data:image/png;base64,")&&body.Contains(LlamaServer.Alias)&&!body.Contains(".png")&&!body.Contains(plan.Root);
+   return Task.FromResult(expected[calls++]+"|高");
+  });
+  Check(calls==3&&clean&&summary.Contains("成功 3 張")&&items.Count(i=>i.Selected)==1,"all images, no file names, selection unchanged");
+  for(int i=0;i<3;i++)Check(items[i].Target==Path.Combine("整理後",expected[i],"2026-11",items[i].Relative)&&
+   items[i].Category==expected[i]&&items[i].Detail.Contains("模型信心：高"),"category, target and confidence "+i);
+  calls=0;
+  summary=Run(plan,(body,ct)=>Task.FromResult(new[]{"遊戲","照片|高","文件|低|extra"}[calls++]));
+  Check(items.All(i=>i.Target==Path.Combine("整理後","2026-11",i.Relative)&&i.Detail.Contains("未分類"))&&
+   summary.Contains("回覆格式或類別無效 3 張"),"malformed and unknown labels revert to month on rerun");
+  calls=0;
+  summary=Run(plan,(body,ct)=>{calls++;throw new System.Net.Http.HttpRequestException();});
+  Check(calls==3&&items.All(i=>i.Category=="2026-11"&&i.Detail.Contains("未分類"))&&summary.Contains("成功 0 張")&&
+   summary.Contains("未分類 3 張")&&summary.Contains("本機 4B 未就緒或無法看圖 3 張"),"offline batch continues and counts reasons");
+  var stalled=new TaskCompletionSource<string>();
+  calls=0;
+  summary=Run(plan,(body,ct)=>++calls==1?stalled.Task:Task.FromResult("網頁|中"),1000);
+  stalled.SetResult("聊天|高");
+  Check(summary.Contains("逾時 1 張")&&items[0].Category=="2026-11"&&items.Skip(1).All(i=>i.Category=="網頁"&&i.Detail.Contains("模型信心：中")),
+   "timeout even with uncooperative transport, late reply ignored, later rows classified");
+  calls=0;
+  using(var stop=new CancellationTokenSource()){
+   summary=Run(plan,(body,ct)=>{if(++calls==2)stop.Cancel();return Task.FromResult("其他|低");},cancel:stop.Token);
+  }
+  Check(calls==2&&summary.Contains("已取消 2 張")&&summary.Contains("成功 1 張")&&items[0].Category=="其他"&&
+   items.Skip(1).All(i=>i.Category=="2026-11"&&i.Detail.Contains("未分類"))&&items[1].Selected,"cancel retains completed only, resets remaining and preserves checkboxes");
+  calls=0;
+  foreach(string endpoint in new[]{"https://example.invalid","http://127.0.0.1:17872@example.invalid","http://127.0.0.1:1234",LlamaServer.Endpoint}){
+   var config=new Settings{Endpoint=endpoint,Model=endpoint==LlamaServer.Endpoint?"other":LlamaServer.Alias};
+   summary=Run(plan,(body,ct)=>{calls++;return Task.FromResult("遊戲|高");},settings:config);
+   Check(calls==0&&summary.Contains("拒絕分類")&&items[0].Category=="其他","reject before transport "+endpoint);
+  }
+  summary=Run(plan,(body,ct)=>{calls++;return Task.FromResult("遊戲|高");},150,probe:new Probe{Busy=true});
+  Check(calls==0&&summary.Contains("逾時 3 張"),"sustained CPU pressure defers requests within deadline");
+  var changed=new Settings();
+  summary=Run(plan,(body,ct)=>{
+   calls++;changed.Endpoint="https://example.invalid";return Task.FromResult("遊戲|高");
+  },settings:changed);
+  Check(calls==1&&summary.Contains("模型設定已變更 2 張"),"changed endpoint stops further image requests");
+  summary=Run(plan,(body,ct)=>Task.FromResult(@"..\外部|高"));
+  Check(items.All(i=>i.Failure!=null&&i.Category=="2026-11"),"path-like model text never enters a target");
+ }
+ static IEnumerable<T> Find<T>(DependencyObject parent) where T:DependencyObject{
+  for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++){
+   var child=VisualTreeHelper.GetChild(parent,i);
+   if(child is T)yield return (T)child;
+   foreach(var element in Find<T>(child))yield return element;
+  }
+ }
+ static void Page(string root){
+  string sub=Directory.CreateDirectory(Path.Combine(root,"sub")).FullName;
+  File.Copy(Path.Combine(root,"0.png"),Path.Combine(sub,"0.png"));
+  File.WriteAllText(Path.Combine(sub,"bad.png"),"bad");
+  var before=Snapshot(root);
+  SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+  var host=new DockPanel();
+  bool approve=false,stall=false;
+  int prompts=0,calls=0;
+  var worker=new ScreenshotClassifier(new Settings(),async (body,ct)=>{
+   Interlocked.Increment(ref calls);
+   if(stall)await Task.Delay(10000,ct);
+   return "聊天|高";
+  },pressure:new Probe());
+  var page=new ScreenshotPage(host,CancellationToken.None,m=>{prompts++;return approve;},classifier:worker);
+  var window=new Window{Content=host,Width=580,Height=700,ShowInTaskbar=false};
+  try{
+   window.Show();
+   Action layout=()=>{window.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));window.UpdateLayout();};
+   layout();
+   Func<string,Button> button=name=>Find<Button>(host).Single(b=>Object.Equals(b.Content,name));
+   Action<string> click=name=>{button(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));layout();};
+   Action<Func<bool>> wait=ready=>{
+    var timer=System.Diagnostics.Stopwatch.StartNew();
+    while(!ready()&&timer.ElapsedMilliseconds<5000){Thread.Sleep(10);layout();}
+    if(!ready())throw new Exception("UI wait timed out");
+   };
+   Action<string> run=name=>{click(name);wait(()=>button("開始盤點").IsEnabled);};
+   var list=Find<ListBox>(host).Single();
+   Func<ScreenshotItem> nested=()=>list.Items.Cast<ScreenshotItem>().Single(i=>i.Relative==@"sub\0.png");
+   Check(!button("內容分類").IsEnabled,"classification unavailable before scan");
+   page.Choose(root);
+   Find<CheckBox>(host).Single().IsChecked=true;
+   run("開始盤點");
+   Check(calls==0&&button("內容分類").IsEnabled&&list.Items.Count==5,"scan never invokes classifier");
+   stall=true;
+   click("內容分類");
+   wait(()=>calls==1);
+   Check(button("取消分類").IsEnabled&&!button("執行搬移").IsEnabled&&!button("開始盤點").IsEnabled&&
+    Find<TextBlock>(host).Any(t=>t.Text.Contains("0/5")&&t.Text.Contains("0.png")),"progress and cancellation available, concurrent changes blocked");
+   run("取消分類");
+   Check(list.Items.Cast<ScreenshotItem>().All(i=>i.Detail.Contains("未分類")),"UI cancellation leaves consistent rows");
+   stall=false;
+   run("內容分類");
+   Check(nested().Target==@"整理後\聊天\2026-11\sub\0.png"&&nested().Detail.Contains("重複組")&&
+    list.Items.Cast<ScreenshotItem>().Any(i=>i.Category=="待確認"&&i.Detail.Contains("未分類")),"nested path, duplicate warning and damaged fallback");
+   click("清除分類");
+   Check(nested().Target==@"整理後\2026-11\sub\0.png"&&!nested().Detail.Contains("4B")&&!button("清除分類").IsEnabled,"clear restores month and drops confidence");
+   run("內容分類");run("開始盤點");
+   Check(nested().Category=="2026-11"&&!nested().Detail.Contains("4B"),"rescan discards old classification");
+   run("內容分類");
+   var entry=nested();
+   entry.Selected=true;
+   run("執行搬移");
+   Check(prompts==1&&before.SequenceEqual(Snapshot(root))&&!Directory.Exists(Storage.Root),"declined classified preview has no side effects");
+   approve=true;
+   run("執行搬移");
+   var last=ScreenshotMove.Last();
+   Check(prompts==2&&last.Entries.Single().Target==entry.Target&&SecureFiles.HashFile(Path.Combine(root,entry.Target))==entry.Digest&&
+    !File.Exists(Path.Combine(root,entry.Relative)),"confirmed classified move uses journal and selected nested path");
+   run("復原上一批");
+   Check(prompts==3&&ScreenshotMove.Last()==null&&SecureFiles.HashFile(Path.Combine(root,entry.Relative))==entry.Digest&&
+    !File.Exists(Path.Combine(root,entry.Target)),"confirmed undo restores classified image and hash");
+   var forged=ScreenshotPlan.Scan(root,true,CancellationToken.None);
+   var first=forged.Items.First();
+   first.Selected=true;
+   foreach(string prefix in new[]{@"整理後\照片\2026-11",@"整理後\聊天\2026-99",@"整理後\聊天\2026-11\extra"}){
+    first.Target=Path.Combine(prefix,first.Relative);
+    Check(ScreenshotMove.Run(ScreenshotBatch.Prepare(forged),false).Failed==1&&File.Exists(Path.Combine(root,first.Relative)),
+     "reject forged target "+prefix);
+   }
+   File.AppendAllText(Path.Combine(root,first.Relative),"changed");
+   int sent=0;
+   var result=Task.Run(()=>Run(forged,(body,ct)=>{sent++;return Task.FromResult("文件|高");})).GetAwaiter().GetResult();
+   Check(first.Failure!=null&&sent==3&&result.Contains("已變更 1 張"),"changed image skipped before transport");
+   page.Choose(sub);
+   Check(!button("內容分類").IsEnabled&&list.Items.Count==0,"changing folders clears classification scope");
+  }finally{window.Close();}
+ }
+}

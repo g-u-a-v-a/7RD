@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -7,7 +8,8 @@ using System.Threading;
 using System.Windows.Media.Imaging;
 
 namespace WhaleDesk {
- internal sealed class ScreenshotItem {
+ internal sealed class ScreenshotItem:INotifyPropertyChanged {
+  public event PropertyChangedEventHandler PropertyChanged;
   internal string Relative,Dimensions,Category,Target,Reason,Digest,FileId;
   internal long Bytes;
   internal DateTime Modified;
@@ -22,13 +24,19 @@ namespace WhaleDesk {
      "\n來源　"+Relative+"\n建議　"+Category+" → "+Target+"\n理由　"+Reason;
    }
   }
-  internal void Suggest(){
+  internal string Failure;
+  internal void Suggest(string category=null,string confidence=null,string failure=null){
+   Failure=failure;
    bool unknown=Dimensions=="尺寸讀不到";
-   Category=unknown?"待確認":Modified.ToString("yyyy-MM",CultureInfo.InvariantCulture);
-   Target=Path.Combine("整理後",Category,Relative);
-   Reason=unknown?"可能損壞或缺少解碼器，請先檢查。":"依修改月份分類，保留原目錄層級。";
+   string month=Modified.ToString("yyyy-MM",CultureInfo.InvariantCulture);
+   Category=category??(unknown?"待確認":month);
+   Target=category==null?Path.Combine("整理後",Category,Relative):Path.Combine("整理後",category,month,Relative);
+   Reason=category!=null?"本機 4B 判定「"+category+"」，模型信心："+confidence+"。":
+    (failure==null?"":"未分類（程式："+failure+"）。")+(unknown?"可能損壞或缺少解碼器，請先檢查。":"依修改月份分類，保留原目錄層級。");
    if(Duplicate>0)Reason+=" 同組內容相同，請核對後只保留一份。";
    if(HashFailed)Reason+=" 無法讀取完整內容，未完成重複比對。";
+   var changed=PropertyChanged;
+   if(changed!=null)changed(this,new PropertyChangedEventArgs("Detail"));
   }
  }
 

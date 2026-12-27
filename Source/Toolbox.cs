@@ -47,7 +47,7 @@ namespace WhaleDesk {
     {"網路研究",p=>p.Children.Add(new WebResearchPanel(this,settings))},
     {"Bilibili 影片",p=>p.Children.Add(new BilibiliPanel(this,settings))},
     {"檔案整理",p=>p.Children.Add(new OrganizePanel(this))},
-    {ScreenshotPage.Title,p=>new ScreenshotPage(p,appLifetime.Token)},
+    {ScreenshotPage.Title,p=>new ScreenshotPage(p,appLifetime.Token,settings:settings)},
     {"無人值守",p=>p.Children.Add(new AwayPanel())},
     {"Discord",p=>p.Children.Add(new ScrollViewer{Content=new DiscordPanel(settings,schedule==null?null:schedule.Speech),VerticalScrollBarVisibility=ScrollBarVisibility.Auto})},
    });
