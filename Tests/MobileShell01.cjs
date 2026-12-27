@@ -9,29 +9,42 @@ const fs = require('node:fs');
 
 async function verify(origin, code, command) {
   const script = async name => (await fetch(origin + '/' + name)).text();
+  const manifest=await (await fetch(origin+'/manifest.webmanifest')).json();
+  for(const size of [180,192,512]){
+    const url='/icon-'+size+'.png';
+    if(size===180)assert.ok((await script('')).includes('rel="apple-touch-icon" sizes="180x180" href="'+url+'"'));
+    else assert.ok(manifest.icons.some(i=>i.src===url && i.sizes===size+'x'+size && i.type==='image/png'));
+    const res=await fetch(origin+url);
+    assert.equal(res.status,200);
+    assert.equal(res.headers.get('content-type'),'image/png');
+    const png=Buffer.from(await res.arrayBuffer());
+    assert.equal(png.readUInt32BE(16),size);
+    assert.equal(png.readUInt32BE(20),size);
+  }
+  console.log('PASS mobile icon routes and PNG sizes');
   const listeners = {};
   const cached = [], retired = [];
   const cache = {addAll: paths => cached.push(...paths), match: async p => p};
   vm.runInNewContext(await script('sw.js'), {
     URL, self:{location:{origin},addEventListener:(name,fn) => listeners[name]=fn},
-    caches:{open:async name => {assert.equal(name,'sunday-shell-07');return cache;},
+    caches:{open:async name => {assert.equal(name,'sunday-shell-08');return cache;},
       delete:async name => retired.push(name)}
   });
   let install;
   listeners.install({waitUntil:p => install=p});
   await install;
-  assert.deepEqual(cached.sort(), ['/','/app.css','/app.js','/icon.svg','/manifest.webmanifest']);
+  assert.deepEqual(cached.sort(), ['/','/app.css','/app.js','/icon-180.png', '/icon-192.png', '/icon-512.png', '/icon.svg','/manifest.webmanifest']);
   console.log('PASS install caches only shell');
   assert.equal(retired.length,0);
   listeners.activate({waitUntil:p => install=p});
   await install;
-  assert.deepEqual(retired,['sunday-shell-06']);
+  assert.deepEqual(retired,['sunday-shell-07']);
   for (const route of cached) {
     let response;
     listeners.fetch({request:new Request(origin+route),respondWith:p => response=p});
     assert.equal(await response,route);
   }
-  console.log('PASS new worker retires only 06 at activation and serves cached assets offline');
+  console.log('PASS new worker retires only 07 at activation and serves cached assets offline');
   for (const route of ['/api/candidates','/api/candidate','/api/status','/api/tasks','/api/task','/api/history','/api/rooms','/api/messages','/api/pair','/?code=0','/other']) {
     listeners.fetch({request:new Request(origin+route),respondWith:() => assert.fail('unexpected interception')});
   }

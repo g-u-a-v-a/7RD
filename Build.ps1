@@ -12,7 +12,7 @@ foreach($r in $refs){$arguments+=('/reference:'+$r)}
 foreach($file in @('MobileApi.cs','MobileHttp.cs','MobileDesktop.cs','MobilePanel.cs')){
  $arguments+=(Join-Path $PSScriptRoot ('Source\'+$file))
 }
-foreach($file in @('index.html','app.js','app.css','sw.js','manifest.webmanifest','icon.svg')){
+foreach($file in @('index.html','app.js','app.css','sw.js','manifest.webmanifest','icon.svg','icon-180.png','icon-192.png','icon-512.png')){
  $arguments+=('/resource:'+(Join-Path $PSScriptRoot ('Source\Mobile\'+$file))+',Mobile.'+$file)
 }
 $arguments+=(Join-Path $PSScriptRoot 'Source\ManualDiagnostics.cs')

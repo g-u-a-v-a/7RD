@@ -26,7 +26,8 @@ namespace WhaleDesk {
   static readonly Dictionary<string,string> assets=new Dictionary<string,string>{
    {"/","text/html; charset=utf-8"},{"/app.js","application/javascript"},
    {"/sw.js","application/javascript"},{"/app.css","text/css"},
-   {"/manifest.webmanifest","application/manifest+json"},{"/icon.svg","image/svg+xml"}
+   {"/manifest.webmanifest","application/manifest+json"},{"/icon.svg","image/svg+xml"},
+   {"/icon-180.png","image/png"},{"/icon-192.png","image/png"},{"/icon-512.png","image/png"}
   };
   internal MobileHttp(MobileApi service,int port,string httpsHost=null){
    if(!String.IsNullOrEmpty(httpsHost)){
@@ -92,7 +93,7 @@ namespace WhaleDesk {
     }
     var lines=Encoding.ASCII.GetString(buffer,0,length-4).Split(new[]{"\r\n"},StringSplitOptions.None);
     var request=lines[0].Split(' ');
-    if(request.Length!=3||request[2]!="HTTP/1.1"||!Regex.IsMatch(request[1],@"\A/[a-z./]*\z"))
+    if(request.Length!=3||request[2]!="HTTP/1.1"||(!assets.ContainsKey(request[1])&&!Regex.IsMatch(request[1],@"\A/[a-z./]*\z")))
      throw new MobileError(400,"request");
     path=request[1];route=request[0]+" "+path;
     for(int i=1;i<lines.Length;i++){
