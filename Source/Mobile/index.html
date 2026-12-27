@@ -36,7 +36,8 @@
 </section>
 <section id="thread" hidden>
 <div id="summary">
-<h2 id="title"></h2><button id="taskSummary" title="查看所有聊天室的任務">任務待更新</button>
+<h2 id="title"></h2><button id="search" aria-haspopup="dialog">搜尋</button>
+<button id="taskSummary" title="查看所有聊天室的任務">任務待更新</button>
 </div>
 <p id="synced"></p>
 <div id="scroll" tabindex="0" role="region" aria-label="聊天紀錄">
@@ -53,6 +54,15 @@
 </section>
 <p id="notice" role="alert"></p>
 </main>
+<dialog id="finder" aria-labelledby="searchTitle">
+<header><h2 id="searchTitle">搜尋目前聊天室</h2><button id="closeSearch">關閉</button></header>
+<form id="searchForm">
+<input id="query" type="search" aria-label="訊息關鍵字" placeholder="關鍵字，最多 80 字元" maxlength="80" required autocomplete="off" spellcheck="false" autofocus>
+<button>搜尋</button>
+</form>
+<p id="searchStatus" role="status"></p>
+<div id="results"></div>
+</dialog>
 <dialog id="editor" aria-labelledby="editTitle" aria-describedby="editHint">
 <form id="roomForm">
 <h2 id="editTitle"></h2>

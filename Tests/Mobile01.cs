@@ -127,6 +127,10 @@ namespace WhaleDesk {
    RequireOnline();
    return Task.FromResult(new MobileView(sessions,false).History(room,cursor));
   }
+  public Task<object> Search(string room,string query){
+   RequireOnline();
+   return Task.FromResult(new MobileView(sessions,false).Search(room,query));
+  }
   public Task<string> Send(string room,string text,CancellationToken stop){
    RequireOnline();
    var target=new MobileView(sessions,false).Find(room);
@@ -178,6 +182,57 @@ namespace WhaleDesk {
    return Request("/api/history",status,json.Serialize(new{room,cursor}));
   }
 
+  async Task CheckSearch(){
+   const string path="/api/search";
+   Func<string,string,string> body=(room,query)=>json.Serialize(new{room,query});
+   Func<string,string,Task<string>> find=(room,query)=>Request(path,200,body(room,query));
+   const string none="{\"results\":[],\"limited\":false}";
+   await Request(path,403,body(main.Id,"航程"),null,true);
+   await Request(path,404,body(hidden.Id,"航程"));
+   Check(true,"search denies foreign origin and archived room");
+   foreach(var q in new[]{" ","\0",new string('a',81)})await Request(path,400,body(main.Id,q));
+   Check(await find(main.Id,new string('a',80))==none,"search query boundaries");
+   main.Messages.Add(new Message("assistant"){Text="MainOnly"});
+   side.Messages.Add(new Message("user"){Text="SideOnly"});
+   Check(await find(main.Id,"SideOnly")==none&&await find(side.Id,"MainOnly")==none&&
+    (await find(main.Id,"mainonly")).Contains("MainOnly")&&(await find(side.Id,"SideOnly")).Contains("SideOnly"),
+    "search isolates main and side in both directions");
+   main.Messages.Clear();
+   side.Messages.Clear();
+   foreach(string suffix in new[]{@"C:\secret",@"\\host\secret","file:///secret"})
+    plain.Messages.Add(new Message("user"){Text="masked"+new string('x',100)+suffix});
+   plain.Messages.Add(new Message("user"){Text="masked",Source="discord"});
+   plain.Messages.Add(new Message("assistant"){Text="masked",Source="tool"});
+   plain.Messages.Add(new Message("system"){Text="masked"});
+   plain.Messages.Add(new Message("user"){Text="masked",Files=new List<FileHit>()});
+   Check(await find(plain.Id,"masked")==none&&await find(twin.Id,"secret")==none,"search excludes paths outside snippet and hidden content");
+   plain.Messages.Clear();
+   plain.Messages.Add(new Message("assistant"){Text=new string('x',60)+"Needle"+new string('y',60)});
+   string before=json.Serialize(plain.Messages),context=json.Serialize(ContextBuilder.Build(plain,settings));
+   int prior=calls;
+   var data=json.Deserialize<Dictionary<string,object>>(await find(plain.Id," needle "));
+   var hit=(Dictionary<string,object>)((System.Collections.ArrayList)data["results"])[0];
+   Check(hit.Count==4&&(string)hit["role"]=="assistant"&&hit["created"]!=null&&
+    (string)hit["snippet"]=="…"+new string('x',32)+"Needle"+new string('y',32)+"…","search returns bounded snippet, role, timestamp and cursor");
+   Check(before==json.Serialize(plain.Messages)&&context==json.Serialize(ContextBuilder.Build(plain,settings))&&calls==prior,
+    "search leaves messages, context and model untouched");
+   string cursor=(string)hit["cursor"];
+   plain.Messages.Add(new Message("user"){Text="later"});
+   Check((await Page(plain.Id,cursor)).Contains("\"focus\":0"),"search jump to first message survives append");
+   plain.Messages[0].Id=Guid.NewGuid().ToString("N");
+   await Page(plain.Id,cursor,404);
+   plain.Messages.Clear();
+   data=json.Deserialize<Dictionary<string,object>>(await find(twin.Id,"航程"));
+   var rows=((System.Collections.ArrayList)data["results"]).Cast<Dictionary<string,object>>().ToArray();
+   Check((bool)data["limited"]&&rows.Length==24&&(string)rows[0]["snippet"]=="航程 53"&&
+    (string)rows[23]["snippet"]=="航程 30","search newest first and capped");
+   cursor=(string)rows[23]["cursor"];
+   await Page(side.Id,cursor,404);
+   var page=json.Deserialize<Dictionary<string,object>>(await Page(twin.Id,cursor));
+   var messages=(System.Collections.ArrayList)page["messages"];
+   Check(messages.Count==24&&(string)((Dictionary<string,object>)messages[(int)page["focus"]])["text"]=="航程 30"&&
+    (await Page(twin.Id,(string)page["next"])).Contains("航程 18"),"search denies stale or foreign cursors and locates paged history");
+  }
   async Task CheckTimes(){
    var id=Guid.NewGuid().ToString("N");
    string path=Path.Combine(Storage.Root,"Chats",id+".json");
@@ -481,6 +536,8 @@ namespace WhaleDesk {
      foreach(string path in new[]{"/api/status","/api/rooms","/api/messages"})
       await Request(path,401,path.EndsWith("messages")?"{}":null);
      await Request("/api/history",401,"{}");
+     await Request("/api/search",401,"{}");
+     Check(true,"search requires bearer before parsing");
      await Request("/api/tasks",401);
      await Request("/api/task",401,"{}");
      await Request("/api/candidates",401);
@@ -509,6 +566,7 @@ namespace WhaleDesk {
      Check((await Request("/api/status",200)).Contains(chat.settings.Model),"status");
      var rooms=await Request("/api/rooms",200);
      Check(rooms.Contains(chat.side.Id)&&!rooms.Contains("Messages"),"metadata");
+     await chat.CheckSearch();
      await chat.CheckPages(rooms);
      await chat.CheckTimes();
      chat.offline=true;

@@ -51,6 +51,7 @@ function controls() {
   $('older').hidden = !next;
 }
 function reset() {
+  closeSearch();
   synced = null;
   disconnected = deferred = false;
   next = null;
@@ -106,6 +107,7 @@ async function action(fn) {
   controls();
   try { await fn(); }
   catch (e) {
+    closeSearch();
     if (page) clearPanel(navigator.onLine ? '載入失敗，請重新整理。' : '離線 · 無法更新');
     unavailable(e);
     $('notice').textContent = e instanceof Error && e.name === 'Error' ? e.message : '連線中斷，請確認桌面服務。';
@@ -125,9 +127,8 @@ function stamp(date, today = new Date()) {
     date.getFullYear() + '/' + two(date.getMonth()+1) + '/' + two(date.getDate()) + ' ';
   return day + two(date.getHours()) + ':' + two(date.getMinutes());
 }
-function bubble(m) {
-  const row = document.createElement('article'), label = document.createElement('strong');
-  row.className = m.role;
+function messageLabel(m) {
+  const label = document.createElement('strong');
   label.textContent = (m.role === 'user' ? '你' : m.role === 'tool' ? '工具' : 'Sunday') +
     (m.incomplete ? ' · 未完成' : '');
   const date = m.created ? new Date(m.created) : null;
@@ -137,6 +138,11 @@ function bubble(m) {
     time.textContent = stamp(date);
     label.append(time);
   } else label.textContent += ' · 時間未知';
+  return label;
+}
+function bubble(m) {
+  const row = document.createElement('article'), label = messageLabel(m);
+  row.className = m.role;
   if (m.kind === 'task' && m.card) {
     const link = document.createElement('button');
     link.textContent = '查看任務卡';
@@ -169,6 +175,49 @@ function updateTimes() {
     time.textContent = stamp(new Date(time.dateTime));
   }
 }
+function closeSearch() {
+  if ($('finder').open) $('finder').close();
+  $('query').value = $('searchStatus').textContent = '';
+  $('results').replaceChildren();
+}
+$('search').onclick = () => {
+  $('searchStatus').textContent = '只搜尋手機可顯示的文字訊息。';
+  $('finder').showModal();
+};
+$('closeSearch').onclick = closeSearch;
+$('query').oninput = () => {
+  $('results').replaceChildren();
+  $('searchStatus').textContent = '';
+};
+$('finder').oncancel = e => {
+  e.preventDefault();
+  if (!working) closeSearch();
+};
+$('searchForm').onsubmit = e => {
+  e.preventDefault();
+  const query = $('query').value.trim();
+  $('results').replaceChildren();
+  if (!query) { $('searchStatus').textContent = '請輸入關鍵字。'; return; }
+  return action(async () => {
+    $('searchStatus').textContent = '搜尋中…';
+    const {results,limited} = await api('search',{room,query});
+    $('searchStatus').textContent = limited ? '只顯示最新 24 筆，點選可查看前後訊息。' :
+      results.length ? '找到 ' + results.length + ' 筆，點選可查看前後訊息。' : '找不到相符的訊息。';
+    for (const hit of results) {
+      const button = document.createElement('button');
+      button.append(messageLabel(hit),hit.snippet);
+      button.onclick = () => action(async () => {
+        closeSearch();
+        try { await historyPage(hit.cursor); }
+        catch (e) {
+          if (e.code === 'room') e.message = '無法定位這則訊息，請重新連線後再搜尋。';
+          throw e;
+        }
+      });
+      $('results').append(button);
+    }
+  });
+};
 async function historyPage(cursor = '', force = false) {
   const page = await api('history',{room,cursor});
   const list = $('history'), view = $('scroll');
@@ -183,6 +232,20 @@ async function historyPage(cursor = '', force = false) {
   next = page.next;
   $('older').hidden = !next;
   const rows = page.messages.map(bubble);
+  if (Number.isInteger(page.focus)) {
+    list.replaceChildren(...rows);
+    deferred = true;
+    synced = null;
+    $('synced').textContent = '搜尋定位 · 顯示命中訊息附近的紀錄';
+    $('bottom').hidden = false;
+    $('bottom').textContent = '回到最新訊息 ↓';
+    const target = rows[page.focus];
+    target.classList.add('match');
+    target.tabIndex = -1;
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:'center'});
+    return;
+  }
   if (cursor) list.prepend(...rows);
   else list.replaceChildren(...(rows.length ? rows : ['還沒有訊息']));
   if (cursor) view.scrollTop = top + view.scrollHeight - height;
@@ -210,6 +273,7 @@ function showRooms() {
   }));
 }
 async function select(r, preserve = false) {
+  closeSearch();
   room = r.id;
   if (!preserve) {
     next = synced = null;
@@ -631,6 +695,7 @@ $('chat').onsubmit = event => {
   });
 };
 window.addEventListener('offline', () => {
+  closeSearch();
   if ($('review').open) {
     dismiss();
     $('notice').textContent = '離線 · 未送出，候選仍待確認。';

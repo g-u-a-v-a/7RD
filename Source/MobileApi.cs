@@ -16,6 +16,7 @@ namespace WhaleDesk {
   Task<object> Rooms();
   Task<object> Manage(string action,string room,string name,CancellationToken stop);
   Task<object> History(string room,string cursor);
+  Task<object> Search(string room,string query);
   Task<string> Send(string room,string text,CancellationToken stop);
  }
 
@@ -175,6 +176,13 @@ namespace WhaleDesk {
        throw new MobileError(409,"conflict");
      }
      result=await operation.Result.Value;
+     break;
+    case "POST /api/search":
+     var search=Parse(body,"room","query");
+     string query=search["query"];
+     if(query.Length>80||String.IsNullOrWhiteSpace(query)||query.Contains("\0"))
+      throw new MobileError(400,"invalid");
+     result=await chat.Search(search["room"],query.Trim());
      break;
     case "POST /api/history":
      var page=Parse(body,"room","cursor");
