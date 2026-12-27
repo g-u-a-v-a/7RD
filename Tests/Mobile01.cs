@@ -522,7 +522,7 @@ namespace WhaleDesk {
      }
      if(stage==3){
       await Request("/api/status",401);
-      Check(true,"old credential rejected after restart");
+      Check(true,"old credential rejected by isolated in-memory instance");
       token=json.Deserialize<Dictionary<string,string>>(await Request("/api/pair",200,pair))["token"];
       await Request("/api/status",200);
       Check(true,"replacement credential accepted");
@@ -642,6 +642,9 @@ namespace WhaleDesk {
      Console.WriteLine("Mobile01 "+mobile+" passed");
      Desktop("test","Off");
      Console.WriteLine("Mobile05 "+(count-mobile)+" passed");
+     int desktop=count;
+     PairingPersistence();
+     Console.WriteLine("MobilePairing "+(count-desktop)+" passed");
     }
     catch(Exception e){Console.Error.WriteLine(e.GetType().Name+" "+e.Message);Environment.ExitCode=1;return;}
     Console.WriteLine(count+" passed");

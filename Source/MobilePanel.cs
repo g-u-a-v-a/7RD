@@ -10,8 +10,10 @@ namespace WhaleDesk {
   readonly Action<Settings> save;
   readonly IMobileChat chat;
   readonly int port;
+  readonly MobilePairingStore store=new MobilePairingStore();
   MobileHttp server;
-  internal string Error {get;private set;}
+  string error;
+  internal string Error {get{return store.CleanupFailed?"配對檔清除失敗，請關閉 API 並重試，確認清除後再重新啟動。":error;}private set{error=value;}}
   internal bool Active {get{return server!=null;}}
   internal bool Requested {get{return settings.MobileEnabled;}}
   internal string HostName {get{return settings.MobileServeHost??"";}}
@@ -19,10 +21,11 @@ namespace WhaleDesk {
   internal MobileApi Session {get{return Active?server.Session:null;}}
   internal MobileController(IMobileChat service,Settings state,int localPort,Action<Settings> persist){
    chat=service;settings=state;port=localPort;save=persist;
-   if(Requested)Start(HostName);
+   if(Requested)Start(HostName,true);
+   else store.Clear();
   }
-  bool Start(string name){
-   var api=new MobileApi(chat);
+  bool Start(string name,bool restore=false){
+   var api=new MobileApi(chat,null,store,restore);
    try{server=new MobileHttp(api,port,name);return true;}
    catch(ArgumentException){Error="請留白或填入完整主機名稱，例如 guava.example.ts.net。";}
    catch(Exception){Error="無法監聽本機埠，請檢查是否已被占用。";}
@@ -32,14 +35,18 @@ namespace WhaleDesk {
    Error=null;
    if(enable&&Active)return;
    name=name.Trim().ToLowerInvariant();
-   if(enable&&!Start(name))return;
-   if(!enable)Dispose();
+   if(enable){
+    bool retry=Requested&&name==HostName;
+    if(!retry&&!store.Clear())return;
+    if(!Start(name,retry))return;
+   }else{Dispose();store.Clear();}
    string previous=HostName;
    settings.MobileEnabled=enable;
    if(enable)settings.MobileServeHost=name;
    try{save(settings);}
    catch{
     Dispose();
+    store.Clear();
     settings.MobileEnabled=false;settings.MobileServeHost=previous;
     Error="目前已停止，設定未存入。下次啟動可能沿用舊設定，請重試儲存關閉。";
    }
@@ -47,11 +54,14 @@ namespace WhaleDesk {
   internal string Generate(){
    if(!Active||Session.Current!=null)return null;
    // Expired credentials must never share a replay cache with the next device.
-   if(Session.Expired)server.Reset(new MobileApi(chat));
+   if(Session.Expired)server.Reset(new MobileApi(chat,null,store));
    return Session.Issue();
   }
   internal void Revoke(bool confirmed){
-   if(confirmed&&Active)server.Reset(new MobileApi(chat));
+   if(confirmed&&Active){
+    server.Reset(new MobileApi(chat,null,store));
+    store.Clear();
+   }
   }
   public void Dispose(){
    if(!Active)return;
@@ -71,7 +81,7 @@ namespace WhaleDesk {
    service=controller;
    var network=Card(LeftPane,"桌面 API");
    State=NightPage.Label(network,"","Ink","Section");
-   NightPage.Label(network,"僅監聽 IPv4 本機回送。啟用後下次自動開啟，關閉或退出即撤銷配對。");
+   NightPage.Label(network,"僅監聽 IPv4 本機回送。重啟後自動監聽，配對自建立起有效 30 天。關閉 API 即撤銷。");
    NightPage.Label(network,"Serve 主機名稱（選填）","Ink","Section");
    HostName.Text=service.HostName;
    System.Windows.Automation.AutomationProperties.SetName(HostName,"Serve 主機名稱");
@@ -128,7 +138,7 @@ namespace WhaleDesk {
    Generate.IsEnabled=on&&device==null;
    Generate.Content=on&&service.Session.Pending?"重新產生配對碼":"產生配對碼";
    Devices.Text=device==null?"尚無配對裝置":device.Name+"\n配對時間　"+Time(device.Paired)+
-    "\n最後使用　"+(device.Last.HasValue?Time(device.Last.Value):"尚未使用")+"\n有效期限　"+Time(device.Expires);
+    "\n最後使用　"+(device.Last.HasValue?Time(device.Last.Value):"本次啟動後尚未使用")+"\n有效期限　"+Time(device.Expires);
    if(device==null)confirming=false;
    Revoke.Visibility=device!=null&&!confirming?Visibility.Visible:Visibility.Collapsed;
    warning.Visibility=confirming?Visibility.Visible:Visibility.Collapsed;

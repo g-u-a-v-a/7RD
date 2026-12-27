@@ -29,6 +29,9 @@ namespace WhaleDesk {
   readonly object gate=new object();
   readonly IMobileChat chat;
   readonly Func<DateTime> now;
+  readonly MobilePairingStore store;
+  Timer expiryTimer;
+  bool expired;
   readonly CancellationTokenSource stop=new CancellationTokenSource();
   DateTime deadline,paired;
   DateTime? last;
@@ -38,9 +41,24 @@ namespace WhaleDesk {
    public DateTime? Last;
   }
   internal Device Current {
-   get{lock(gate)return tokenHash==null||now()>=expires?null:new Device{Paired=paired,Last=last,Expires=expires};}
+   get{lock(gate){Expire();return tokenHash==null?null:new Device{Paired=paired,Last=last,Expires=expires};}}
   }
-  internal bool Expired {get{lock(gate)return tokenHash!=null&&now()>=expires;}}
+  internal bool Expired {get{lock(gate){Expire();return expired;}}}
+  void Expire(){
+   if(tokenHash==null||now()<expires)return;
+   expired=true;
+   tokenHash=null;
+   if(store!=null)store.Clear();
+  }
+  void ScheduleExpiry(){
+   lock(gate){
+    Expire();
+    if(tokenHash==null||store==null)return;
+    if(expiryTimer==null)expiryTimer=new Timer(_=>ScheduleExpiry());
+    // Recheck wall time after clock changes and keep timer intervals bounded.
+    expiryTimer.Change(Math.Max(1,(int)Math.Min(3600000,(expires-now()).TotalMilliseconds)),Timeout.Infinite);
+   }
+  }
   internal bool Pending {
    get{lock(gate)return codeHash!=null&&attempts>0&&now()<deadline;}
   }
@@ -64,16 +82,24 @@ namespace WhaleDesk {
    using(var rng=RandomNumberGenerator.Create())rng.GetBytes(bytes);
    return bytes;
   }
-  internal MobileApi(IMobileChat service,Func<DateTime> clock=null){
+  internal MobileApi(IMobileChat service,Func<DateTime> clock=null,MobilePairingStore persistence=null,bool restore=false){
    chat=service;
    now=clock??(()=>DateTime.UtcNow);
+   store=persistence;
+   if(restore&&store!=null){
+    tokenHash=store.Load(out paired);
+    if(tokenHash!=null){
+     expires=paired.AddDays(30);
+     ScheduleExpiry();
+    }
+   }
   }
   internal MobileApi(IMobileChat service,out string code,Func<DateTime> clock=null):this(service,clock){
    code=Issue();
   }
   internal string Issue(){
    lock(gate){
-    if(tokenHash!=null||stop.IsCancellationRequested)return null;
+    if(expired||tokenHash!=null||stop.IsCancellationRequested)return null;
     deadline=now().AddMinutes(2);
     attempts=5;
     string code=(BitConverter.ToUInt32(RandomBytes(4),0)%100000000).ToString("D8");
@@ -92,7 +118,11 @@ namespace WhaleDesk {
    return diff==0;
   }
   public void Dispose(){
-   lock(gate){tokenHash=codeHash=null;turns.Clear();edits.Clear();}
+   lock(gate){
+    Expire();
+    if(expiryTimer!=null)expiryTimer.Dispose();
+    tokenHash=codeHash=null;turns.Clear();edits.Clear();
+   }
    stop.Cancel();
   }
   object Pair(string code){
@@ -103,14 +133,19 @@ namespace WhaleDesk {
     }
     codeHash=null;
     var token=Convert.ToBase64String(RandomBytes(32));
-    tokenHash=Hash(token);
+    var digest=Hash(token);
     paired=now();expires=paired.AddDays(30);
+    try{if(store!=null)store.Save(digest,paired);}
+    catch(Exception){throw new MobileError(503,"unavailable");}
+    tokenHash=digest;
+    ScheduleExpiry();
     return new{token};
    }
   }
   void Check(string auth){
    lock(gate){
-    if(now()>=expires||!auth.StartsWith("Bearer ",StringComparison.Ordinal)||!Matches(tokenHash,auth.Substring(7)))
+    Expire();
+    if(tokenHash==null||String.IsNullOrEmpty(auth)||!auth.StartsWith("Bearer ",StringComparison.Ordinal)||!Matches(tokenHash,auth.Substring(7)))
      throw new MobileError(401,"unauthorized");
     last=now();
    }

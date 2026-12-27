@@ -18,6 +18,8 @@ namespace WhaleDesk {
     foreach(string top in Directory.GetFileSystemEntries(Home)){if(Excluded(Path.GetFileName(top)))continue;IEnumerable<string> files=Directory.Exists(top)?SecureFiles.Files(top,MaxFiles):new[]{top};foreach(string file in files){token.ThrowIfCancellationRequested();SecureFiles.NoLinks(file);string relative=file.Substring(Home.TrimEnd('\\','/').Length+1).Replace('\\','/');SecureFiles.Inside(Home,relative);
      // Skip only the live clock lease on creation. Older archives may contain it.
      if(relative.Equals("Data/Proactive/clock.lock",StringComparison.OrdinalIgnoreCase))continue;
+     // A snapshot must never bring back a revoked phone.
+     if(relative.Equals("Data/Mobile/pairing.dpapi",StringComparison.OrdinalIgnoreCase))continue;
      long length=new FileInfo(file).Length;if((bytes+=length)>MaxBytes||manifest.Files.Count>=MaxFiles)throw new IOException("備份超過 2 GB 或 12,000 個檔案，請先整理工作輸出。");var entry=zip.CreateEntry(relative,CompressionLevel.Optimal);using(var input=File.OpenRead(file))using(var output=entry.Open())input.CopyTo(output);manifest.Files.Add(new BackupFile{Path=relative,Bytes=length,Sha256=SecureFiles.HashFile(file)});}}
     var metadata=zip.CreateEntry("_snapshot.json");using(var writer=new StreamWriter(metadata.Open(),new UTF8Encoding(false)))writer.Write(SecureFiles.Json().Serialize(manifest));
    }ValidateArchive(temp,token);File.Move(temp,destination);return new BackupEntry{Id=id,Created=manifest.Created,Reason=reason,Bytes=new FileInfo(destination).Length};}finally{if(File.Exists(temp))File.Delete(temp);}

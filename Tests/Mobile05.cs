@@ -32,11 +32,118 @@ namespace WhaleDesk {
   }
   static string PairDesktop(MobileController service,MobilePanel page){
    Click(page.Generate);
-   string body=json.Serialize(new{code=page.Code.Text});
-   var result=service.Session.Handle("POST /api/pair","","",body).GetAwaiter().GetResult();
-   string credential=json.Deserialize<Dictionary<string,string>>(json.Serialize(result))["token"];
+   string credential=Exchange(service.Session,page.Code.Text);
    service.Session.Handle("GET /api/status","Bearer "+credential,"","").GetAwaiter().GetResult();
    page.Refresh();return credential;
+  }
+  static string Exchange(MobileApi api,string code){
+   var result=api.Handle("POST /api/pair","","",json.Serialize(new{code})).GetAwaiter().GetResult();
+   return json.Deserialize<Dictionary<string,string>>(json.Serialize(result))["token"];
+  }
+  static int StatusCode(MobileApi api,string auth){
+   try{api.Handle("GET /api/status",auth,"","").GetAwaiter().GetResult();return 200;}
+   catch(MobileError e){return e.Status;}
+  }
+  static void PairingPersistence(){
+   string old=SecureFiles.Home;
+   SecureFiles.Home=Path.Combine(Storage.Root,"pairing-test");
+   try{
+    var chat=new Mobile01();
+    var state=chat.settings;
+    state.MobileEnabled=true;
+    Func<MobileController> start=()=>new MobileController(chat,state,0,s=>{});
+    string path=SecureFiles.Area("Data/Mobile/pairing.dpapi");
+    string code,credential,auth;
+    DateTime paired;
+    using(var first=start()){
+     Check(first.Active&&first.Session.Current==null&&!File.Exists(path),"legacy opt-in has no device");
+     code=first.Generate();
+     Check(!File.Exists(path),"pending code stays in memory");
+     credential=Exchange(first.Session,code);
+     auth="Bearer "+credential;
+     paired=first.Session.Current.Paired;
+     Check(File.Exists(path)&&StatusCode(first.Session,auth)==200,"persist before returning credential");
+    }
+    byte[] hash;
+    using(var sha=SHA256.Create())hash=sha.ComputeHash(Encoding.UTF8.GetBytes(credential));
+    foreach(string file in Directory.GetFiles(SecureFiles.Home,"*",SearchOption.AllDirectories)){
+     byte[] bytes=File.ReadAllBytes(file);
+     string raw=Encoding.UTF8.GetString(bytes);
+     Check(!raw.Contains(credential)&&!raw.Contains(code)&&!raw.Contains(Convert.ToBase64String(hash))&&
+      !Encoding.Unicode.GetString(bytes).Contains(credential),"synthetic tree contains no plaintext credential, code or digest");
+    }
+    var data=ProtectedData.Unprotect(Convert.FromBase64String(json.Deserialize<string>(File.ReadAllText(path))),
+     Encoding.UTF8.GetBytes("Sunday.Mobile.Pairing.v1"),DataProtectionScope.CurrentUser);
+    Check(data.Length==40&&BitConverter.ToInt64(data,0)==paired.Ticks&&data.Skip(8).SequenceEqual(hash),"DPAPI payload contains only UTC ticks and digest");
+    var backups=new BackupService(SecureFiles.Home);
+    var snapshot=backups.Create("synthetic",System.Threading.CancellationToken.None);
+    Check(backups.Verify(snapshot.Id,System.Threading.CancellationToken.None).Files.Count==0,"snapshot excludes pairing");
+    using(var next=start()){
+     var device=next.Session.Current;
+     Check(device!=null&&device.Paired==paired&&device.Expires==paired.AddDays(30)&&next.Generate()==null,"restart preserves original expiry and single device");
+     Check(StatusCode(next.Session,"")==401&&StatusCode(next.Session,"Bearer wrong")==401&&
+      StatusCode(next.Session,credential)==401&&StatusCode(next.Session,auth)==200,"restored session requires correct Bearer");
+     next.Revoke(true);
+     Check(!File.Exists(path)&&StatusCode(next.Session,auth)==401,"revoke clears file and session");
+    }
+    using(var next=start()){
+     Check(StatusCode(next.Session,auth)==401,"revocation survives restart");
+     auth="Bearer "+Exchange(next.Session,next.Generate());
+     next.Set(false,"");
+     Check(!File.Exists(path)&&!next.Active,"disable clears live pairing");
+    }
+    using(var next=start()){
+     next.Set(true,"");
+     Check(StatusCode(next.Session,auth)==401,"re-enable cannot revive disabled credential");
+     auth="Bearer "+Exchange(next.Session,next.Generate());
+     using(File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
+      next.Revoke(true);
+      Check(next.Error!=null&&StatusCode(next.Session,auth)==401,"locked file revocation warns and blocks access");
+     }
+    }
+    using(var next=start()){
+     Check(StatusCode(next.Session,auth)==401&&!File.Exists(path),"pending cleanup blocks restoration and retries");
+     auth="Bearer "+Exchange(next.Session,next.Generate());
+    }
+    var cipher=Convert.FromBase64String(json.Deserialize<string>(File.ReadAllText(path)));
+    cipher[cipher.Length-1]^=1;
+    SecureFiles.Save(path,Convert.ToBase64String(cipher));
+    using(var next=start())Check(next.Active&&next.Session.Current==null&&StatusCode(next.Session,auth)==401,"DPAPI tampering fails closed");
+    File.WriteAllText(path,"{");
+    using(var next=start()){
+     Check(next.Active&&next.Session.Current==null&&StatusCode(next.Session,auth)==401,"broken file fails closed");
+     auth="Bearer "+Exchange(next.Session,next.Generate());
+    }
+    state.MobileEnabled=false;
+    using(var next=start())Check(!next.Active&&!File.Exists(path),"disabled startup clears leftover credential");
+    DateTime now=DateTime.UtcNow;
+    Func<MobileApi> restore=()=>new MobileApi(chat,()=>now,new MobilePairingStore(),true);
+    using(var api=restore())auth="Bearer "+Exchange(api,api.Issue());
+    now=now.AddDays(29);
+    using(var api=restore()){
+     Check(StatusCode(api,auth)==200,"day 29 still valid");
+     now=now.AddDays(1);
+     Check(StatusCode(api,auth)==401&&api.Expired&&!File.Exists(path),"day 30 expires and removes file");
+    }
+    using(var api=restore()){
+     Check(StatusCode(api,auth)==401,"expired credential stays invalid on restart");
+     auth="Bearer "+Exchange(api,api.Issue());
+    }
+    now=now.AddDays(30);
+    using(var api=restore())Check(!File.Exists(path)&&StatusCode(api,auth)==401,"expired while stopped is cleared at startup");
+    using(var api=restore())Exchange(api,api.Issue());
+    DateTime deadline=now.AddDays(30);
+    var watch=System.Diagnostics.Stopwatch.StartNew();
+    using(var idle=new MobileApi(chat,()=>deadline.AddMilliseconds(-300)+watch.Elapsed,new MobilePairingStore(),true)){
+     Check(idle.Current!=null&&System.Threading.SpinWait.SpinUntil(()=>!File.Exists(path),5000),"idle expiry clears file without UI or requests");
+    }
+    SecureFiles.Save(SafetyPolicy.FilePath,new SafetySettings{ReadOnly=true});
+    using(var api=restore()){
+     int status=200;
+     try{Exchange(api,api.Issue());}catch(MobileError e){status=e.Status;}
+     Check(status==503&&api.Current==null&&!api.Pending&&!File.Exists(path),"write denied never issues a usable credential");
+    }
+   }finally{SecureFiles.Home=old;}
   }
   static void Desktop(string mode,string scenario){
    var chat=new Mobile01();
