@@ -13,17 +13,17 @@ class SundayRuntimeTests {
  static ToolOutcome Launched(string state="requested"){return new ToolOutcome{Success=true,Text="Windows accepted fixture",LaunchedAppId="fixture",LaunchProcessId=123,LaunchEvidence=new LaunchEvidence{State=state}};}
  static Message User(string text="開啟Probe"){return new Message{Role="user",Text=text};}
  class Model:ISundayModel {
-  public int Calls;public Func<Task<ModelReply>> Next=()=>Task.FromResult(Call());public Action Before;public string Text;public int Questions;
+  public ToolOutcome Followup;public object[] Offered;public int Calls;public Func<Task<ModelReply>> Next=()=>Task.FromResult(Call());public Action Before;public string Text;public int Questions;
   async Task<ModelReply> Reply(Action<string,string> delta){Calls++;if(Before!=null)Before();if(Text!=null)delta("text",Text);return await Next();}
   public Task<ModelReply> Plan(Settings s,Conversation c,object[] t,Action<string,string> d,CancellationToken ct){return Reply(d);}
-  public Task<ModelReply> Continue(Settings s,Conversation c,ToolCall call,ToolOutcome o,object[] t,Action<string,string> d,CancellationToken ct){return Reply(d);}
+  public Task<ModelReply> Continue(Settings s,Conversation c,ToolCall call,ToolOutcome o,object[] t,Action<string,string> d,CancellationToken ct){Followup=o;Offered=t;return Reply(d);}
   public Task<ModelReply> Ground(Settings s,ToolOutcome o,Action<string,string> d,CancellationToken ct){return Reply(d);}
   public Task<string> Ask(Settings s,ToolOutcome o,CancellationToken ct){Questions++;return Task.FromResult("請提供位置或確認候選程式。");}
  }
  class Broker:ISundayTools {
   public int Executions,Verifications;public OperationHelp Pending;public Func<ToolOutcome> Result=()=>Launched();public Func<ToolOutcome,CancellationToken,Task> VerifyResult=(r,t)=>{r.LaunchEvidence.State="window_observed";return Task.FromResult(0);};
-  public object[] Offered(string text,bool pending){return ToolDefinitions.ForRequest(text,pending);}
-  public Task<ToolOutcome> Execute(ToolCall call,Conversation c,Message user,OperationHelp pending,CancellationToken ct){Executions++;Pending=pending;return Task.FromResult(Result());}
+  public object[] Offered(string text,bool pending){return ToolDefinitions.ForRequest(text,pending).Concat(new[]{LaunchFlow.Definition()}).ToArray();}
+  public Task<ToolOutcome> Execute(ToolCall call,Conversation c,Message user,OperationHelp pending,CancellationToken ct){if(call.Name=="check_launch")return Task.FromResult(LaunchFlow.Recheck(c));Executions++;Pending=pending;return Task.FromResult(Result());}
   public Task Verify(ToolOutcome result,CancellationToken ct){Verifications++;return VerifyResult(result,ct);}
  }
  class Store:ISundayRunStore {
@@ -32,8 +32,27 @@ class SundayRuntimeTests {
   public void SaveRun(SundayRun r){if(FailBeforeExecute&&r.State=="executing")throw new IOException("fixture disk unavailable");Saved.Add(Storage.Json().Deserialize<SundayRun>(Storage.Json().Serialize(r)));}
  }
  static Settings settings=new Settings{AutoStartModel=false,SearchFolders=new List<string>(),ExtraApps=new List<string>()};
+ static async Task LaunchChecks(string root){
+  var c=new Conversation();var broker=new Broker();var model=new Model();
+  model.Next=()=>Task.FromResult(model.Calls==1?Call("check_launch"):Call());
+  var runtime=new SundayRuntime(model,broker,new Store());
+  var run=await runtime.Run(settings,c,User("幫我開啟Probe"),null,CancellationToken.None);
+  Check(model.Followup!=null&&!model.Followup.Success&&model.Followup.Text.Contains("open_app")&&model.Followup.LaunchEvidence==null,"missing launch returns corrective tool feedback without evidence");
+  Check(model.Offered.Length==1&&Storage.Json().Serialize(model.Offered).Contains("open_app")&&run.State=="completed"&&run.Steps==2&&broker.Executions==1&&broker.Verifications==1,"model corrects check_launch to one verified open_app in the same turn");
+  Check(c.Messages.Count==2&&c.Messages.Last().LaunchEvidence!=null,"internal correction stays out of chat");
+  var original=c.Messages.Last().LaunchEvidence;original.TargetPath=Path.Combine(root,"Probe.exe");original.ProcessId=123;
+  model.Next=()=>Task.FromResult(Call("check_launch"));
+  var check=await runtime.Run(settings,c,User("開好了嗎"),null,CancellationToken.None);
+  Check(check.State=="completed"&&check.ContinuesRunId==run.Id&&broker.Executions==1&&broker.Verifications==2&&c.Messages.Last().LaunchEvidence.ProcessId==123,"bound recheck verifies the original process without another launch");
+  foreach(string question in new[]{"開好了嗎","啟動了嗎"}){
+   model=new Model();model.Next=()=>Task.FromResult(model.Calls==1?Call("check_launch"):new ModelReply{Finish="stop"});
+   model.Before=()=>{if(model.Calls==2)model.Text="目前沒有啟動紀錄，無法核對。";};
+   var status=await new SundayRuntime(model,broker,new Store()).Run(settings,new Conversation(),User(question),null,CancellationToken.None);
+   Check(status.State=="completed"&&model.Calls==2&&model.Offered==null&&broker.Executions==1,"unbound status question can only receive a text response: "+question);
+  }
+ }
  static async Task Run(string root){
-  SecureFiles.Home=root;Storage.Root=Path.Combine(root,"Data");Directory.CreateDirectory(Storage.Root);
+  SecureFiles.Home=root;Storage.Root=Path.Combine(root,"Data");Directory.CreateDirectory(Storage.Root);await LaunchChecks(root);
   var model=new Model();var broker=new Broker();var store=new Store();var c=new Conversation();
   var runtime=new SundayRuntime(model,broker,store);var run=await runtime.Run(settings,c,User(),null,CancellationToken.None);
   Check(run.State=="completed"&&broker.Executions==1&&broker.Verifications==1&&model.Calls==1,"headless core completes model -> tool -> verification without WPF or Codex");

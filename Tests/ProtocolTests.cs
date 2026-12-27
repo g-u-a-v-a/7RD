@@ -13,12 +13,12 @@ class ProtocolTests {
  static void Main(string[] args){try{Run().GetAwaiter().GetResult();}catch(Exception e){results.Add("FAIL: "+e);Environment.ExitCode=1;}File.WriteAllLines(args[0],results,Encoding.UTF8);}
  static void Assert(bool yes,string message){if(!yes)throw new Exception(message);results.Add("PASS: "+message);}
  sealed class Server:IDisposable {
-  TcpListener listener;public string Endpoint;public Task Work;
+  TcpListener listener;public string Endpoint,Payload;public Task Work;
   public Server(string body,int status=200,bool pause=false){listener=new TcpListener(IPAddress.Loopback,0);listener.Start();Endpoint="http://127.0.0.1:"+((IPEndPoint)listener.LocalEndpoint).Port;
    Work=Task.Run(async()=>{try{using(var connection=await listener.AcceptTcpClientAsync())using(var stream=connection.GetStream()){
     var request=new MemoryStream();int length=0;bool headers=false;byte[] b=new byte[1];
     while(await stream.ReadAsync(b,0,1)>0){request.WriteByte(b[0]);string text=Encoding.UTF8.GetString(request.ToArray());if(!headers&&text.EndsWith("\r\n\r\n")){headers=true;foreach(var line in text.Split(new[]{"\r\n"},StringSplitOptions.None))if(line.StartsWith("Content-Length:",StringComparison.OrdinalIgnoreCase))length=Int32.Parse(line.Substring(15).Trim());break;}}
-    if(length>0){var payload=new byte[length];int n=0;while(n<length){int got=await stream.ReadAsync(payload,n,length-n);if(got==0)break;n+=got;}}
+    if(length>0){var payload=new byte[length];int n=0;while(n<length){int got=await stream.ReadAsync(payload,n,length-n);if(got==0)break;n+=got;}Payload=Encoding.UTF8.GetString(payload);}
     byte[] content=Encoding.UTF8.GetBytes(body);string header="HTTP/1.1 "+status+" Test\r\nContent-Type: text/event-stream; charset=utf-8\r\nConnection: close\r\n"+(pause?"":"Content-Length: "+content.Length+"\r\n")+"\r\n";byte[] h=Encoding.ASCII.GetBytes(header);await stream.WriteAsync(h,0,h.Length);await stream.WriteAsync(content,0,content.Length);await stream.FlushAsync();if(pause)await Task.Delay(1000);
    }}catch(IOException){}catch(ObjectDisposedException){}});
   }
@@ -39,6 +39,19 @@ class ProtocolTests {
   string tool=ToolChunk("search_files","{\"query\":\"測")+ToolChunk(null,"試\",\"scope\":\"all\"}");
   string ended="data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n";
   using(var s=new Server(tool+ended)){var reply=await client.ReplyWithTools(new Settings{Endpoint=s.Endpoint},Prompt(),ToolDefinitions.All(),(k,t)=>{},CancellationToken.None);Assert(reply.Calls.Count==1&&reply.Calls[0].Name=="search_files"&&(string)LocalTools.Validate(reply.Calls[0])["query"]=="測試","fragmented tool arguments reassembled and validated");await s.Work;}
+  using(var s=new Server(ToolChunk("open_app","{\"name\":\"絕區零\"}")+ended)){
+   var c=new Conversation();var user=new Message{Role="user",Text="幫我開啟絕區零"};c.Messages.Add(user);
+   var call=new ToolCall{Id="wrong",Name="check_launch",Arguments="{}"};
+   var settings=new Settings{Endpoint=s.Endpoint,AutoStartModel=false};
+   using(var local=new LocalTools(settings)){
+    var broker=new LocalSundayTools(local);
+    var outcome=await broker.Execute(call,c,user,null,CancellationToken.None);
+    var reply=await client.ReplyAfterTool(settings,c,call,outcome,ToolDefinitions.ForRequest(user.Text),(k,t)=>{},CancellationToken.None);
+    await s.Work;
+    Assert(s.Payload.Contains(user.Text)&&s.Payload.Contains("\"tool_call_id\":\"wrong\"")&&s.Payload.Contains(outcome.Text)&&s.Payload.Contains("\"tool_choice\":\"required\""),"correction sends original user request and linked tool feedback to the model");
+    Assert(reply.Calls.Count==1&&reply.Calls[0].Name=="open_app"&&(string)LocalTools.Validate(reply.Calls[0])["name"]=="絕區零","mock server returns corrected game launch without executing it");
+   }
+  }
   foreach(var bad in new[]{tool,tool+ended.Replace("tool_calls\"}","length\"}"),ToolChunk("run_shell","{\"command\":\"echo unsafe\"}")+ended,ToolChunk("open_app","{\"name\":\"記事本\",\"path\":\"C:/anything.exe\"}")+ended}){
    using(var s=new Server(bad)){bool rejected=false;try{await client.ReplyWithTools(new Settings{Endpoint=s.Endpoint},Prompt(),ToolDefinitions.All(),(k,t)=>{},CancellationToken.None);}catch(IOException){rejected=true;}Assert(rejected,"invalid, incomplete or out-of-scope tool request rejected");await s.Work;}
   }
