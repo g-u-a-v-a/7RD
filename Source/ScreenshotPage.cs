@@ -13,12 +13,13 @@ namespace WhaleDesk {
   internal const string Title="整理截圖";
   readonly ListBox list=new ListBox{Height=300};
   readonly CheckBox recursive=new CheckBox{Content="含子資料夾",VerticalAlignment=VerticalAlignment.Center};
-  readonly TextBlock location,summary;
-  readonly Button scan;
+  readonly TextBlock location,summary,classification;
+  readonly Button scan,classify,clear;
   string folder;
   ScreenshotPlan plan=new ScreenshotPlan();
 
-  internal ScreenshotPage(Panel host,CancellationToken lifetime,Func<string,bool> confirm=null){
+  internal ScreenshotPage(Panel host,CancellationToken lifetime,Func<string,bool> confirm=null,Settings settings=null,
+   ScreenshotClassifier classifier=null){
    var page=new ToolPage(host,Title);
    var scope=page.Section("盤點範圍");
    NightPage.Label(scope,"盤點最多 "+ScreenshotPlan.Limit+" 張，略過根目錄下的「整理後」。勾選不會更動檔案，確認搬移後才會寫入復原紀錄。");
@@ -30,6 +31,14 @@ namespace WhaleDesk {
    scan=NightPage.Button(controls,"開始盤點");
    scan.IsEnabled=false;
    var results=page.Section("整理計畫");
+   NightPage.Label(results,"內容分類會用本機 4B 重新判讀整份清單，依類別再按月份整理。勾選只決定搬移對象。");
+   var bar=new WrapPanel();
+   results.Children.Add(bar);
+   classify=NightPage.Button(bar,"內容分類");
+   var cancel=NightPage.Button(bar,"取消分類");
+   clear=NightPage.Button(bar,"清除分類");
+   classify.IsEnabled=cancel.IsEnabled=clear.IsEnabled=false;
+   classification=NightPage.Label(results,"","Ink");
    var actions=new WrapPanel();
    results.Children.Add(actions);
    NightPage.Button(actions,"全選").Click+=delegate{SelectAll(true);};
@@ -47,10 +56,32 @@ namespace WhaleDesk {
    list.ItemTemplate=new DataTemplate{VisualTree=check};
    Binding.AddSourceUpdatedHandler(list,(s,e)=>summary.Text=plan.Summary);
    ToolPage.List(results,list,"盤點後會在這裡列出圖片與建議。","Detail");
+   CancellationTokenSource running=null;
+   cancel.Click+=delegate{if(running!=null){cancel.IsEnabled=false;running.Cancel();}};
+   clear.Click+=delegate{
+    foreach(var item in plan.Items)item.Suggest();
+    Display(plan);
+   };
+   classify.Click+=async delegate{
+    if(running!=null||plan.Items.Count==0)return;
+    running=CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+    controls.IsEnabled=actions.IsEnabled=list.IsEnabled=classify.IsEnabled=clear.IsEnabled=false;
+    cancel.IsEnabled=true;
+    report.Text="";
+    try{
+     var worker=classifier??new ScreenshotClassifier(settings);
+     classification.Text=await worker.Run(plan,running.Token,s=>classification.Text=s);
+    }catch(Exception){classification.Text="分類中斷，請核對建議或清除分類。";}
+    finally{
+     running.Dispose();running=null;
+     cancel.IsEnabled=false;
+     controls.IsEnabled=actions.IsEnabled=list.IsEnabled=classify.IsEnabled=clear.IsEnabled=true;
+    }
+   };
    if(confirm==null)confirm=message=>MessageBox.Show(Window.GetWindow(host),message,Title,
     MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel)==MessageBoxResult.OK;
    Func<bool,Task> execute=async restore=>{
-    controls.IsEnabled=actions.IsEnabled=list.IsEnabled=false;
+    controls.IsEnabled=actions.IsEnabled=list.IsEnabled=bar.IsEnabled=false;
     feedback.ScrollToHome();
     try{
      var batch=restore?await Task.Run(()=>ScreenshotMove.Last(),lifetime):ScreenshotBatch.Prepare(plan);
@@ -72,7 +103,7 @@ namespace WhaleDesk {
       }
      }
     }catch(Exception ex){report.Text=(restore?"無法讀取紀錄或復原。":"無法準備搬移或寫入復原紀錄。")+ex.Message;}
-    finally{controls.IsEnabled=actions.IsEnabled=list.IsEnabled=true;}
+    finally{controls.IsEnabled=actions.IsEnabled=list.IsEnabled=bar.IsEnabled=true;}
    };
    move.Click+=async delegate{await execute(false);};
    undo.Click+=async delegate{await execute(true);};
@@ -104,6 +135,9 @@ namespace WhaleDesk {
   }
   void Display(ScreenshotPlan result){
    plan=result;
+   classification.Text="";
+   classify.IsEnabled=plan.Items.Count>0;
+   clear.IsEnabled=false;
    list.ItemsSource=plan.Items;
    summary.Text=plan.Summary;
   }

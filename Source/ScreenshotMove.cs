@@ -180,7 +180,12 @@ namespace WhaleDesk {
    string original=SecureFiles.Inside(root,item.Relative);
    string target=SecureFiles.Inside(root,item.Target);
    var parts=item.Target.Split('\\');
-   if(parts.Length<3||parts[0]!="整理後"||item.Target!=Path.Combine("整理後",parts[1],item.Relative)||
+   // Verify the recorded month without recalculating it in a potentially different time zone on undo.
+   DateTime month;
+   bool classified=parts.Length>=4&&ScreenshotClassifier.IsCategory(parts[1])&&
+    DateTime.TryParseExact(parts[2],"yyyy-MM",System.Globalization.CultureInfo.InvariantCulture,
+     System.Globalization.DateTimeStyles.None,out month)&&item.Target==Path.Combine("整理後",parts[1],parts[2],item.Relative);
+   if(parts.Length<3||parts[0]!="整理後"||(!classified&&item.Target!=Path.Combine("整理後",parts[1],item.Relative))||
       FileHit.Kind(item.Relative)!="圖片"||item.Relative.StartsWith(@"整理後\",StringComparison.OrdinalIgnoreCase))
     throw new IOException("路徑不符合整理計畫。");
    string from=undo?target:original,to=undo?original:target;
