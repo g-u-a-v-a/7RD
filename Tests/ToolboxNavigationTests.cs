@@ -13,7 +13,7 @@ using WhaleDesk;
 
 internal static class ToolboxNavigationTests {
  static readonly string[] Expected={
-  "程式與檔案|開啟程式|程式別名|搜尋檔案|新檔案|搜尋範圍|檔案位置|檔案整理|整理截圖",
+  "程式與檔案|開啟程式|程式別名|搜尋檔案|新檔案|搜尋範圍|檔案位置|檔案整理|整理截圖|整理檔案",
   "記憶與互動|記憶|經驗",
   "任務與研究|任務與技能|程式工作區|Codex 協作|知識庫|網路研究|Bilibili 影片",
   "整合|Discord|無人值守","系統與安全|系統監控|權限|備份復原"
@@ -93,6 +93,7 @@ internal static class ToolboxNavigationTests {
     .SequenceEqual(Expected.SelectMany(s=>s.Split('|')).OrderBy(n=>n))&&!Find<TabControl>(nav).Any()&&!Find<ComboBox>(nav).Any(),"single navigation");
    Check(nav.Current=="開啟程式"&&!nav.Toggle.IsVisible,"wide default");
    Capture("navigation.png");
+   Click(Row("整理檔案"));Check(nav.Current=="整理檔案"&&Hit(Row("整理檔案")),"document plan entry");
    Click(files);Check(nav.Current=="搜尋檔案","file result jump");
    var draft=Find<TextBox>(nav).Single();draft.Text="草稿保留";
    var scroll=Find<ScrollViewer>(nav).Single(v=>(string)v.Tag=="sample");scroll.ScrollToVerticalOffset(115);Layout();
