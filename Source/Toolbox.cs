@@ -47,6 +47,7 @@ namespace WhaleDesk {
     {"網路研究",p=>p.Children.Add(new WebResearchPanel(this,settings))},
     {"Bilibili 影片",p=>p.Children.Add(new BilibiliPanel(this,settings))},
     {"檔案整理",p=>p.Children.Add(new OrganizePanel(this))},
+    {ScreenshotPage.Title,p=>new ScreenshotPage(p,appLifetime.Token)},
     {"無人值守",p=>p.Children.Add(new AwayPanel())},
     {"Discord",p=>p.Children.Add(new ScrollViewer{Content=new DiscordPanel(settings,schedule==null?null:schedule.Speech),VerticalScrollBarVisibility=ScrollBarVisibility.Auto})},
    });
@@ -168,7 +169,7 @@ namespace WhaleDesk {
  // Only the active panel is mounted, preserving the old Loaded/Unloaded lifecycle.
  internal sealed class ToolNavigation : Grid {
   internal static readonly string[][] Groups={
-   new[]{"程式與檔案","開啟程式","程式別名","搜尋檔案","新檔案","搜尋範圍","檔案位置","檔案整理"},
+   new[]{"程式與檔案","開啟程式","程式別名","搜尋檔案","新檔案","搜尋範圍","檔案位置","檔案整理",ScreenshotPage.Title},
    new[]{"記憶與互動","記憶","經驗"},
    new[]{"任務與研究","任務與技能","程式工作區","Codex 協作","知識庫","網路研究","Bilibili 影片"},
    new[]{"整合","Discord","無人值守"},
@@ -280,6 +281,7 @@ namespace WhaleDesk {
     bool category=last.ContainsKey(name),active=name==Current||name==group[0];
     row.Visibility=category||group.Contains(name)?Visibility.Visible:Visibility.Collapsed;
     row.Content=(category?(active?"▾  ":"▸  "):(active?"✓  ":"    "))+name;
+    if(name==ScreenshotPage.Title)row.Content=new TextBlock{Text=(string)row.Content,TextWrapping=TextWrapping.Wrap};
     AutomationProperties.SetItemStatus(row,active?(category?"目前分類":"目前頁面"):"");
     row.SetResourceReference(Control.ForegroundProperty,active?"Accent":"Ink");
     row.SetResourceReference(Control.BackgroundProperty,active?"Raised":"Surface");
