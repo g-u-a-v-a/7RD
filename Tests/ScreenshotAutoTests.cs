@@ -10,12 +10,12 @@ using WhaleDesk;
 
 internal static class ScreenshotAutoTests {
  sealed class Probe:IDiaryProbe {
-  public bool Chat,Heavy;
+  public bool Chat,Heavy,Fault;
   public int Reads;
   public double Minutes=10;
   public DiaryActivity Activity(){Reads++;return new DiaryActivity{FullScreen=false,IdleMinutes=Minutes,Chat=Chat};}
   public DiaryResources Resources(CancellationToken token){return new DiaryResources{Cpu=Heavy?92:5,AvailableGiB=8,AvailablePercent=55};}
-  public double Gpu(CancellationToken token){return 5;}
+  public double Gpu(CancellationToken token){if(Fault)throw new IOException("PDH item C0000BC6");return 5;}
  }
  static int passed,calls;
  static readonly Probe probe=new Probe();
@@ -214,6 +214,31 @@ internal static class ScreenshotAutoTests {
    File.Move(Path.Combine(other,"y.png"),Path.Combine(moved,"y.png"));
    Step(s,30);
    Check(sent==calls&&s.Status.Contains("已分類 1 · 待分類 0"),"refresh after batch move counts remaining files only");
+   probe.Fault=true;
+   Step(s,300);
+   foreach(int seconds in new[]{30,60,120,240,300,300}){
+    int reads=probe.Reads;
+    Step(s,seconds-1);
+    Check(probe.Reads==reads&&s.Status.Contains("PDH item C0000BC6")&&s.Status.Contains("，"+seconds+" 秒後自動重測"),"automatic failure pauses for "+seconds+" seconds");
+    Step(s,1);
+   }
+   probe.Fault=false;
+   Step(s,300);
+   string progress;bool canCancel;
+   Check(s.TryProgress(out progress,out canCancel)&&progress.Contains("1/1")&&progress.Contains("等待下次盤點")&&canCancel,"auto progress recovers without resending completed items");
+   s.Clear();
+   var blocked=new TaskCompletionSource<string>();
+   var startedAuto=new ManualResetEventSlim();
+   send=(b,t)=>{startedAuto.Set();return blocked.Task;};
+   var automatic=s.Step();
+   Check(startedAuto.Wait(5000)&&s.TryProgress(out progress,out canCancel)&&progress.Contains("0/1")&&!progress.Contains(".png"),"auto tray status omits private file names");
+   s.CancelAutomatic();blocked.SetResult("網頁|高");
+   automatic.GetAwaiter().GetResult();
+   sent=calls;
+   Step(s,600);
+   Check(calls==sent&&s.Status.Contains("已取消")&&File.ReadAllText(cache)=="{}","cancel in-flight automatic request and suppress restart");
+   send=(b,t)=>Task.FromResult("遊戲|高");
+   s.Configure(other,true);Step(s);
    Page(s);
   }
  }
@@ -226,7 +251,8 @@ internal static class ScreenshotAutoTests {
   var page=new ScreenshotPage(host,CancellationToken.None,m=>{prompts++;return allow;},config,worker,service);
   var window=new Window{Content=host,Width=580,Height=700,ShowInTaskbar=false};
   try{
-   window.Show();
+   ToolboxVisibility.Attach(window,()=>page.Running);
+   ToolboxVisibility.Show(window);
    Action layout=()=>{window.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));window.UpdateLayout();};
    layout();
    var toggle=ScreenshotClassifierTests.Find<CheckBox>(host).Single(c=>Object.Equals(c.Content,"空閒自動分類"));
@@ -252,6 +278,29 @@ internal static class ScreenshotAutoTests {
    Check(prompts==2&&service.Status.Contains("已分類 0")&&item.Reason.Contains("快取"),"confirmed clear preserves current plan");
    click("內容分類");
    Check(calls==count+1&&item.Reason.Contains("即時")&&service.Status.Contains("已分類 1"),"manual miss fills enabled cache");
+   service.Configure(root,true);service.Clear();
+   count=calls;
+   Task.Run(()=>Step(service)).GetAwaiter().GetResult();
+   window.WindowState=WindowState.Minimized;layout();
+   Check(!window.IsVisible&&service.Status.Contains("2/3"),"auto inventory remains active when minimized");
+   Task.Run(()=>Step(service,3)).GetAwaiter().GetResult();
+   ToolboxVisibility.Show(window);layout();
+   Check(calls==count+2&&ScreenshotClassifierTests.Find<TextBlock>(host).Any(t=>t.Text.Contains("3/3")&&t.Text.Contains("等待下次盤點")),"auto progress refreshes on reopen with no duplicate requests");
+   window.Hide();
+   service.Clear();
+   var submitted=new ManualResetEventSlim();
+   var late=new TaskCompletionSource<string>();
+   send=(b,t)=>{submitted.Set();return late.Task;};
+   var work=Task.Run(()=>service.Step());
+   if(!submitted.Wait(5000))throw new TimeoutException("automatic request");
+   ToolboxVisibility.Show(window);layout();
+   Check(!button("執行搬移").IsEnabled&&button("取消自動分類").IsEnabled&&
+    ScreenshotClassifierTests.Find<TextBlock>(host).Any(t=>t.Text.Contains("暫停手動盤點")),"auto classification explains blocked manual operations after reopening");
+   button("取消自動分類").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   late.SetResult("遊戲|高");
+   work.GetAwaiter().GetResult();
+   window.Hide();ToolboxVisibility.Show(window);layout();
+   Check(service.Status.Contains("已取消")&&!button("取消自動分類").IsEnabled,"reopened page cancels automatic classification");
    toggle.IsChecked=false;toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    Check(!service.Enabled&&prompts==2,"tool page switch stops service, no unsolicited confirmation");
   }finally{window.Close();}

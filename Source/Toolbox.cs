@@ -21,9 +21,22 @@ namespace WhaleDesk {
   public Toolbox(Window owner,LocalTools engine,Settings config,Action<string,ToolOutcome> onResult,Message show=null,AutoMemoryService autoMemory=null,Action<string> modelRequest=null)
    :this(owner,engine,config,onResult,show,autoMemory,modelRequest,null){}
   readonly DiarySchedule schedule;
+  readonly ToolNavigation navigation;
+  internal bool ShuttingDown;
+  internal ScreenshotPage Screenshots {get;private set;}
+  internal void Present(Message result,bool screenshots){
+   SelectResult(result,screenshots);
+   ToolboxVisibility.Show(this);
+  }
+  void SelectResult(Message result,bool screenshots){
+   if(result!=null&&result.Files!=null){
+    if(fileList!=null)fileList.ItemsSource=result.Files;
+    navigation.Select("搜尋檔案");info.Text=result.Text;
+   }else if(screenshots)navigation.Select(ScreenshotPage.Title);
+  }
   internal Toolbox(Window owner,LocalTools engine,Settings config,Action<string,ToolOutcome> onResult,Message show,AutoMemoryService autoMemory,Action<string> modelRequest,DiarySchedule schedule,ScreenshotAuto screenshots=null){
    this.schedule=schedule;
-   request=modelRequest;memory=autoMemory;tools=engine;settings=config;record=onResult;Title="7RD // SUNDAY · 本機工具";Width=900;Height=780;MinWidth=700;MinHeight=620;Owner=owner;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=new SolidColorBrush(Color.FromRgb(22,25,43));Foreground=Ink;FontFamily=owner.FontFamily;FontSize=14;
+   request=modelRequest;memory=autoMemory;tools=engine;settings=config;record=onResult;Title="7RD // SUNDAY · 本機工具";Width=900;Height=780;MinWidth=700;MinHeight=620;Owner=owner;WindowStartupLocation=owner.IsVisible?WindowStartupLocation.CenterOwner:WindowStartupLocation.CenterScreen;Background=new SolidColorBrush(Color.FromRgb(22,25,43));Foreground=Ink;FontFamily=owner.FontFamily;FontSize=14;
    var root=new DockPanel{Margin=new Thickness(20)};Content=root;
    var header=new DockPanel{Margin=new Thickness(0,0,0,14)};DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
    NightPage.Theme(header);
@@ -33,7 +46,7 @@ namespace WhaleDesk {
    title.SetResourceReference(TextBlock.ForegroundProperty,"Ink");DockPanel.SetDock(title,Dock.Left);header.Children.Add(title);
    info=new StatusText{Text="開程式與找檔案都在這台電腦執行。",TextWrapping=TextWrapping.Wrap,Foreground=new SolidColorBrush(Color.FromRgb(225,202,165)),Margin=new Thickness(0,12,0,0)};var status=StatusArea(info);NightPage.Theme(status);info.SetResourceReference(StyleProperty,"Feedback");info.SetResourceReference(TextBlock.ForegroundProperty,"Accent");root.Children.Add(status);
 
-   var navigation=new ToolNavigation(new Dictionary<string,Action<Panel>>{
+   navigation=new ToolNavigation(new Dictionary<string,Action<Panel>>{
     {"開啟程式",BuildApps},{"搜尋檔案",BuildFiles},{"新檔案",BuildRecent},{"搜尋範圍",BuildRoots},
     {"記憶",BuildMemory},{"程式別名",BuildAppAliases},{"檔案位置",BuildFileLocations},
     {"經驗",p=>p.Children.Add(new ExperiencePanel(this,ExperienceMemory.Current))},
@@ -47,11 +60,17 @@ namespace WhaleDesk {
     {"網路研究",p=>p.Children.Add(new WebResearchPanel(this,settings))},
     {"Bilibili 影片",p=>p.Children.Add(new BilibiliPanel(this,settings))},
     {"檔案整理",p=>p.Children.Add(new OrganizePanel(this))},
-    {ScreenshotPage.Title,p=>new ScreenshotPage(p,appLifetime.Token,settings:settings,auto:screenshots)},
+    {ScreenshotPage.Title,p=>Screenshots=new ScreenshotPage(p,appLifetime.Token,settings:settings,auto:screenshots)},
     {"無人值守",p=>p.Children.Add(new AwayPanel())},
     {"Discord",p=>p.Children.Add(new ScrollViewer{Content=new DiscordPanel(settings,schedule==null?null:schedule.Speech),VerticalScrollBarVisibility=ScrollBarVisibility.Auto})},
    });
    root.Children.Add(navigation);
+   if(screenshots!=null){
+    ToolboxVisibility.Attach(this,()=>!ShuttingDown&&Screenshots!=null&&Screenshots.Running);
+    var hide=Btn("收合到系統匣",()=>{Hide();owner.Hide();});
+    hide.ToolTip="聊天與工具視窗都會收合。可從系統匣查看進度、取消或重開整理截圖。";
+    DockPanel.SetDock(hide,Dock.Right);header.Children.Insert(0,hide);
+   }
    navigation.Changed+=async page=>{
     try{
      if(page=="新檔案"&&refreshRecent!=null)refreshRecent();
@@ -59,8 +78,8 @@ namespace WhaleDesk {
     }catch(Exception ex){info.Text=ex.Message;}
    };
    enable.Click+=(s,e)=>{try{settings.LocalToolsEnabled=enable.IsChecked==true;Storage.SaveSettings(settings);info.Text=settings.LocalToolsEnabled?"程式啟動與檔案開啟已開啟。":"程式啟動與檔案開啟已關閉；索引、記憶與監控仍可使用。";}catch(Exception ex){info.Text=ex.Message;}};
-   Loaded+=async(s,e)=>{if(appList!=null)await LoadApps();if(show!=null&&show.Files!=null){if(fileList!=null)fileList.ItemsSource=show.Files;navigation.Select("搜尋檔案");info.Text=show.Text;}};
-   Closing+=(s,e)=>{closing=true;appLifetime.Cancel();if(cancellation!=null)cancellation.Cancel();if(monitor!=null)monitor.DisposeCounters();};
+   Loaded+=async(s,e)=>{if(appList!=null)await LoadApps();if(show!=null)SelectResult(show,false);};
+   Closing+=(s,e)=>{if(e.Cancel)return;closing=true;appLifetime.Cancel();if(cancellation!=null)cancellation.Cancel();if(monitor!=null)monitor.DisposeCounters();};
   }
   internal sealed class StatusText:TextBlock {
    internal ScrollViewer Viewer;
@@ -164,6 +183,17 @@ namespace WhaleDesk {
    var folders=page.Section("目前範圍");
    page.Danger("移除搜尋範圍").Children.Add(Btn("移除範圍",()=>{string selected=rootList.SelectedItem as string;if(selected!=null){tools.RemoveFolder(selected);rootList.ItemsSource=tools.Folders();info.Text="已移除搜尋範圍；檔案未變更。";}}));
    rootList=List();rootList.ItemsSource=tools.Folders();ToolPage.List(folders,rootList,"尚未加入資料夾。");
+  }
+ }
+ internal static class ToolboxVisibility {
+  internal static void Attach(Window window,Func<bool> keepRunning){
+   window.StateChanged+=delegate{if(window.WindowState==WindowState.Minimized)window.Hide();};
+   window.Closing+=(s,e)=>{if(keepRunning()){e.Cancel=true;window.Hide();}};
+  }
+  internal static void Show(Window window){
+   if(window.WindowState==WindowState.Minimized)window.WindowState=WindowState.Normal;
+   window.Show();
+   window.Activate();
   }
  }
  // Only the active panel is mounted, preserving the old Loaded/Unloaded lifecycle.

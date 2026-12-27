@@ -86,18 +86,18 @@ namespace WhaleDesk {
    if(used.Count!=capacity.Count||capacity.Count==0)throw new IOException();
    return peak;
   }
-  public static Engines Sample(CancellationToken token,uint foreground=0){
+  public static Engines Sample(CancellationToken token,uint foreground=0,bool includeMemory=false){
    IntPtr query,counter,memory=IntPtr.Zero;
    Check(PdhOpenQuery(null,IntPtr.Zero,out query));
    try{
     Check(PdhAddEnglishCounter(query,@"\GPU Engine(*)\Utilization Percentage",IntPtr.Zero,out counter));
-    if(foreground!=0)Check(PdhAddEnglishCounter(query,@"\GPU Adapter Memory(*)\Dedicated Usage",IntPtr.Zero,out memory));
+    if(includeMemory||foreground!=0)Check(PdhAddEnglishCounter(query,@"\GPU Adapter Memory(*)\Dedicated Usage",IntPtr.Zero,out memory));
     Check(PdhCollectQueryData(query));
     if(token.WaitHandle.WaitOne(1000))token.ThrowIfCancellationRequested();
     Check(PdhCollectQueryData(query));
     var engines=new Engines{Foreground=foreground};
     Read(counter,engines.Add);
-    if(foreground!=0){
+    if(includeMemory||foreground!=0){
      var used=new Dictionary<string,double>(StringComparer.OrdinalIgnoreCase);
      Read(memory,(name,value)=>{
       int end=name.IndexOf("_phys_",StringComparison.OrdinalIgnoreCase);

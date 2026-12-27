@@ -14,6 +14,21 @@ using Color=System.Drawing.Color;
 using WhaleDesk;
 
 internal static class ScreenshotClassifierTests {
+ sealed class ChatFixture:ISundayModel,ISundayTools,ISundayRunStore {
+  public async Task<ModelReply> Plan(Settings s,Conversation c,object[] tools,Action<string,string> delta,CancellationToken ct){
+   await Task.Yield();
+   delta("text","收到"+c.Messages.Last().Text);
+   return new ModelReply{Finish="stop",Calls=new List<ToolCall>()};
+  }
+  public Task<ModelReply> Continue(Settings s,Conversation c,ToolCall call,ToolOutcome o,object[] tools,Action<string,string> delta,CancellationToken ct){throw new NotSupportedException();}
+  public Task<ModelReply> Ground(Settings s,ToolOutcome o,Action<string,string> delta,CancellationToken ct){throw new NotSupportedException();}
+  public Task<string> Ask(Settings s,ToolOutcome o,CancellationToken ct){throw new NotSupportedException();}
+  public object[] Offered(string text,bool pending){return null;}
+  public Task<ToolOutcome> Execute(ToolCall call,Conversation c,Message m,OperationHelp h,CancellationToken ct){throw new NotSupportedException();}
+  public Task Verify(ToolOutcome o,CancellationToken ct){throw new NotSupportedException();}
+  public void SaveConversation(Conversation c){}
+  public void SaveRun(SundayRun run){}
+ }
  static int passed;
  static readonly string[] expected={"遊戲","聊天","文件"};
  static void Check(bool ok,string label){
@@ -83,10 +98,10 @@ internal static class ScreenshotClassifierTests {
   File.SetLastWriteTime(path,new DateTime(2026,11,2,13,0,0));
  }
  sealed class Probe:IDiaryProbe {
-  public bool Busy;
+  public bool Busy,Fault;
   public DiaryActivity Activity(){return new DiaryActivity{FullScreen=false,IdleMinutes=0};}
   public DiaryResources Resources(CancellationToken token){return new DiaryResources{Cpu=Busy?95:10,AvailableGiB=8,AvailablePercent=60};}
-  public double Gpu(CancellationToken token){return 1;}
+  public double Gpu(CancellationToken token){if(Fault)throw new IOException("PDH C0000BB8");return 1;}
  }
  static string Run(ScreenshotPlan plan,Func<string,CancellationToken,Task<string>> send,int timeout=30000,
   Settings settings=null,CancellationToken cancel=default(CancellationToken),Probe probe=null){
@@ -121,6 +136,20 @@ internal static class ScreenshotClassifierTests {
  }
  static void Test(ScreenshotPlan plan){
   var items=plan.Items;
+  var noPid=new SustainedProbe(new Probe(),ct=>new DiaryGpu.Engines{Foreground=0,Peak=21,Vram=30,Foreground3D=99},true);
+  Check(noPid.Gpu(CancellationToken.None)==21&&noPid.Pressure==null,"missing foreground uses valid aggregate load only");
+  var pressure=new SustainedProbe(new Probe(),ct=>new DiaryGpu.Engines{Foreground=0,Peak=70,Vram=96},true);
+  Check(pressure.Gpu(CancellationToken.None)==70&&pressure.Pressure.Contains("記憶體"),"missing foreground preserves VRAM guard");
+  var sensor=new Probe{Fault=true};
+  var worker=new ScreenshotClassifier(new Settings(),(body,ct)=>Task.FromResult("聊天|高"),pressure:sensor);
+  var notices=new List<string>();
+  for(int i=0;i<5;i++){
+   sensor.Fault=i<4;
+   var prediction=worker.Predict(plan.Root,items[0],CancellationToken.None,notices.Add,null).GetAwaiter().GetResult();
+   if(prediction.Category!="聊天")throw new Exception("sensor blocked manual inference");
+  }
+  Check(notices.Count(s=>s.Contains("PDH C0000BB8")&&s.Contains("2 秒")&&s.Contains("自動重測"))==3&&
+   notices.Count(s=>s.Contains("已達延遲上限"))==1&&notices.Count(s=>s.Contains("PDH"))==4,"manual sampling failure delay capped at three, next probe recovers");
   items[1].Selected=true;
   int calls=0;
   bool clean=true;
@@ -182,16 +211,34 @@ internal static class ScreenshotClassifierTests {
   SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
   var host=new DockPanel();
   bool approve=false,stall=false;
+  TaskCompletionSource<string> next=null;
   int prompts=0,calls=0;
   var worker=new ScreenshotClassifier(new Settings(),async (body,ct)=>{
+   var reply=next;
    Interlocked.Increment(ref calls);
+   if(reply!=null)return await reply.Task;
    if(stall)await Task.Delay(10000,ct);
    return "聊天|高";
   },pressure:new Probe());
-  var page=new ScreenshotPage(host,CancellationToken.None,m=>{prompts++;return approve;},classifier:worker);
-  var window=new Window{Content=host,Width=580,Height=700,ShowInTaskbar=false};
+  bool moveBlocked=false;
+  var page=new ScreenshotPage(host,CancellationToken.None,m=>{
+   prompts++;
+   moveBlocked=!Find<Button>(host).Single(b=>Object.Equals(b.Content,"內容分類")).IsEnabled&&
+    Find<TextBlock>(host).Any(t=>t.Text.Contains("搬移中，暫停盤點、分類"));
+   return approve;
+  },classifier:worker);
+  var chat=new Button{Content="傳送"};
+  var owner=new Window{Content=chat,ShowInTaskbar=false,Width=200,Height=120};
+  owner.Show();
+  var other=new Button{Content="測試工具"};
+  var nav=new ToolNavigation(new Dictionary<string,Action<System.Windows.Controls.Panel>>{
+   {ScreenshotPage.Title,p=>p.Children.Add(host)},{"搜尋檔案",p=>p.Children.Add(other)}
+  });
+  nav.Select(ScreenshotPage.Title);
+  var window=new Window{Owner=owner,Content=nav,Width=580,Height=700,ShowInTaskbar=false};
+  ToolboxVisibility.Attach(window,()=>page.Running);
   try{
-   window.Show();
+   ToolboxVisibility.Show(window);
    Action layout=()=>{window.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));window.UpdateLayout();};
    layout();
    Func<string,Button> button=name=>Find<Button>(host).Single(b=>Object.Equals(b.Content,name));
@@ -207,7 +254,9 @@ internal static class ScreenshotClassifierTests {
    Check(!button("內容分類").IsEnabled,"classification unavailable before scan");
    page.Choose(root);
    Find<CheckBox>(host).Single().IsChecked=true;
-   run("開始盤點");
+   button("開始盤點").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   Check(!button("開始盤點").IsEnabled&&Find<TextBlock>(host).Any(t=>t.Text.Contains("暫停重複盤點")),"scan blocks repeated scan with reason");
+   wait(()=>button("開始盤點").IsEnabled);
    Check(calls==0&&button("內容分類").IsEnabled&&list.Items.Count==5,"scan never invokes classifier");
    stall=true;
    click("內容分類");
@@ -217,6 +266,40 @@ internal static class ScreenshotClassifierTests {
    run("取消分類");
    Check(list.Items.Cast<ScreenshotItem>().All(i=>i.Detail.Contains("未分類")),"UI cancellation leaves consistent rows");
    stall=false;
+   var firstReply=next=new TaskCompletionSource<string>();
+   click("內容分類");wait(()=>calls==2);
+   bool chatSent=false,used=false;
+   var fake=new ChatFixture();
+   var runtime=new SundayRuntime(fake,fake,fake);
+   chat.Click+=async delegate{
+    var conversation=new Conversation();
+    var chatRun=await runtime.Run(new Settings(),conversation,new Message{Role="user",Text="測試訊息"},null,CancellationToken.None);
+    chatSent=chatRun.State=="completed"&&conversation.Messages.Last().Text=="收到測試訊息";
+   };
+   other.Click+=delegate{used=true;};
+   chat.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   nav.Select("搜尋檔案");layout();
+   other.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   wait(()=>chatSent);
+   Check(owner.IsEnabled&&chat.IsEnabled&&other.IsVisible&&used&&page.Running,"modeless owner sends fake chat and another tool operates during inference");
+   nav.Select(ScreenshotPage.Title);layout();
+   Check(Find<TextBlock>(host).Any(t=>t.Text.Contains("暫停盤點、搬移"))&&!button("復原上一批").IsEnabled,"conflicting actions explain why disabled");
+   window.WindowState=WindowState.Minimized;layout();
+   Check(!window.IsVisible&&page.Running,"minimize hides tools without ending inference");
+   next=new TaskCompletionSource<string>();
+   firstReply.SetResult("聊天|高");wait(()=>calls==3);
+   ToolboxVisibility.Show(window);layout();
+   Check(window.IsVisible&&page.Progress.Contains("1/5")&&calls==3&&button("取消分類").IsEnabled,"hidden work advances and reopen retains count without resubmission");
+   run("取消分類");next.SetResult("文件|低");
+   Check(list.Items.Cast<ScreenshotItem>().First().Category=="聊天"&&list.Items.Cast<ScreenshotItem>().Skip(1).First().Category=="2026-11","reopened cancel keeps completed rows and month fallback");
+   next=new TaskCompletionSource<string>();
+   click("內容分類");wait(()=>calls==4);
+   window.Close();layout();
+   Check(!window.IsVisible&&page.Running,"close during inference behaves like hide");
+   page.Cancel();wait(()=>!page.Running);
+   next.SetResult("文件|低");next=null;
+   ToolboxVisibility.Show(window);layout();
+   Check(page.Progress.Contains("已取消")&&button("開始盤點").IsEnabled,"tray cancellation while hidden survives reopen");
    run("內容分類");
    Check(nested().Target==@"整理後\聊天\2026-11\sub\0.png"&&nested().Detail.Contains("重複組")&&
     list.Items.Cast<ScreenshotItem>().Any(i=>i.Category=="待確認"&&i.Detail.Contains("未分類")),"nested path, duplicate warning and damaged fallback");
@@ -228,6 +311,7 @@ internal static class ScreenshotClassifierTests {
    var entry=nested();
    entry.Selected=true;
    run("執行搬移");
+   Check(moveBlocked,"move preview disables classification with reason");
    Check(prompts==1&&before.SequenceEqual(Snapshot(root))&&!Directory.Exists(Storage.Root),"declined classified preview has no side effects");
    approve=true;
    run("執行搬移");
@@ -251,6 +335,6 @@ internal static class ScreenshotClassifierTests {
    Check(first.Failure!=null&&sent==3&&result.Contains("已變更 1 張"),"changed image skipped before transport");
    page.Choose(sub);
    Check(!button("內容分類").IsEnabled&&list.Items.Count==0,"changing folders clears classification scope");
-  }finally{window.Close();}
+  }finally{page.Cancel();window.Close();owner.Close();}
  }
 }

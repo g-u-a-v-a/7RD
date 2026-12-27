@@ -34,11 +34,11 @@ namespace WhaleDesk {
   Queue<ScreenshotItem> pending;
   CancellationTokenSource active;
   DateTimeOffset due;
-  bool disposed,manual;
+  bool disposed,manual,paused,processing;
   string state="等待空閒",warning="",failure="";
 
   internal ScreenshotAuto(ScreenshotClassifier worker,IDiaryProbe pressure,Func<DateTimeOffset> now=null,bool schedule=true){
-   classifier=worker;probe=SustainedProbe.For(pressure);clock=now??(()=>DateTimeOffset.UtcNow);
+   classifier=worker;probe=SustainedProbe.For(pressure,allowMissingForeground:true);clock=now??(()=>DateTimeOffset.UtcNow);
    try{
     if(File.Exists(config))options=SecureFiles.Load<Options>(config,32768)??new Options();
    }catch(Exception){warning="設定無法讀取，已關閉。";}
@@ -63,13 +63,21 @@ namespace WhaleDesk {
   }
   void Reset(){
    if(active!=null)active.Cancel();
-   pending=null;due=DateTimeOffset.MinValue;state="等待空閒";failure="";
+   paused=false;pending=null;due=DateTimeOffset.MinValue;state="等待空閒";failure="";
    if(timer!=null&&!disposed)timer.Change(options.Enabled?1000:Timeout.Infinite,Timeout.Infinite);
   }
   internal void Manual(bool running){
    lock(gate){
     manual=running;
     if(running&&active!=null)active.Cancel();
+   }
+  }
+  internal void CancelAutomatic(){
+   lock(gate){
+    if(!options.Enabled)return;
+    paused=true;
+    if(active!=null)active.Cancel();
+    state="已取消，重新開啟自動分類或重啟程式後恢復";
    }
   }
   void Load(){
@@ -116,8 +124,36 @@ namespace WhaleDesk {
     SecureFiles.NoLinks(cache);
     if(File.Exists(cache))SecureFiles.Save(cache,empty);
     entries=empty;warning="";
-    Reset();
+    if(paused)pending=null;else Reset();
    }
+  }
+  // Do not queue the desktop dispatcher behind a cache write.
+  internal bool TryProgress(out string text,out bool canCancel){
+   text=null;canCancel=false;
+   if(!Monitor.TryEnter(gate))return false;
+   try{
+    if(!options.Enabled)return true;
+    canCancel=!paused;
+    int total=0,done=0;
+    if(plan!=null)foreach(var item in plan.Items)if(Readable(item)){
+     total++;
+     if(entries.ContainsKey(item.Digest))done++;
+    }
+    text="自動分類 "+(plan==null?"":done+"/"+total+" · ")+(state.StartsWith("正在分類 ")?"本機 4B 判讀中":state);
+    return true;
+   }finally{Monitor.Exit(gate);}
+  }
+  internal bool TryView(out string detail,out bool enabled,out bool canEnable,out bool canCancel,out bool working){
+   detail=null;enabled=canEnable=canCancel=working=false;
+   if(!Monitor.TryEnter(gate))return false;
+   try{
+    enabled=options.Enabled;
+    canEnable=options.Folder!=null||enabled;
+    canCancel=enabled&&!paused;
+    working=processing;
+    detail=Status;
+    return true;
+   }finally{Monitor.Exit(gate);}
   }
   internal string Status {
    get{lock(gate){
@@ -132,7 +168,7 @@ namespace WhaleDesk {
      }
     }
     return (options.Enabled?"已開啟 · "+state:"已關閉")+"\n盯的資料夾　"+(options.Folder??"尚未指定")+
-     "\n"+(plan==null?"尚未盤點":("最近盤點 · 已分類 "+done+" · 待分類 "+(total-done)+
+     "\n"+(plan==null?"尚未盤點":("最近盤點 "+done+"/"+total+" · 已分類 "+done+" · 待分類 "+(total-done)+
       " · 略過 "+(plan.Items.Count-total+plan.Skipped)+(plan.Truncated?" · 僅前 2,000 張":"")))+
      "\n最近分類　"+(last==0?"無":new DateTime(last,DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"))+
      (failure==""?"":"\n最近失敗　"+failure)+(warning==""?"":"\n"+warning);
@@ -144,7 +180,7 @@ namespace WhaleDesk {
   async void Tick(){
    await Step();
    lock(gate){
-    if(!disposed&&options.Enabled&&active==null)
+    if(!disposed&&!paused&&options.Enabled&&active==null)
      timer.Change((int)Math.Max(1000,Math.Min(300000,(due-clock()).TotalMilliseconds)),Timeout.Infinite);
    }
   }
@@ -152,8 +188,8 @@ namespace WhaleDesk {
    string root;
    CancellationTokenSource stop;
    lock(gate){
-    if(disposed||!options.Enabled||active!=null||clock()<due)return;
-    if(manual){state="手動分類中";due=clock().AddSeconds(30);return;}
+    if(disposed||paused||!options.Enabled||active!=null||clock()<due)return;
+    if(manual){state="等待截圖頁操作完成";due=clock().AddSeconds(30);return;}
     root=options.Folder;
     active=stop=CancellationTokenSource.CreateLinkedTokenSource(SafetyPolicy.StopToken);
     due=clock().AddSeconds(30);
@@ -167,10 +203,19 @@ namespace WhaleDesk {
     bool rescan;
     lock(gate){
      ct.ThrowIfCancellationRequested();
-     if(!decision.Ready){state=decision.Reason;return;}
+     if(!decision.Ready){
+      state=decision.SensorDetail??decision.Reason;
+      if(decision.Failed){
+       int seconds=Math.Min(300,30<<Math.Min(4,idle.Failures-1));
+       due=clock().AddSeconds(seconds);
+       state+="，暫停分類，"+seconds+" 秒後自動重測（最長 300 秒）";
+      }
+      return;
+     }
      if(LocalClient.ModelBusy||!(acquired=BackgroundInference.TryScreenshot(stop))){
       state="等待其他工作完成";return;
      }
+     processing=true;
      rescan=pending==null;
      state=rescan?"正在盤點":"等待分類";
     }
@@ -186,13 +231,14 @@ namespace WhaleDesk {
      }
     }
     ScreenshotItem item;
+    bool interrupted=probe.Activity().Busy()!=null;
     lock(gate){
      ct.ThrowIfCancellationRequested();
      while(pending.Count>0&&entries.ContainsKey(pending.Peek().Digest))pending.Dequeue();
      if(pending.Count==0){
       pending=null;state="等待下次盤點";due=clock().AddMinutes(5);return;
      }
-     if(probe.Activity().Busy()!=null||LocalClient.ModelBusy){
+     if(interrupted||LocalClient.ModelBusy){
       state="等待空閒";return;
      }
      item=pending.Peek();state="正在分類 "+item.Name;
@@ -224,12 +270,12 @@ namespace WhaleDesk {
      }
     }
    }catch(OperationCanceledException){
-    lock(gate){if(due!=DateTimeOffset.MinValue)state="已暫停，等待空閒";}
+    lock(gate){if(!paused&&due!=DateTimeOffset.MinValue)state="已暫停，等待空閒";}
    }catch(Exception){
     lock(gate){if(!ct.IsCancellationRequested){state="無法盤點或寫入，稍後重試";due=clock().AddMinutes(5);}}
    }finally{
     if(acquired)BackgroundInference.EndScreenshot();
-    lock(gate){active=null;stop.Dispose();}
+    lock(gate){processing=false;active=null;stop.Dispose();}
    }
   }
   public void Dispose(){

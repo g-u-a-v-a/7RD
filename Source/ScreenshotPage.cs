@@ -15,6 +15,10 @@ namespace WhaleDesk {
   readonly CheckBox recursive=new CheckBox{Content="含子資料夾",VerticalAlignment=VerticalAlignment.Center};
   readonly TextBlock location,summary,classification;
   readonly Button scan,classify,clear;
+  CancellationTokenSource running;
+  internal bool Running {get{return running!=null;}}
+  internal string Progress {get;private set;}
+  internal void Cancel(){if(running!=null)running.Cancel();}
   string folder;
   ScreenshotPlan plan=new ScreenshotPlan();
 
@@ -23,26 +27,30 @@ namespace WhaleDesk {
    var page=new ToolPage(host,Title);
    if(confirm==null)confirm=message=>MessageBox.Show(Window.GetWindow(host),message,Title,
     MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel)==MessageBoxResult.OK;
-   var autoControls=auto==null?null:Automatic(page,auto,confirm);
+   var controls=new WrapPanel();
+   var actions=new WrapPanel();
+   var bar=new WrapPanel();
+   bool occupied=false;
+   var autoControls=auto==null?null:Automatic(page,auto,confirm,working=>{
+    if(!occupied)controls.IsEnabled=actions.IsEnabled=bar.IsEnabled=!working;
+   });
    var scope=page.Section("盤點範圍");
    NightPage.Label(scope,"盤點最多 "+ScreenshotPlan.Limit+" 張，略過根目錄下的「整理後」。勾選不會更動檔案，確認搬移後才會寫入復原紀錄。");
    location=NightPage.Label(scope,"尚未選擇資料夾","Ink");
-   var controls=new WrapPanel();
    scope.Children.Add(controls);
    var browse=NightPage.Button(controls,"選擇資料夾");
    controls.Children.Add(recursive);
    scan=NightPage.Button(controls,"開始盤點");
    scan.IsEnabled=false;
    var results=page.Section("整理計畫");
+   var conflict=NightPage.Label(results,"","Accent");
    NightPage.Label(results,"盤點與內容分類會先套用快取，本機 4B 只判讀未命中的圖片。清除分類只還原本次月份建議。勾選只決定搬移對象。");
-   var bar=new WrapPanel();
    results.Children.Add(bar);
    classify=NightPage.Button(bar,"內容分類");
    var cancel=NightPage.Button(bar,"取消分類");
    clear=NightPage.Button(bar,"清除分類");
    classify.IsEnabled=cancel.IsEnabled=clear.IsEnabled=false;
    classification=NightPage.Label(results,"","Ink");
-   var actions=new WrapPanel();
    results.Children.Add(actions);
    NightPage.Button(actions,"全選").Click+=delegate{SelectAll(true);};
    NightPage.Button(actions,"全不選").Click+=delegate{SelectAll(false);};
@@ -59,7 +67,15 @@ namespace WhaleDesk {
    list.ItemTemplate=new DataTemplate{VisualTree=check};
    Binding.AddSourceUpdatedHandler(list,(s,e)=>summary.Text=plan.Summary);
    ToolPage.List(results,list,"盤點後會在這裡列出圖片與建議。","Detail");
-   CancellationTokenSource running=null;
+   Action<string> operation=reason=>{
+    bool free=reason==null;
+    occupied=!free;
+    conflict.Text=reason;
+    conflict.Visibility=free?Visibility.Collapsed:Visibility.Visible;
+    controls.IsEnabled=actions.IsEnabled=list.IsEnabled=free;
+    if(auto!=null){autoControls.IsEnabled=free;auto.Manual(!free);}
+   };
+   conflict.Visibility=Visibility.Collapsed;
    cancel.Click+=delegate{if(running!=null){cancel.IsEnabled=false;running.Cancel();}};
    clear.Click+=delegate{
     foreach(var item in plan.Items)item.Suggest();
@@ -68,23 +84,27 @@ namespace WhaleDesk {
    classify.Click+=async delegate{
     if(running!=null||plan.Items.Count==0)return;
     running=CancellationTokenSource.CreateLinkedTokenSource(lifetime);
-    if(auto!=null){autoControls.IsEnabled=false;auto.Manual(true);}
-    controls.IsEnabled=actions.IsEnabled=list.IsEnabled=classify.IsEnabled=clear.IsEnabled=false;
+    operation("內容分類中，暫停盤點、搬移、復原與修改建議。可收合到系統匣繼續。");
+    classify.IsEnabled=clear.IsEnabled=false;
     cancel.IsEnabled=true;
     report.Text="";
     try{
      var worker=classifier??new ScreenshotClassifier(settings);
-     classification.Text=await worker.Run(plan,running.Token,s=>classification.Text=s,auto);
+     Progress="手動分類 0/"+plan.Items.Count;
+     classification.Text=await worker.Run(plan,running.Token,s=>classification.Text=s,auto,
+      (done,status)=>Progress="手動分類 "+done+"/"+plan.Items.Count+" · "+status);
     }catch(Exception){classification.Text="分類中斷，請核對建議或清除分類。";}
     finally{
      running.Dispose();running=null;
-     if(auto!=null){auto.Manual(false);autoControls.IsEnabled=true;}
+     Progress=String.Join(" · ",classification.Text.Split(new[]{" · "},StringSplitOptions.None).Take(2));
+     operation(null);
      cancel.IsEnabled=false;
-     controls.IsEnabled=actions.IsEnabled=list.IsEnabled=classify.IsEnabled=clear.IsEnabled=true;
+     classify.IsEnabled=clear.IsEnabled=true;
     }
    };
    Func<bool,Task> execute=async restore=>{
-    controls.IsEnabled=actions.IsEnabled=list.IsEnabled=bar.IsEnabled=false;
+    operation((restore?"復原":"搬移")+"中，暫停盤點、分類與其他檔案操作。");
+    bar.IsEnabled=false;
     feedback.ScrollToHome();
     try{
      var batch=restore?await Task.Run(()=>ScreenshotMove.Last(),lifetime):ScreenshotBatch.Prepare(plan);
@@ -106,7 +126,7 @@ namespace WhaleDesk {
       }
      }
     }catch(Exception ex){report.Text=(restore?"無法讀取紀錄或復原。":"無法準備搬移或寫入復原紀錄。")+ex.Message;}
-    finally{controls.IsEnabled=actions.IsEnabled=list.IsEnabled=bar.IsEnabled=true;}
+    finally{operation(null);bar.IsEnabled=true;}
    };
    move.Click+=async delegate{await execute(false);};
    undo.Click+=async delegate{await execute(true);};
@@ -120,18 +140,18 @@ namespace WhaleDesk {
    recursive.Unchecked+=delegate{Display(new ScreenshotPlan());};
    scan.Click+=async delegate{
     report.Text="";
-    controls.IsEnabled=actions.IsEnabled=false;
+    operation("盤點中，暫停重複盤點、分類、搬移與復原。");
     Display(new ScreenshotPlan());
     summary.Text="正在盤點圖片與比對重複內容…";
     bool include=recursive.IsChecked==true;
     try{Display(await Task.Run(()=>ScreenshotPlan.Scan(folder,include,lifetime,auto:auto),lifetime));}
     catch(OperationCanceledException){summary.Text="盤點已取消。";}
     catch(Exception ex){summary.Text="盤點未完成。"+ex.Message;}
-    finally{controls.IsEnabled=actions.IsEnabled=true;}
+    finally{operation(null);}
    };
   }
 
-  WrapPanel Automatic(ToolPage page,ScreenshotAuto auto,Func<string,bool> confirm){
+  WrapPanel Automatic(ToolPage page,ScreenshotAuto auto,Func<string,bool> confirm,Action<bool> activity){
    var section=page.Section("空閒自動分類");
    NightPage.Label(section,"閒置 5 分鐘後才開始，只讀取指定資料夾第一層，最多 2,000 張。只分類，不搬移。開啟時也會保存手動分類結果。");
    var bar=new WrapPanel();
@@ -140,12 +160,17 @@ namespace WhaleDesk {
    var toggle=new CheckBox{Content="空閒自動分類",VerticalAlignment=VerticalAlignment.Center};
    bar.Children.Add(toggle);
    var erase=NightPage.Button(bar,"清除快取");
+   var stop=NightPage.Button(bar,"取消自動分類");
    var status=NightPage.Label(section,"","Ink");
    var error=NightPage.Label(section,"","Ink");
    Action refresh=()=>{
-    toggle.IsChecked=auto.Enabled;
-    toggle.IsEnabled=auto.Folder!=null||auto.Enabled;
-    status.Text=auto.Status;
+    string detail;bool enabled,canEnable,canCancel,working;
+    if(!auto.TryView(out detail,out enabled,out canEnable,out canCancel,out working))return;
+    activity(working);
+    toggle.IsChecked=enabled;
+    toggle.IsEnabled=canEnable;
+    stop.IsEnabled=canCancel;
+    status.Text=detail+(working?"\n自動分類中，暫停手動盤點、分類、搬移及復原。可取消自動分類。":"");
    };
    Action<string,bool> set=(path,on)=>{
     try{auto.Configure(path,on);error.Text="";}
@@ -158,6 +183,7 @@ namespace WhaleDesk {
     }
    };
    toggle.Click+=delegate{set(auto.Folder,toggle.IsChecked==true);};
+   stop.Click+=delegate{auto.CancelAutomatic();refresh();};
    erase.Click+=delegate{
     if(!confirm("清除所有資料夾的分類快取？目前清單保留，開啟自動分類時會在空閒後重新分類。"))return;
     try{auto.Clear();error.Text="";}catch(Exception){error.Text="無法清除快取。";}
@@ -165,8 +191,9 @@ namespace WhaleDesk {
    };
    var timer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
    timer.Tick+=delegate{refresh();};
-   status.Loaded+=delegate{refresh();timer.Start();};
-   status.Unloaded+=delegate{timer.Stop();};
+   status.IsVisibleChanged+=delegate{
+    if(status.IsVisible){refresh();timer.Start();}else timer.Stop();
+   };
    refresh();
    return bar;
   }
@@ -177,7 +204,7 @@ namespace WhaleDesk {
   }
   void Display(ScreenshotPlan result){
    plan=result;
-   classification.Text="";
+   Progress=null;classification.Text="";
    classify.IsEnabled=plan.Items.Count>0;
    clear.IsEnabled=plan.Items.Any(i=>ScreenshotClassifier.IsCategory(i.Category));
    list.ItemsSource=plan.Items;

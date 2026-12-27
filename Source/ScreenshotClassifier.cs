@@ -24,13 +24,14 @@ namespace WhaleDesk {
   // Still measure resource pressure independently of the desktop session.
   sealed class ManualProbe:IDiaryProbe,IPressure {
    readonly IDiaryProbe source=SustainedProbe.For(new DiaryIdleProbe(()=>new DiaryActivity{
-    Model=LocalClient.ModelBusy||DiaryStore.ManualBusy}));
+    Model=LocalClient.ModelBusy||DiaryStore.ManualBusy}),allowMissingForeground:true);
    public string Pressure {get{return ((IPressure)source).Pressure;}}
-   internal bool Slow;
+   internal string Slow;
+   internal int Missing;
    public DiaryActivity Activity(){
     var activity=source.Activity();
     // Notification suppression alone does not indicate CPU/GPU load.
-    Slow=activity.ShellBusy||activity.Failure!=null;
+    Slow=activity.Failure??(activity.ShellBusy?"Windows 忙線或勿擾":null);
     activity.ShellBusy=false;
     if(activity.Failure!=null){
      activity.Failure=null;
@@ -100,6 +101,11 @@ namespace WhaleDesk {
     return new Prediction(null){Category=fields[0],Confidence=fields[1]};
    }
   }
+  static Task SensorDelay(string reason,int failures,Action<string> status,CancellationToken token){
+   bool delay=failures<=3;
+   status(reason+(delay?"，延後 2 秒（連續最多 3 張）":"，已達延遲上限，繼續分類")+"，下一張自動重測");
+   return Task.Delay(delay?2000:0,token);
+  }
   async Task<Prediction> One(string root,ScreenshotItem item,CancellationToken token,Action<string> status,Action checkIdle){
    if(item.Dimensions=="尺寸讀不到")return new Prediction("尺寸讀不到");
    if(!Allowed())return new Prediction("模型設定已變更");
@@ -113,15 +119,18 @@ namespace WhaleDesk {
     IdlePolicy.Evaluate(decision,state,DateTimeOffset.Now,probe,token,InputPolicy.Proactive);
     if(decision.Ready&&!LocalClient.ModelBusy){
      var manual=probe as ManualProbe;
-     if(manual!=null&&manual.Slow){
-      status("勿擾或前景資訊不足，放慢分類");
-      await Task.Delay(2000,token);
+     if(manual!=null){
+      if(manual.Slow==null)manual.Missing=0;
+      else await SensorDelay(manual.Slow,++manual.Missing,status,token);
      }
      break;
     }
-    status((decision.Ready?"聊天中":decision.Reason)+"，放慢分類");
+    if(decision.Failed){
+     await SensorDelay(decision.SensorDetail??decision.Reason,state.Failures,status,token);
+     break;
+    }
+    status((decision.Ready?"聊天中":decision.Reason)+"，2 秒後重測");
     await Task.Delay(2000,token);
-    if(decision.Failed&&!LocalClient.ModelBusy&&!DiaryStore.ManualBusy)break;
    }
    string body;
    token.ThrowIfCancellationRequested();
@@ -154,7 +163,7 @@ namespace WhaleDesk {
    }
   }
   // Only the caller's UI context changes the plan. No pending requests for later rows.
-  internal async Task<string> Run(ScreenshotPlan plan,CancellationToken token,Action<string> progress,ScreenshotAuto auto=null){
+  internal async Task<string> Run(ScreenshotPlan plan,CancellationToken token,Action<string> progress,ScreenshotAuto auto=null,Action<int,string> tray=null){
    if(!Allowed())return "拒絕分類：僅允許本機 "+LlamaServer.Alias+"（"+LlamaServer.Endpoint+"），未傳送圖片。";
    foreach(var item in plan.Items)item.Suggest();
    int done=0;
@@ -162,9 +171,10 @@ namespace WhaleDesk {
     if(token.IsCancellationRequested)break;
     if(auto!=null&&auto.Apply(item)){done++;continue;}
     string prefix=done+"/"+plan.Items.Count+" · "+item.Name+" · ";
-    progress(prefix+"檢查中");
+    Action<string> report=s=>{progress(prefix+s);if(tray!=null)tray(done,s);};
+    report("檢查中");
     int index=done;
-    IProgress<string> notice=new Progress<string>(s=>{if(index==done&&!token.IsCancellationRequested)progress(prefix+s);});
+    IProgress<string> notice=new Progress<string>(s=>{if(index==done&&!token.IsCancellationRequested)report(s);});
     var outcome=await Predict(plan.Root,item,token,notice.Report,null);
     if(token.IsCancellationRequested)break;
     if(auto!=null&&auto.Enabled&&outcome.Category!=null)await Task.Run(()=>auto.Remember(item,outcome));
