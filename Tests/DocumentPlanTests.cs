@@ -55,8 +55,10 @@ internal static class DocumentPlanTests {
    window.Show();
    Action layout=()=>{window.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));window.UpdateLayout();};
    layout();
-   var list=Find<ListBox>(host).Single();
-   var recursive=Find<CheckBox>(host).Single();
+   var list=Find<ListBox>(host).Single(l=>l.IsVisible);
+   var recursive=Find<CheckBox>(host).Single(c=>Object.Equals(c.Content,"含子資料夾"));
+   var filter=Find<CheckBox>(host).Single(c=>Object.Equals(c.Content,"只看重複項目（唯讀）"));
+   Check(!filter.IsEnabled&&filter.IsChecked==false,"duplicate view off before scan");
    Func<string,Button> button=name=>Find<Button>(host).Single(b=>Object.Equals(b.Content,name));
    Action<string> click=name=>{button(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));layout();};
    Func<string,bool> shown=value=>Find<TextBlock>(host).Any(t=>t.Text.Contains(value));
@@ -75,6 +77,10 @@ internal static class DocumentPlanTests {
    Check(button("開始盤點").IsEnabled&&list.Items.Count==0,"choosing alone does not scan");
    scan();
    Check(list.Items.Count==11&&selected(0)&&shown("略過 2 項")&&shown("未截斷"),"manual scan and visible skipped count");
+   filter.IsChecked=true;layout();
+   Check(filter.IsEnabled&&!list.IsVisible&&Find<TextBlock>(host).Any(t=>t.IsVisible&&t.Text.Contains("沒有重複檔案")),
+    "no duplicates in nonrecursive scan");
+   filter.IsChecked=false;layout();
    var box=Find<CheckBox>(list).First();
    var toggle=(System.Windows.Automation.Provider.IToggleProvider)new System.Windows.Automation.Peers.CheckBoxAutomationPeer(box);
    toggle.Toggle();layout();Check(selected(1)&&button("搬移勾選項目").IsEnabled,"check one enables move");
@@ -89,10 +95,25 @@ internal static class DocumentPlanTests {
    Check(list.Items.Count==0,"changing scope clears without scanning");
    scan();
    Check(list.Items.Count==14&&selected(0)&&shown("重複 2 組"),"recursive results");
+   filter.IsChecked=true;layout();
+   var view=Find<ListBox>(host).Single(l=>l.IsVisible);
+   var lines=view.Items.Cast<string>().ToArray();
+   var copies=list.Items.Cast<DocumentItem>().Where(i=>i.Duplicate>0).ToArray();
+   Check(lines.Length==6&&copies.All(i=>lines.Any(s=>s.Contains(i.Digest))&&
+    lines.Any(s=>s.Contains(i.Relative+"\n"+i.Bytes+" B · 修改 "+i.Modified.ToString("yyyy-MM-dd HH:mm:ss"))))&&
+    lines.Count(s=>s.StartsWith("建議保留"))==2&&lines.All(s=>!s.Contains("other.docx")),
+    "duplicate filter shows hashes, paths, sizes, times and one suggestion per group");
+   Check(!Find<CheckBox>(view).Any()&&!button("搬移勾選項目").IsVisible&&!button("復原上一批").IsVisible&&
+    selected(0)&&prompts==1,"inspection hides actions and never checks files");
+   filter.IsChecked=false;layout();
+   click("全選");filter.IsChecked=true;layout();filter.IsChecked=false;layout();
+   Check(selected(14)&&list.IsVisible&&prompts==1,"view switch preserves manual selection");
+   filter.IsChecked=true;layout();
    string demo=Directory.CreateDirectory(root+"-page").FullName;
    string original=Path.Combine(demo,"demo.md");
    File.WriteAllText(original,"demo");
    page.Choose(demo);
+   Check(!filter.IsEnabled&&filter.IsChecked==false&&view.Items.Count==0,"changing folder clears duplicate results");
    scan();
    click("全選");
    approve=true;
@@ -120,7 +141,7 @@ internal static class DocumentPlanTests {
    click("搬移歷史");
    var wait=System.Diagnostics.Stopwatch.StartNew();
    while(!button("搬移歷史").IsEnabled&&wait.ElapsedMilliseconds<5000){Thread.Sleep(10);layout();}
-   var rows=Find<ListBox>(host).Single(l=>l!=list);
+   var rows=Find<ListBox>(host).Single(l=>l!=list&&l.IsVisible);
    var history=rows.Items.Cast<MoveHistoryItem>().ToArray();
    Check(prompts==6&&history.Length==3&&history[1].Id==older.Id&&history[0].Time>=history[1].Time&&
     history[2].Detail.Contains("已復原")&&shown("已跳過")&&shown("broken.jsonl")&&before.SequenceEqual(Snapshot(logs)),
@@ -137,11 +158,33 @@ internal static class DocumentPlanTests {
     "selected old batch restored, newer untouched, list refreshed");
   }finally{window.Close();}
  }
+ static void Groups(string root){
+  Directory.CreateDirectory(root);
+  var early=new DateTime(2025,1,1);
+  foreach(string name in new[]{"z.txt","c.pdf","b.md","a.txt","d.csv"}){
+   string file=Path.Combine(root,name);
+   File.WriteAllText(file,name=="b.md"||name=="d.csv"?"":"abc");
+   File.SetLastWriteTime(file,name=="a.txt"?early.AddDays(1):early);
+  }
+  var plan=DocumentPlan.Scan(root,false,CancellationToken.None);
+  var first=plan.Groups.First();
+  Check(plan.Groups.Count==2&&first.Copies.All(i=>i.Duplicate==1)&&plan.Groups[1].Copies.All(i=>i.Duplicate==2)&&
+   plan.Items.First().Name=="a.txt","group numbers follow first ordinal path");
+  Check(first.Copies.Select(i=>i.Name).SequenceEqual(new[]{"c.pdf","z.txt","a.txt"})&&
+   first.Rows().ElementAt(1).StartsWith("建議保留 · c.pdf")&&plan.Items.All(i=>!i.Selected),
+   "oldest first with ordinal path tie break, no auto selection");
+  Check(first.Reclaimable==6&&first.Rows().First().Contains("3 份 · 預估可釋放 6 B")&&plan.Groups[1].Reclaimable==0,
+   "one retained copy, three files and zero byte group");
+  var aliases=new DocumentDuplicateGroup(new[]{new DocumentItem{Bytes=3,FileId="same"},
+   new DocumentItem{Bytes=3,FileId="same"}},1);
+  Check(aliases.Reclaimable==0,"shared file identity does not inflate estimate");
+ }
  [STAThread] static int Main(string[] args){
   try{
    string root=args[0],outside=args[1];
    Storage.Root=root+"-Data";
    SecureFiles.Home=root+"-Home";
+   Groups(root+"-groups");
    string sub=Directory.CreateDirectory(Path.Combine(root,"子目錄")).FullName;
    string locked=Path.Combine(root,"locked.txt");
    var extensions="PDF doc DOCX xls XLSX ppt PPTX txt MD csv ZIP".Split(' ');

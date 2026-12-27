@@ -12,6 +12,10 @@ namespace WhaleDesk {
  internal sealed class DocumentPage {
   internal const string Title="整理檔案";
   readonly ListBox list=new ListBox{Height=300};
+  readonly ListBox duplicates=new ListBox{Height=300};
+  readonly CheckBox onlyDuplicates=new CheckBox{Content="只看重複項目（唯讀）",IsEnabled=false};
+  readonly StackPanel inspection=new StackPanel{Visibility=Visibility.Collapsed};
+  readonly StackPanel results=new StackPanel();
   readonly TextBlock location,summary;
   readonly Button scan,move;
   string folder;
@@ -33,7 +37,28 @@ namespace WhaleDesk {
    scan=NightPage.Button(controls,"開始盤點");
    scan.IsEnabled=false;
 
-   var results=page.Section("整理計畫");
+   var section=page.Section("整理計畫");
+   summary=NightPage.Label(section,plan.Summary,"Ink");
+   section.Children.Add(onlyDuplicates);
+   section.Children.Add(inspection);
+   section.Children.Add(results);
+   NightPage.Label(inspection,"每組建議保留修改時間最早的一份，同時則依相對路徑字元順序取第一份。僅供核對，不會變更勾選。");
+   NightPage.Label(inspection,"預估以每組保留一份計算，硬連結不重複計算。實際空間依磁碟配置而異，搬移不會釋放空間。");
+   var text=new FrameworkElementFactory(typeof(TextBlock));
+   text.SetBinding(TextBlock.TextProperty,new Binding());
+   text.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);
+   duplicates.ItemTemplate=new DataTemplate{VisualTree=text};
+   ToolPage.List(inspection,duplicates,"本次盤點範圍內沒有重複檔案。");
+   onlyDuplicates.Checked+=delegate{
+    results.Visibility=Visibility.Collapsed;
+    inspection.Visibility=Visibility.Visible;
+    duplicates.ItemsSource=plan.Groups.SelectMany(g=>g.Rows()).ToArray();
+   };
+   onlyDuplicates.Unchecked+=delegate{
+    duplicates.ItemsSource=null;
+    inspection.Visibility=Visibility.Collapsed;
+    results.Visibility=Visibility.Visible;
+   };
    NightPage.Label(results,"依類型分組，保留原目錄層級。只搬移確認過的勾選項目。可從搬移歷史選擇批次復原。");
    var actions=new WrapPanel();
    results.Children.Add(actions);
@@ -46,7 +71,6 @@ namespace WhaleDesk {
    var report=new TextBlock{TextWrapping=TextWrapping.Wrap};
    var feedback=new ScrollViewer{Content=report,MaxHeight=160,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
    results.Children.Add(feedback);
-   summary=NightPage.Label(results,plan.Summary,"Ink");
    var check=new FrameworkElementFactory(typeof(CheckBox));
    check.SetBinding(ContentControl.ContentProperty,new Binding("Detail"));
    check.SetBinding(CheckBox.IsCheckedProperty,new Binding("Selected"){Mode=BindingMode.TwoWay,NotifyOnSourceUpdated=true});
@@ -56,7 +80,7 @@ namespace WhaleDesk {
    ToolPage.List(results,list,"盤點後會在這裡列出文件與建議。","Detail");
 
    Func<bool,MoveHistoryItem,Task> execute=async (restore,selected)=>{
-    controls.IsEnabled=actions.IsEnabled=list.IsEnabled=false;
+    onlyDuplicates.IsEnabled=controls.IsEnabled=actions.IsEnabled=list.IsEnabled=false;
     feedback.ScrollToHome();
     try{
      var batch=selected!=null?null:restore?await Task.Run(()=>DocumentMove.Last(),lifetime):DocumentMove.Prepare(plan);
@@ -75,7 +99,10 @@ namespace WhaleDesk {
       summary.Text="檔案位置已變更，請重新盤點。";
      }
     }catch(Exception ex){report.Text=(restore?"無法復原。":"無法搬移。")+ex.Message;}
-    finally{controls.IsEnabled=actions.IsEnabled=list.IsEnabled=true;}
+    finally{
+     onlyDuplicates.IsEnabled=plan.Root!=null;
+     controls.IsEnabled=actions.IsEnabled=list.IsEnabled=true;
+    }
    };
    move.Click+=async delegate{await execute(false,null);};
    undo.Click+=async delegate{await execute(true,null);};
@@ -105,6 +132,8 @@ namespace WhaleDesk {
    Display(new DocumentPlan());
   }
   void Display(DocumentPlan next){
+   onlyDuplicates.IsChecked=false;
+   onlyDuplicates.IsEnabled=next.Root!=null;
    plan=next;
    list.ItemsSource=plan.Items;
    RefreshSelection();
