@@ -29,6 +29,7 @@ namespace WhaleDesk {
 
  internal sealed class ScreenshotResult {
   internal int Success,Skipped,Failed;
+  internal readonly Dictionary<string,string> Issues=new Dictionary<string,string>();
   internal readonly List<string> Details=new List<string>();
   internal string Summary {
    get{return String.Format("成功 {0} 項、跳過 {1} 項、失敗 {2} 項。",Success,Skipped,Failed)+
@@ -133,11 +134,13 @@ namespace WhaleDesk {
        string reason=Transfer(batch.Root,entry,undo,journal,i);
        if(reason!=null){
         result.Skipped++;
+        result.Issues[entry.Relative]="【跳過】";
         result.Details.Add("跳過 "+entry.Relative+"　"+reason);
         continue;
        }
       }catch(Exception ex){
        result.Failed++;
+       result.Issues[entry.Relative]="【失敗】";
        result.Details.Add("失敗 "+entry.Relative+"　"+ex.Message);
        continue;
       }

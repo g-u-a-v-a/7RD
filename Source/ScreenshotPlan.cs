@@ -20,23 +20,41 @@ namespace WhaleDesk {
   public string Detail {
    get {
     string mark=Duplicate>0?"重複組 "+Duplicate+" · ":HashFailed?"比對失敗 · ":"";
-    return mark+Name+" · "+Dimensions+" · "+Bytes.ToString("N0")+" B · "+Modified.ToString("yyyy-MM-dd HH:mm:ss")+
+    string status=MoveStatus+(Failure!=null?"【未分類】":Category=="待確認"?"【待確認】":
+     ScreenshotClassifier.IsCategory(Category)?"":"【待分類】");
+    return status+mark+Name+" · "+Dimensions+" · "+Bytes.ToString("N0")+" B · "+Modified.ToString("yyyy-MM-dd HH:mm:ss")+
      "\n來源　"+Relative+"\n建議　"+Category+" → "+Target+"\n理由　"+Reason;
    }
   }
-  internal string Failure;
-  internal void Suggest(string category=null,string confidence=null,string failure=null){
+  internal string Failure,MoveStatus;
+  string confidence;
+  bool cached;
+  internal void KeepSuggestion(ScreenshotItem previous){
+   if(Digest==null||Digest!=previous.Digest||Modified!=previous.Modified||FileId!=previous.FileId)return;
+   if(previous.Failure!=null||ScreenshotClassifier.IsCategory(previous.Category))
+    Suggest(previous.Failure==null?previous.Category:null,previous.confidence,previous.Failure,previous.cached);
+  }
+  internal void MarkMove(string status){
+   MoveStatus=status;
+   NotifyDetail();
+  }
+  void NotifyDetail(){
+   var changed=PropertyChanged;
+   if(changed!=null)changed(this,new PropertyChangedEventArgs("Detail"));
+  }
+  internal void Suggest(string category=null,string confidence=null,string failure=null,bool cached=false){
    Failure=failure;
+   this.confidence=confidence;
+   this.cached=cached;
    bool unknown=Dimensions=="尺寸讀不到";
    string month=Modified.ToString("yyyy-MM",CultureInfo.InvariantCulture);
    Category=category??(unknown?"待確認":month);
    Target=category==null?Path.Combine("整理後",Category,Relative):Path.Combine("整理後",category,month,Relative);
-   Reason=category!=null?"本機 4B 判定「"+category+"」，模型信心："+confidence+"。":
+   Reason=category!=null?"本機 4B "+(cached?"快取":"即時判定")+"「"+category+"」，模型信心："+confidence+"。":
     (failure==null?"":"未分類（程式："+failure+"）。")+(unknown?"可能損壞或缺少解碼器，請先檢查。":"依修改月份分類，保留原目錄層級。");
    if(Duplicate>0)Reason+=" 同組內容相同，請核對後只保留一份。";
    if(HashFailed)Reason+=" 無法讀取完整內容，未完成重複比對。";
-   var changed=PropertyChanged;
-   if(changed!=null)changed(this,new PropertyChangedEventArgs("Detail"));
+   NotifyDetail();
   }
  }
 
@@ -65,7 +83,7 @@ namespace WhaleDesk {
 
    return root;
   }
-  internal static ScreenshotPlan Scan(string folder,bool recursive,CancellationToken token,int limit=Limit){
+  internal static ScreenshotPlan Scan(string folder,bool recursive,CancellationToken token,int limit=Limit,ScreenshotAuto auto=null){
    ChannelScope.DesktopRead();
    if(limit<1||limit>Limit)throw new ArgumentException("請指定有效上限。");
    var root=LocalRoot(folder);
@@ -100,7 +118,7 @@ namespace WhaleDesk {
    }
    plan.Items.Sort((a,b)=>StringComparer.Ordinal.Compare(a.Relative,b.Relative));
    plan.FindDuplicates(prefix,token);
-   foreach(var item in plan.Items)item.Suggest();
+   foreach(var item in plan.Items)if(auto==null||!auto.Apply(item))item.Suggest();
    return plan;
   }
 
@@ -109,7 +127,7 @@ namespace WhaleDesk {
   }
   static string ReadDimensions(string path){
    try{
-    using(var stream=File.OpenRead(path)){
+    using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete)){
      var frame=BitmapDecoder.Create(stream,BitmapCreateOptions.IgnoreColorProfile,BitmapCacheOption.OnDemand).Frames[0];
      int width=frame.PixelWidth,height=frame.PixelHeight;
      // Probe the last pixel so a readable header alone is insufficient.
@@ -124,7 +142,7 @@ namespace WhaleDesk {
     foreach(var item in size){
      token.ThrowIfCancellationRequested();
      try{
-      using(var stream=File.OpenRead(Path.Combine(prefix,item.Relative))){
+      using(var stream=new FileStream(Path.Combine(prefix,item.Relative),FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete)){
        item.FileId=SecureFiles.FileIdentity(stream);
        item.Digest=SecureFiles.HashStream(stream);
       }

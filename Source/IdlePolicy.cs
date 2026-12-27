@@ -11,7 +11,7 @@ namespace WhaleDesk {
  }
  internal class IdleDecision {
   public bool Ready,Failed;
-  public string Reason;
+  public string Reason,SensorDetail;
   public DiaryActivity Activity;
   public double? Gpu;
  }
@@ -23,16 +23,23 @@ namespace WhaleDesk {
   readonly IDiaryProbe source;
   readonly Func<CancellationToken,DiaryGpu.Engines> sample;
   public string Pressure {get;private set;}
-  internal static IDiaryProbe For(IDiaryProbe source){
+  readonly bool allowMissingForeground;
+  static uint Foreground(bool optional){
+   try{return DiaryIdleProbe.ForegroundProcess();}
+   catch(System.IO.IOException){if(!optional)throw;return 0;}
+  }
+  internal static IDiaryProbe For(IDiaryProbe source,bool allowMissingForeground=false){
    if(!(source is DiaryIdleProbe))return source;
    return new SustainedProbe(source,ct=>{
-    uint pid=DiaryIdleProbe.ForegroundProcess();
-    var e=DiaryGpu.Sample(ct,pid);
-    if(pid!=DiaryIdleProbe.ForegroundProcess())e.Foreground3D=0;
+    uint pid=Foreground(allowMissingForeground);
+    var e=DiaryGpu.Sample(ct,pid,allowMissingForeground);
+    if(pid!=Foreground(allowMissingForeground))e.Foreground3D=0;
     return e;
-   });
+   },allowMissingForeground);
   }
-  internal SustainedProbe(IDiaryProbe source,Func<CancellationToken,DiaryGpu.Engines> gpu){this.source=source;sample=gpu;}
+  internal SustainedProbe(IDiaryProbe source,Func<CancellationToken,DiaryGpu.Engines> gpu,bool allowMissingForeground=false){
+   this.source=source;sample=gpu;this.allowMissingForeground=allowMissingForeground;
+  }
   public DiaryActivity Activity(){return source.Activity();}
   static double Median(double[] values){
    foreach(double v in values)if(!(v>=0&&v<=100))throw new InvalidOperationException();
@@ -57,10 +64,10 @@ namespace WhaleDesk {
    for(int i=0;i<3;i++){
     ct.ThrowIfCancellationRequested();
     var e=sample(ct);
-    if(e.Foreground==0)throw new InvalidOperationException();
+    if(e.Foreground==0&&!allowMissingForeground)throw new InvalidOperationException();
     load[i]=e.Peak;memory[i]=e.Vram;
     if(i==0)pid=e.Foreground;
-    game[i]=pid==e.Foreground?e.Foreground3D:0;
+    game[i]=pid!=0&&pid==e.Foreground?e.Foreground3D:0;
    }
    double vram=Median(memory),render=Median(game);
    Pressure=vram>=90?"顯示記憶體壓力過高":render>=40?"視窗化遊戲或前景 3D 持續忙線":null;
@@ -102,7 +109,12 @@ namespace WhaleDesk {
     d.Failed=d.Activity.Failure!=null||(busy!=null&&busy.Contains("失敗"));
     return busy;
    }catch(OperationCanceledException){throw;}
-   catch{d.Failed=true;return stage+"偵測失敗";}
+   catch(Exception ex){
+    if(stage=="GPU")d.SensorDetail=ex.Message.StartsWith("PDH ",StringComparison.Ordinal)&&ex is System.IO.IOException
+     ? "GPU 計數器取樣失敗（"+ex.Message+"）"
+     : ex is System.Runtime.InteropServices.COMException?"GPU 顯示卡資訊讀取失敗":"GPU 使用率或顯示記憶體取樣無效";
+    d.Failed=true;return stage+"偵測失敗";
+   }
   }
   internal static int Evaluate(IdleDecision d,IdleState state,DateTimeOffset now,IDiaryProbe probe,CancellationToken ct,InputPolicy input=InputPolicy.RequireIdle){
    string busy=Probe(d,state,probe,ct,input);

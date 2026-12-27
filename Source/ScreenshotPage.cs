@@ -12,34 +12,46 @@ namespace WhaleDesk {
  internal sealed class ScreenshotPage {
   internal const string Title="整理截圖";
   readonly ListBox list=new ListBox{Height=300};
+  internal readonly ScreenshotPreview Preview=new ScreenshotPreview();
   readonly CheckBox recursive=new CheckBox{Content="含子資料夾",VerticalAlignment=VerticalAlignment.Center};
   readonly TextBlock location,summary,classification;
   readonly Button scan,classify,clear;
+  CancellationTokenSource running;
+  internal bool Running {get{return running!=null;}}
+  internal string Progress {get;private set;}
+  internal void Cancel(){if(running!=null)running.Cancel();}
   string folder;
   ScreenshotPlan plan=new ScreenshotPlan();
 
   internal ScreenshotPage(Panel host,CancellationToken lifetime,Func<string,bool> confirm=null,Settings settings=null,
-   ScreenshotClassifier classifier=null){
+   ScreenshotClassifier classifier=null,ScreenshotAuto auto=null){
    var page=new ToolPage(host,Title);
+   if(confirm==null)confirm=message=>MessageBox.Show(Window.GetWindow(host),message,Title,
+    MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel)==MessageBoxResult.OK;
+   var controls=new WrapPanel();
+   var actions=new WrapPanel();
+   var bar=new WrapPanel();
+   bool occupied=false;
+   var autoControls=auto==null?null:Automatic(page,auto,confirm,working=>{
+    if(!occupied)controls.IsEnabled=actions.IsEnabled=bar.IsEnabled=!working;
+   });
    var scope=page.Section("盤點範圍");
    NightPage.Label(scope,"盤點最多 "+ScreenshotPlan.Limit+" 張，略過根目錄下的「整理後」。勾選不會更動檔案，確認搬移後才會寫入復原紀錄。");
    location=NightPage.Label(scope,"尚未選擇資料夾","Ink");
-   var controls=new WrapPanel();
    scope.Children.Add(controls);
    var browse=NightPage.Button(controls,"選擇資料夾");
    controls.Children.Add(recursive);
    scan=NightPage.Button(controls,"開始盤點");
    scan.IsEnabled=false;
    var results=page.Section("整理計畫");
-   NightPage.Label(results,"內容分類會用本機 4B 重新判讀整份清單，依類別再按月份整理。勾選只決定搬移對象。");
-   var bar=new WrapPanel();
+   var conflict=NightPage.Label(results,"","Accent");
+   NightPage.Label(results,"盤點與內容分類會先套用快取，本機 4B 只判讀未命中的圖片。清除分類只還原本次月份建議。勾選只決定搬移對象。");
    results.Children.Add(bar);
    classify=NightPage.Button(bar,"內容分類");
    var cancel=NightPage.Button(bar,"取消分類");
    clear=NightPage.Button(bar,"清除分類");
    classify.IsEnabled=cancel.IsEnabled=clear.IsEnabled=false;
    classification=NightPage.Label(results,"","Ink");
-   var actions=new WrapPanel();
    results.Children.Add(actions);
    NightPage.Button(actions,"全選").Click+=delegate{SelectAll(true);};
    NightPage.Button(actions,"全不選").Click+=delegate{SelectAll(false);};
@@ -51,12 +63,33 @@ namespace WhaleDesk {
    results.Children.Add(feedback);
    summary=NightPage.Label(results,plan.Summary,"Ink");
    var check=new FrameworkElementFactory(typeof(CheckBox));
-   check.SetBinding(CheckBox.ContentProperty,new Binding("Detail"));
+   check.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Top);
+   check.SetValue(FrameworkElement.MarginProperty,new Thickness(0,2,6,0));
+   check.SetBinding(System.Windows.Automation.AutomationProperties.NameProperty,new Binding("Name"));
    check.SetBinding(CheckBox.IsCheckedProperty,new Binding("Selected"){Mode=BindingMode.TwoWay,NotifyOnSourceUpdated=true});
-   list.ItemTemplate=new DataTemplate{VisualTree=check};
+   var row=new FrameworkElementFactory(typeof(DockPanel));
+   row.AppendChild(check);
+   var text=new FrameworkElementFactory(typeof(TextBlock));
+   text.SetBinding(TextBlock.TextProperty,new Binding("Detail"));
+   text.SetValue(TextBlock.TextWrappingProperty,TextWrapping.Wrap);
+   row.AppendChild(text);
+   list.ItemTemplate=new DataTemplate{VisualTree=row};
+   VirtualizingStackPanel.SetVirtualizationMode(list,VirtualizationMode.Recycling);
+   ScrollViewer.SetCanContentScroll(list,true);
    Binding.AddSourceUpdatedHandler(list,(s,e)=>summary.Text=plan.Summary);
+   NightPage.Label(results,"點選列文字可在下方預覽，點圖片開啟原圖。勾選框只決定搬移對象。");
    ToolPage.List(results,list,"盤點後會在這裡列出圖片與建議。","Detail");
-   CancellationTokenSource running=null;
+   Preview.Attach(results,settings);
+   list.SelectionChanged+=delegate{Preview.Select(plan.Root,list.SelectedItem as ScreenshotItem);};
+   Action<string> operation=reason=>{
+    bool free=reason==null;
+    occupied=!free;
+    conflict.Text=reason;
+    conflict.Visibility=free?Visibility.Collapsed:Visibility.Visible;
+    controls.IsEnabled=actions.IsEnabled=list.IsEnabled=free;
+    if(auto!=null){autoControls.IsEnabled=free;auto.Manual(!free);}
+   };
+   conflict.Visibility=Visibility.Collapsed;
    cancel.Click+=delegate{if(running!=null){cancel.IsEnabled=false;running.Cancel();}};
    clear.Click+=delegate{
     foreach(var item in plan.Items)item.Suggest();
@@ -65,23 +98,27 @@ namespace WhaleDesk {
    classify.Click+=async delegate{
     if(running!=null||plan.Items.Count==0)return;
     running=CancellationTokenSource.CreateLinkedTokenSource(lifetime);
-    controls.IsEnabled=actions.IsEnabled=list.IsEnabled=classify.IsEnabled=clear.IsEnabled=false;
+    operation("內容分類中，暫停盤點、搬移、復原與修改建議。可收合到系統匣繼續。");
+    classify.IsEnabled=clear.IsEnabled=false;
     cancel.IsEnabled=true;
     report.Text="";
     try{
      var worker=classifier??new ScreenshotClassifier(settings);
-     classification.Text=await worker.Run(plan,running.Token,s=>classification.Text=s);
+     Progress="手動分類 0/"+plan.Items.Count;
+     classification.Text=await worker.Run(plan,running.Token,s=>classification.Text=s,auto,
+      (done,status)=>Progress="手動分類 "+done+"/"+plan.Items.Count+" · "+status);
     }catch(Exception){classification.Text="分類中斷，請核對建議或清除分類。";}
     finally{
      running.Dispose();running=null;
+     Progress=String.Join(" · ",classification.Text.Split(new[]{" · "},StringSplitOptions.None).Take(2));
+     operation(null);
      cancel.IsEnabled=false;
-     controls.IsEnabled=actions.IsEnabled=list.IsEnabled=classify.IsEnabled=clear.IsEnabled=true;
+     classify.IsEnabled=clear.IsEnabled=true;
     }
    };
-   if(confirm==null)confirm=message=>MessageBox.Show(Window.GetWindow(host),message,Title,
-    MessageBoxButton.OKCancel,MessageBoxImage.Warning,MessageBoxResult.Cancel)==MessageBoxResult.OK;
    Func<bool,Task> execute=async restore=>{
-    controls.IsEnabled=actions.IsEnabled=list.IsEnabled=bar.IsEnabled=false;
+    operation((restore?"復原":"搬移")+"中，暫停盤點、分類與其他檔案操作。");
+    bar.IsEnabled=false;
     feedback.ScrollToHome();
     try{
      var batch=restore?await Task.Run(()=>ScreenshotMove.Last(),lifetime):ScreenshotBatch.Prepare(plan);
@@ -94,16 +131,37 @@ namespace WhaleDesk {
      report.Text=restore?"正在復原…":"正在寫入復原紀錄並搬移…";
      var result=await Task.Run(()=>ScreenshotMove.Run(batch,restore));
      report.Text=(restore?"復原":"搬移")+"結果　"+result.Summary;
+     if(!restore)Preview.Reset();
      if(result.Success>0){
+      if(!restore)report.Text+="\n已搬移 "+result.Success+" 項至「整理後」，下方只列剩餘圖片。";
+      var previous=plan;
       Display(new ScreenshotPlan());
       if(folder!=null){
        bool include=recursive.IsChecked==true;
-       try{Display(await Task.Run(()=>ScreenshotPlan.Scan(folder,include,lifetime),lifetime));}
+       try{
+        var next=await Task.Run(()=>ScreenshotPlan.Scan(folder,include,lifetime,auto:auto),lifetime);
+        if(!restore){
+         var old=previous.Items.ToDictionary(i=>i.Relative);
+         foreach(var item in next.Items){
+          ScreenshotItem prior;
+          if(old.TryGetValue(item.Relative,out prior))item.KeepSuggestion(prior);
+         }
+        }
+        Display(next);
+       }
        catch(Exception ex){summary.Text="重新盤點未完成。"+ex.Message;}
       }
      }
+     if(!restore){
+      foreach(var item in plan.Items){
+       string status;
+       result.Issues.TryGetValue(item.Relative,out status);
+       item.MarkMove(status);
+      }
+      Preview.Select(plan.Root,list.SelectedItem as ScreenshotItem);
+     }
     }catch(Exception ex){report.Text=(restore?"無法讀取紀錄或復原。":"無法準備搬移或寫入復原紀錄。")+ex.Message;}
-    finally{controls.IsEnabled=actions.IsEnabled=list.IsEnabled=bar.IsEnabled=true;}
+    finally{operation(null);bar.IsEnabled=true;}
    };
    move.Click+=async delegate{await execute(false);};
    undo.Click+=async delegate{await execute(true);};
@@ -117,27 +175,74 @@ namespace WhaleDesk {
    recursive.Unchecked+=delegate{Display(new ScreenshotPlan());};
    scan.Click+=async delegate{
     report.Text="";
-    controls.IsEnabled=actions.IsEnabled=false;
+    operation("盤點中，暫停重複盤點、分類、搬移與復原。");
     Display(new ScreenshotPlan());
     summary.Text="正在盤點圖片與比對重複內容…";
     bool include=recursive.IsChecked==true;
-    try{Display(await Task.Run(()=>ScreenshotPlan.Scan(folder,include,lifetime),lifetime));}
+    try{Display(await Task.Run(()=>ScreenshotPlan.Scan(folder,include,lifetime,auto:auto),lifetime));}
     catch(OperationCanceledException){summary.Text="盤點已取消。";}
     catch(Exception ex){summary.Text="盤點未完成。"+ex.Message;}
-    finally{controls.IsEnabled=actions.IsEnabled=true;}
+    finally{operation(null);}
    };
   }
 
+  WrapPanel Automatic(ToolPage page,ScreenshotAuto auto,Func<string,bool> confirm,Action<bool> activity){
+   var section=page.Section("空閒自動分類");
+   NightPage.Label(section,"閒置 5 分鐘後才開始，只讀取指定資料夾第一層，最多 2,000 張。只分類，不搬移。開啟時也會保存手動分類結果。");
+   var bar=new WrapPanel();
+   section.Children.Add(bar);
+   var choose=NightPage.Button(bar,"選擇盯的資料夾");
+   var toggle=new CheckBox{Content="空閒自動分類",VerticalAlignment=VerticalAlignment.Center};
+   bar.Children.Add(toggle);
+   var erase=NightPage.Button(bar,"清除快取");
+   var stop=NightPage.Button(bar,"取消自動分類");
+   var status=NightPage.Label(section,"","Ink");
+   var error=NightPage.Label(section,"","Ink");
+   Action refresh=()=>{
+    string detail;bool enabled,canEnable,canCancel,working;
+    if(!auto.TryView(out detail,out enabled,out canEnable,out canCancel,out working))return;
+    activity(working);
+    toggle.IsChecked=enabled;
+    toggle.IsEnabled=canEnable;
+    stop.IsEnabled=canCancel;
+    status.Text=detail+(working?"\n自動分類中，暫停手動盤點、分類、搬移及復原。可取消自動分類。":"");
+   };
+   Action<string,bool> set=(path,on)=>{
+    try{auto.Configure(path,on);error.Text="";}
+    catch(Exception ex){error.Text="設定未變更。"+ex.Message;}
+    refresh();
+   };
+   choose.Click+=delegate{
+    using(var picker=new Forms.FolderBrowserDialog{Description="選擇空閒時分類的本機資料夾",ShowNewFolderButton=false}){
+     if(picker.ShowDialog()==Forms.DialogResult.OK)set(picker.SelectedPath,auto.Enabled);
+    }
+   };
+   toggle.Click+=delegate{set(auto.Folder,toggle.IsChecked==true);};
+   stop.Click+=delegate{auto.CancelAutomatic();refresh();};
+   erase.Click+=delegate{
+    if(!confirm("清除所有資料夾的分類快取？目前清單保留，開啟自動分類時會在空閒後重新分類。"))return;
+    try{auto.Clear();error.Text="";}catch(Exception){error.Text="無法清除快取。";}
+    refresh();
+   };
+   var timer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(2)};
+   timer.Tick+=delegate{refresh();};
+   status.IsVisibleChanged+=delegate{
+    if(status.IsVisible){refresh();timer.Start();}else timer.Stop();
+   };
+   refresh();
+   return bar;
+  }
   internal void Choose(string path){
    location.Text=folder=path;
    scan.IsEnabled=true;
    Display(new ScreenshotPlan());
   }
   void Display(ScreenshotPlan result){
+   if(result!=plan)Preview.Reset();
    plan=result;
-   classification.Text="";
+   Progress=null;classification.Text="";
    classify.IsEnabled=plan.Items.Count>0;
-   clear.IsEnabled=false;
+   clear.IsEnabled=plan.Items.Any(i=>ScreenshotClassifier.IsCategory(i.Category));
    list.ItemsSource=plan.Items;
    summary.Text=plan.Summary;
   }

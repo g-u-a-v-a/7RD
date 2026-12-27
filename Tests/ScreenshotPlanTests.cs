@@ -93,6 +93,93 @@ internal static class ScreenshotPlanTests {
     before.SequenceEqual(Snapshot(root))&&!Directory.Exists(Storage.Root),"cancelled preview includes count, bytes and destination without writes");
   }finally{window.Close();}
  }
+ static void TestPreview(string root){
+  Directory.CreateDirectory(root);
+  using(var pic=new System.Drawing.Bitmap(1536,768)){
+   pic.Save(Path.Combine(root,"000.png"),System.Drawing.Imaging.ImageFormat.Png);
+  }
+  using(var pic=new System.Drawing.Bitmap(12,24)){
+   for(int i=1;i<320;i++)pic.Save(Path.Combine(root,i.ToString("D3")+".png"),System.Drawing.Imaging.ImageFormat.Png);
+  }
+  File.WriteAllBytes(Path.Combine(root,"bad.png"),File.ReadAllBytes(Path.Combine(root,"000.png")).Take(40).ToArray());
+  var before=Snapshot(root);
+  var host=new DockPanel();
+  var page=new ScreenshotPage(host,CancellationToken.None,message=>true);
+  var preview=page.Preview;
+  var window=new Window{Content=host,Width=480,Height=560,ShowInTaskbar=false};
+  try{
+   window.Show();
+   Action pump=()=>{window.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));window.UpdateLayout();};
+   Action<Func<bool>> wait=ready=>{
+    var timer=System.Diagnostics.Stopwatch.StartNew();
+    while(!ready()&&timer.ElapsedMilliseconds<8000){Thread.Sleep(5);pump();}
+    if(!ready())throw new Exception("preview timeout");
+   };
+   pump();
+   var list=Find<ListBox>(host).Single();
+   Func<string,Button> button=name=>Find<Button>(host).Single(b=>Object.Equals(b.Content,name));
+   Action<string> run=name=>{
+    button(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    wait(()=>button("開始盤點").IsEnabled);
+   };
+   page.Choose(root);
+   run("開始盤點");
+   list.ScrollIntoView(list.Items[320]);pump();
+   Check(list.Items.Count==321&&preview.Decodes==0&&Find<ListBoxItem>(list).Count()<40,"321 rows, virtualized scroll and zero preview decodes");
+   list.SelectedIndex=320;pump();
+   Check(preview.Current==null&&Find<TextBlock>(host).Any(t=>t.Text.StartsWith("⚠ 無法預覽")),"truncated PNG placeholder");
+   for(int i=319;i>=0;i--)list.SelectedIndex=i;
+   wait(()=>preview.Current!=null);
+   var first=preview.Current;
+   Check(preview.Decodes==1&&first.IsFrozen&&first.PixelWidth==768&&first.PixelHeight==384&&
+    !list.Items.Cast<ScreenshotItem>().Any(i=>i.Selected),"320 selections coalesce to one reduced decode without checking");
+   Action<int> view=index=>{list.SelectedIndex=index;wait(()=>preview.Current!=null);};
+   view(1);view(0);
+   Check(preview.Current==first&&preview.Decodes==2,"memory cache hit");
+   for(int i=2;i<=ScreenshotPreview.Capacity;i++)view(i);
+   view(0);
+   Check(preview.Cached==8&&preview.Decodes==10&&preview.Current!=first,"FIFO evicts oldest after eight");
+   var a=(ScreenshotItem)list.Items[0];
+   var second=(ScreenshotItem)list.Items[1];
+   Check(a.Detail.StartsWith("【待分類】")&&((ScreenshotItem)list.Items[320]).Detail.StartsWith("【待確認】"),"month-only suggestions distinct from damaged items");
+   var launch=ScreenshotPreview.Original(root,a);
+   Check(launch.UseShellExecute&&launch.FileName==Path.Combine(root,a.Relative)&&launch.Arguments=="","default viewer receives only the image path");
+   using(var started=new ManualResetEventSlim())
+   using(var release=new ManualResetEventSlim()){
+    int ui=Thread.CurrentThread.ManagedThreadId;
+    var slow=new ScreenshotPreview((folder,item)=>{
+     if(item==a&&Thread.CurrentThread.ManagedThreadId!=ui){started.Set();release.Wait(5000);}
+     return ScreenshotPreview.Decode(folder,item);
+    });
+    slow.Attach(new StackPanel());
+    slow.Select(root,a);
+    wait(()=>started.IsSet);
+    slow.Select(root,second);
+    Check(!release.IsSet&&slow.Current==null,"UI handles new selection while background decode blocked");
+    release.Set();
+    wait(()=>slow.Current!=null);
+    Check(slow.Current.PixelWidth==12&&slow.Current.PixelHeight==24&&slow.Cached==1,"stale worker result discarded");
+   }
+   a.Suggest(failure:"逾時");pump();
+   Check(a.Detail.StartsWith("【未分類】")&&preview.Current!=null,"classification failure marked and previewable");
+   a.Suggest("聊天","高");pump();
+   Check(!a.Detail.Contains("未分類")&&preview.Current!=null,"successful retry updates label");
+   Check(before.SequenceEqual(Snapshot(root))&&!Directory.Exists(Storage.Root),"preview leaves fixtures and storage untouched");
+   a.Suggest(failure:"逾時");
+   string target=Path.Combine(root,a.Target);
+   Directory.CreateDirectory(Path.GetDirectoryName(target));
+   File.WriteAllText(target,"occupied");
+   a.Selected=second.Selected=((ScreenshotItem)list.Items[2]).Selected=true;
+   using(var held=new FileStream(Path.Combine(root,second.Relative),FileMode.Open,FileAccess.Read,FileShare.Read))
+    run("執行搬移");
+   Check(list.Items.Count==320&&preview.Current==null&&preview.Cached==0&&
+    Find<TextBlock>(host).Any(t=>t.Text.Contains("已搬移 1 項")),"move clears old preview and reports success");
+   view(0);
+   Check(((ScreenshotItem)list.Items[0]).Detail.StartsWith("【跳過】【未分類】")&&preview.Current.PixelWidth==768,"skipped and unclassified retained after rescan");
+   view(1);
+   Check(((ScreenshotItem)list.Items[1]).Detail.StartsWith("【失敗】")&&preview.Current.PixelWidth==12,"failed move still previewable");
+  }finally{window.Close();}
+ }
  static bool Refused(Action action){
   try{action();return false;}catch(IOException){return true;}catch(InvalidOperationException){return true;}
  }
@@ -232,6 +319,8 @@ internal static class ScreenshotPlanTests {
    TestPage(root,true);
    TestMoves(root);
    TestBoundaries(args[0],args[1]);
+   Storage.Root=root+"-PreviewData";
+   TestPreview(root+"-Preview");
    Console.WriteLine(count+" passed");return 0;
   }catch(Exception e){Console.Error.WriteLine(e);return 1;}
  }
