@@ -154,7 +154,7 @@ namespace WhaleDesk {
     state(token.IsCancellationRequested?"cancelled":"failed",failure,null);
    }finally{
     try{run.Incomplete=run.Incomplete||answerIncomplete||run.State=="failed"||run.State=="cancelled"||run.State=="incomplete";
-     if(answer.Length>0)conversation.Messages.Add(new Message{Role="assistant",Source=vision?"vision":null,Text=answer,Incomplete=run.Incomplete,RuntimeTaskId=run.Id});
+     if(answer.Length>0)conversation.Messages.Add(new Message("assistant"){Source=vision?"vision":null,Text=answer,Incomplete=run.Incomplete,RuntimeTaskId=run.Id});
      store.SaveConversation(conversation);store.SaveRun(run);emit("changed",null);
     }finally{Interlocked.Exchange(ref running,0);}
    }return run;
@@ -163,7 +163,7 @@ namespace WhaleDesk {
   static bool RequiresExecution(string text){var intent=QuickCommand.Parse(text);return intent!=null&&new[]{"open_app","open_file","reveal_file"}.Contains(intent.Name);}
   static bool IsOffered(object[] definitions,string name){return definitions!=null&&definitions.Any(d=>ToolName(d)==name);}
   static string ToolName(object d){var map=Storage.Json().Deserialize<Dictionary<string,object>>(Storage.Json().Serialize(d));return (string)((Dictionary<string,object>)map["function"])["name"];}
-  public static Message OutcomeMessage(ToolOutcome result,string runId){var m=new Message{Role="assistant",Source="tool",RuntimeTaskId=runId};CopyOutcome(m,result);return m;}
+  public static Message OutcomeMessage(ToolOutcome result,string runId){var m=new Message("assistant"){Source="tool",RuntimeTaskId=runId};CopyOutcome(m,result);return m;}
   static void CopyOutcome(Message message,ToolOutcome result){message.AutonomousTaskId=result.AutonomousTaskId;message.Text=result.Text;message.Help=result.Help;message.LaunchedAppId=result.LaunchedAppId;message.LaunchProcessId=result.LaunchProcessId;message.LaunchEvidence=result.LaunchEvidence;message.Files=result.Files;message.Apps=result.Apps;message.Knowledge=result.Knowledge;message.TaskId=result.TaskId;}
  }
 }

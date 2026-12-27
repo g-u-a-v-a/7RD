@@ -22,7 +22,12 @@ namespace WhaleDesk {
   public bool LocalToolsEnabled {get;set;} public List<string> SearchFolders {get;set;} public List<string> ExtraApps {get;set;}
   public Settings(){AutoStartModel=true;PetX=-1;PetY=-1;LocalToolsEnabled=true;SearchFolders=LocalTools.DefaultFolders();ExtraApps=new List<string>();}
  }
- public class Message {internal DiscordCompletion Completion;public string ImageId{get;set;}public string AutonomousTaskId{get;set;}public string RuntimeTaskId{get;set;}public LaunchEvidence LaunchEvidence{get;set;}public OperationHelp Help{get;set;}public string Id{get;set;} public Message(){Id=Guid.NewGuid().ToString("N");} public string Role{get;set;} public string Text{get;set;} public bool Incomplete{get;set;} public string Source{get;set;} public string LaunchedAppId{get;set;}public int LaunchProcessId{get;set;} public List<KnowledgeHit> Knowledge{get;set;}public string TaskId{get;set;} public List<FileHit> Files{get;set;} public List<AppEntry> Apps{get;set;} }
+ public class Message {internal DiscordCompletion Completion;public string ImageId{get;set;}public string AutonomousTaskId{get;set;}public string RuntimeTaskId{get;set;}public LaunchEvidence LaunchEvidence{get;set;}public OperationHelp Help{get;set;}public string Id{get;set;}
+  // JavaScriptSerializer uses this constructor for legacy rows without a timestamp.
+  public Message(){Id=Guid.NewGuid().ToString("N");}
+  public Message(string role):this(){Role=role;CreatedUtc=DateTime.UtcNow;}
+  public DateTime? CreatedUtc{get;set;}
+  public string Role{get;set;} public string Text{get;set;} public bool Incomplete{get;set;} public string Source{get;set;} public string LaunchedAppId{get;set;}public int LaunchProcessId{get;set;} public List<KnowledgeHit> Knowledge{get;set;}public string TaskId{get;set;} public List<FileHit> Files{get;set;} public List<AppEntry> Apps{get;set;} }
  public class Conversation {public string PendingLaunchMessageId{get;set;}public string PendingTaskId{get;set;}public ChatTaskOptions TaskOptions{get;set;}
   public string Id{get;set;} public string Title{get;set;} public DateTime Updated{get;set;} public List<Message> Messages{get;set;}
   internal bool IsMain {get{Guid id;return Guid.TryParse(Id,out id)&&id==Guid.Empty;}}

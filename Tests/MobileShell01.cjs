@@ -14,7 +14,7 @@ async function verify(origin, code, command) {
   const cache = {addAll: paths => cached.push(...paths), match: async p => p};
   vm.runInNewContext(await script('sw.js'), {
     URL, self:{location:{origin},addEventListener:(name,fn) => listeners[name]=fn},
-    caches:{open:async name => {assert.equal(name,'sunday-shell-06');return cache;},
+    caches:{open:async name => {assert.equal(name,'sunday-shell-07');return cache;},
       delete:async name => retired.push(name)}
   });
   let install;
@@ -25,13 +25,13 @@ async function verify(origin, code, command) {
   assert.equal(retired.length,0);
   listeners.activate({waitUntil:p => install=p});
   await install;
-  assert.deepEqual(retired,['sunday-shell-05']);
+  assert.deepEqual(retired,['sunday-shell-06']);
   for (const route of cached) {
     let response;
     listeners.fetch({request:new Request(origin+route),respondWith:p => response=p});
     assert.equal(await response,route);
   }
-  console.log('PASS new worker retires only 05 at activation and serves cached assets offline');
+  console.log('PASS new worker retires only 06 at activation and serves cached assets offline');
   for (const route of ['/api/candidates','/api/candidate','/api/status','/api/tasks','/api/task','/api/history','/api/rooms','/api/messages','/api/pair','/?code=0','/other']) {
     listeners.fetch({request:new Request(origin+route),respondWith:() => assert.fail('unexpected interception')});
   }
@@ -148,6 +148,9 @@ async function verify(origin, code, command) {
   assert.equal(env.stamp(new Date(2026,11,27,23,58),today),'2026/12/27 23:58');
   const codeBlock=env.bubble({kind:'text',role:'assistant',text:'前\n```<img src=x>\n  x```後'});
   assert.equal(codeBlock.children[2].textContent,'<img src=x>\n  x');
+  assert.match(codeBlock.children[0].textContent,/時間未知/);
+  const past=env.bubble({role:'tool',kind:'tool',created:new Date(2020,0,2,3,4).toISOString()});
+  assert.equal(past.children[0].children[0].textContent,'2020/01/02 03:04');
   console.log('PASS local time, previous day and literal fenced code');
   Object.assign(env.window.visualViewport,{height:280,offsetTop:17});
   listeners.visualresize();
@@ -359,8 +362,14 @@ async function verify(origin, code, command) {
   assert.equal(keys[0],keys[1]);
   assert.equal(messages()[0].textContent,'查看任務卡');
   assert.deepEqual(messages().slice(1),['你好 "Sunday"','合成回覆 · 副室 · 你好 "Sunday"']);
-  assert.match(nodes.history.children[1].children[0].children[0].textContent,/提出 \d\d:\d\d/);
-  assert.match(nodes.history.children[2].children[0].children[0].textContent,/確認 \d\d:\d\d/);
+  assert.match(nodes.history.children[0].children[0].textContent,/時間未知/);
+  for (const row of nodes.history.children.slice(1)) {
+    const time=row.children[0].children[0];
+    assert.ok(time.dateTime.endsWith('Z'));
+    assert.equal(time.textContent,env.stamp(new Date(time.dateTime)));
+  }
+  assert.doesNotMatch(nodes.synced.textContent,/無原始時間/);
+  console.log('PASS per-message history times alongside unknown legacy card');
   assert.equal(nodes.delivery.textContent,'');
   assert.equal(nodes.message.value,'');
   console.log('PASS retry reuses key and renders one turn');
