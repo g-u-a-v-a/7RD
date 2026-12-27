@@ -69,7 +69,7 @@ internal static class DocumentPlanTests {
    Action scan=()=>execute("開始盤點");
    Check(!button("開始盤點").IsEnabled&&recursive.IsChecked==false&&list.Items.Count==0,"idle without recursion");
    Check(Find<Button>(host).Where(b=>b.Content is string).Select(b=>b.Content).SequenceEqual(
-    new object[]{"選擇資料夾","開始盤點","全選","全不選","搬移勾選項目","復原上一批"}),"manual plan, move and undo controls");
+    new object[]{"選擇資料夾","開始盤點","全選","全不選","搬移勾選項目","復原上一批","搬移歷史"}),"manual plan, move and undo controls");
    Check(!button("搬移勾選項目").IsEnabled,"move disabled before scan");
    page.Choose(root);layout();
    Check(button("開始盤點").IsEnabled&&list.Items.Count==0,"choosing alone does not scan");
@@ -108,6 +108,33 @@ internal static class DocumentPlanTests {
    Check(prompts==4&&shown("復原結果")&&File.ReadAllText(original)=="demo"&&DocumentMove.Last()==null,"approved undo restores document");
    execute("復原上一批");
    Check(prompts==4&&shown("沒有可復原的批次"),"no replay prompt");
+   scan();click("全選");execute("搬移勾選項目");
+   var older=DocumentMove.Last();
+   Thread.Sleep(16);
+   string newer=Path.Combine(demo,"new.txt");
+   File.WriteAllText(newer,"new");
+   scan();click("全選");execute("搬移勾選項目");
+   var logs=Path.Combine(Storage.Root,"DocumentMoves");
+   File.WriteAllText(Path.Combine(logs,"broken.jsonl"),"{broken");
+   var before=Snapshot(logs).ToArray();
+   click("搬移歷史");
+   var wait=System.Diagnostics.Stopwatch.StartNew();
+   while(!button("搬移歷史").IsEnabled&&wait.ElapsedMilliseconds<5000){Thread.Sleep(10);layout();}
+   var rows=Find<ListBox>(host).Single(l=>l!=list);
+   var history=rows.Items.Cast<MoveHistoryItem>().ToArray();
+   Check(prompts==6&&history.Length==3&&history[1].Id==older.Id&&history[0].Time>=history[1].Time&&
+    history[2].Detail.Contains("已復原")&&shown("已跳過")&&shown("broken.jsonl")&&before.SequenceEqual(Snapshot(logs)),
+    "manual history sorted newest first, damaged log reported, read-only listing");
+   rows.SelectedIndex=2;layout();
+   Check(!button("復原所選批次").IsEnabled,"completed row disabled");
+   rows.SelectedIndex=1;layout();approve=false;
+   execute("復原所選批次");
+   Check(prompts==7&&prompt.Contains(history[1].Detail)&&prompt.Contains(demo)&&!File.Exists(original)&&
+    before.SequenceEqual(Snapshot(logs)),"cancel selected old batch without writing");
+   approve=true;execute("復原所選批次");
+   Check(prompts==8&&File.ReadAllText(original)=="demo"&&!File.Exists(newer)&&shown("成功 demo.md")&&
+    ((MoveHistoryItem)rows.Items[1]).Remaining==0&&!button("復原所選批次").IsEnabled,
+    "selected old batch restored, newer untouched, list refreshed");
   }finally{window.Close();}
  }
  [STAThread] static int Main(string[] args){

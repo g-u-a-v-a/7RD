@@ -65,6 +65,18 @@ internal static class ScreenshotPlanTests {
     Check(list.Items.Count==4&&selected(0)&&ScreenshotMove.Last()==null,"approved undo refreshes unchecked list");
     run("復原上一批");
     Check(Find<TextBlock>(host).Any(t=>t.Text.Contains("沒有可復原")),"empty undo feedback");
+    click("全選");run("執行搬移");
+    click("搬移歷史");
+    var timerHistory=System.Diagnostics.Stopwatch.StartNew();
+    while(!button("搬移歷史").IsEnabled&&timerHistory.ElapsedMilliseconds<5000){Thread.Sleep(10);layout();}
+    var rows=Find<ListBox>(host).Single(l=>l!=list);
+    rows.SelectedIndex=0;layout();
+    approve=false;run("復原所選批次");
+    Check(prompt.Contains("整理截圖")&&prompt.Contains(root)&&ScreenshotMove.Last().Remaining.Count==4,
+     "screenshot selected confirmation cancels without restore");
+    approve=true;run("復原所選批次");
+    Check(list.Items.Count==4&&selected(0)&&((MoveHistoryItem)rows.Items[0]).Remaining==0&&
+     Find<TextBlock>(host).Any(t=>t.Text.Contains("成功 a.BMP")),"selected screenshot restore refreshes rows and lists successes");
     return;
    }
    Check(button("開始盤點").IsEnabled&&list.Items.Count==0,"choosing alone does not scan");
@@ -230,6 +242,16 @@ internal static class ScreenshotPlanTests {
   Check(File.ReadAllText(target(0))=="occupied"&&File.Exists(source(0))&&File.Exists(source(3)),"existing destination and blocked source untouched");
   last=ScreenshotMove.Last();
   Check(last.Remaining.Count==8,"partial batch includes successes only");
+  var row=ScreenshotMove.History().Items.First();
+  Check(row.Tool=="整理截圖"&&row.Success==8&&row.Skipped==3&&row.Failed==1&&row.Unknown==0,
+   "screenshot history records skipped and failed once per forward item");
+  Storage.Root=data+"-legacy";
+  var legacy=Directory.CreateDirectory(Path.Combine(Storage.Root,"ScreenshotMoves")).FullName;
+  var records=File.ReadAllLines(Path.Combine(data,"ScreenshotMoves",last.Id+".jsonl"));
+  File.WriteAllLines(Path.Combine(legacy,last.Id+".jsonl"),records.Where(line=>!line.Contains("\"Issue\"")));
+  var old=ScreenshotMove.History().Items.Single();
+  Check(old.Success==8&&old.Unknown==4&&old.Detail.Contains("未記錄"),"legacy screenshot outcomes stay unknown");
+  Storage.Root=data;
   File.WriteAllText(source(4),"new");
   File.Move(target(5),target(5)+".away");
   File.AppendAllText(target(6),"changed");

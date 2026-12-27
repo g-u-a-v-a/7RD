@@ -3,7 +3,9 @@ using System.Linq;
 
 namespace WhaleDesk {
  internal static class DocumentMove {
-  static readonly MoveJournal journal=new MoveJournal("DocumentMoves",DocumentPlan.ValidTarget,recordIssues:true);
+  static readonly MoveJournal journal=new MoveJournal("DocumentMoves",DocumentPlan.ValidTarget,"整理檔案",reportSuccess:true);
+  internal static MoveHistory History(){return journal.History();}
+  internal static ScreenshotResult Restore(MoveHistoryItem selected){return journal.Restore(selected);}
   internal static ScreenshotBatch Prepare(DocumentPlan plan){
    var entries=plan.Items.Where(i=>i.Selected).Select(i=>new ScreenshotEntry{
     Relative=i.Relative,Target=i.Target,Bytes=i.Bytes,UtcTicks=i.Modified.ToUniversalTime().Ticks,

@@ -57,6 +57,7 @@ namespace WhaleDesk {
    NightPage.Button(actions,"全不選").Click+=delegate{SelectAll(false);};
    var move=NightPage.Button(actions,"執行搬移");
    var undo=NightPage.Button(actions,"復原上一批");
+   var history=new MoveHistoryPanel(results,actions,ScreenshotMove.History,lifetime);
    var report=new TextBlock{TextWrapping=TextWrapping.Wrap};
    report.SetResourceReference(TextBlock.ForegroundProperty,"Ink");
    var feedback=new ScrollViewer{Content=report,MaxHeight=160,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
@@ -116,20 +117,21 @@ namespace WhaleDesk {
      classify.IsEnabled=clear.IsEnabled=true;
     }
    };
-   Func<bool,Task> execute=async restore=>{
+   Func<bool,MoveHistoryItem,Task> execute=async (restore,selected)=>{
     operation((restore?"復原":"搬移")+"中，暫停盤點、分類與其他檔案操作。");
     bar.IsEnabled=false;
     feedback.ScrollToHome();
     try{
-     var batch=restore?await Task.Run(()=>ScreenshotMove.Last(),lifetime):ScreenshotBatch.Prepare(plan);
-     if(batch==null){report.Text="沒有可復原的批次。";return;}
-     string message=restore?
+     var batch=selected!=null?null:restore?await Task.Run(()=>ScreenshotMove.Last(),lifetime):ScreenshotBatch.Prepare(plan);
+     if(selected==null&&batch==null){report.Text="沒有可復原的批次。";return;}
+     string message=selected!=null?selected.Prompt:restore?
       "復原上一批剩餘 "+batch.Remaining.Count+" 項？\n搬回原始位置："+batch.Root+" 及其子資料夾":
       "搬移勾選的 "+batch.Entries.Length+" 項（"+batch.Entries.Sum(i=>i.Bytes).ToString("N0")+" B）？\n目的地："+Path.Combine(batch.Root,"整理後")+
-      "\n僅能復原最近一次有搬移成功的批次。";
+      "\n可從搬移歷史選擇批次復原。";
      if(lifetime.IsCancellationRequested||!confirm(message+"\n同名或已變更的檔案會跳過。"))return;
      report.Text=restore?"正在復原…":"正在寫入復原紀錄並搬移…";
-     var result=await Task.Run(()=>ScreenshotMove.Run(batch,restore));
+     var result=await Task.Run(()=>selected==null?ScreenshotMove.Run(batch,restore):ScreenshotMove.Restore(selected));
+     await history.Refresh();
      report.Text=(restore?"復原":"搬移")+"結果　"+result.Summary;
      if(!restore)Preview.Reset();
      if(result.Success>0){
@@ -163,8 +165,9 @@ namespace WhaleDesk {
     }catch(Exception ex){report.Text=(restore?"無法讀取紀錄或復原。":"無法準備搬移或寫入復原紀錄。")+ex.Message;}
     finally{operation(null);bar.IsEnabled=true;}
    };
-   move.Click+=async delegate{await execute(false);};
-   undo.Click+=async delegate{await execute(true);};
+   move.Click+=async delegate{await execute(false,null);};
+   undo.Click+=async delegate{await execute(true,null);};
+   history.Execute=item=>execute(true,item);
 
    browse.Click+=delegate{
     using(var picker=new Forms.FolderBrowserDialog{Description="選擇要唯讀盤點的本機資料夾",ShowNewFolderButton=false}){

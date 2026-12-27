@@ -16,8 +16,7 @@ namespace WhaleDesk {
   public string Id,Root;
   public ScreenshotEntry[] Entries;
   internal readonly HashSet<int> Remaining=new HashSet<int>();
-  internal long Length;
-  internal string PendingOutcome;
+  internal MoveHistoryItem History;
   internal static ScreenshotBatch Prepare(ScreenshotPlan plan){
    var entries=plan.Items.Where(i=>i.Selected).Select(i=>new ScreenshotEntry{
     Relative=i.Relative,Target=i.Target,Bytes=i.Bytes,UtcTicks=i.Modified.ToUniversalTime().Ticks,Digest=i.Digest,FileId=i.FileId
@@ -38,7 +37,9 @@ namespace WhaleDesk {
  }
 
  internal static class ScreenshotMove {
-  static readonly MoveJournal journal=new MoveJournal("ScreenshotMoves",ValidTarget);
+  static readonly MoveJournal journal=new MoveJournal("ScreenshotMoves",ValidTarget,"整理截圖");
+  internal static MoveHistory History(){return journal.History();}
+  internal static ScreenshotResult Restore(MoveHistoryItem selected){return journal.Restore(selected);}
   internal static ScreenshotBatch Last(){return journal.Last();}
   internal static ScreenshotResult Run(ScreenshotBatch request,bool undo){return journal.Run(request,undo);}
   static bool ValidTarget(string relative,string target){
@@ -53,21 +54,47 @@ namespace WhaleDesk {
   }
  }
 
+ internal sealed class MoveHistory {
+  internal readonly List<MoveHistoryItem> Items=new List<MoveHistoryItem>();
+  internal readonly List<string> Errors=new List<string>();
+ }
+
+ internal sealed class MoveHistoryItem {
+  internal string Id,Root,Tool,Hash,PendingOutcome;
+  internal string Prompt {
+   get{return "復原所選批次剩餘 "+Remaining+" 項？\n"+Detail+"\n搬回原始位置，保留空資料夾。";}
+  }
+  internal DateTime Time;
+  internal int Success,Skipped,Failed,Unknown,Remaining;
+  public string Detail {
+   get{
+    string state=Success==0?"無成功搬移":Remaining==0?"已復原":Remaining==Success?"未復原":"部分復原";
+    return Time.ToString("yyyy-MM-dd HH:mm:ss")+" · "+Tool+" · "+state+" · 待復原 "+Remaining+
+     "\n搬移成功 "+Success+" · 跳過 "+Skipped+" · 失敗 "+Failed+(Unknown>0?" · 結果未記錄 "+Unknown:"")+
+     "\n"+Root+" · "+Id.Substring(Id.Length-8);
+   }
+  }
+ }
+
  // Keep the existing screenshot DTOs and on-disk schema. Each tool owns its
  // own journal directory, target policy and latest successful batch.
  internal sealed class MoveJournal {
   readonly string directory;
   readonly Func<string,string,bool> validTarget;
-  readonly bool recordIssues;
-  internal MoveJournal(string directory,Func<string,string,bool> validTarget,bool recordIssues=false){
-   this.directory=directory;this.validTarget=validTarget;this.recordIssues=recordIssues;
+  readonly string tool;
+  readonly bool reportSuccess;
+  internal MoveJournal(string directory,Func<string,string,bool> validTarget,string tool,bool reportSuccess=false){
+   this.directory=directory;this.validTarget=validTarget;this.tool=tool;this.reportSuccess=reportSuccess;
   }
-  class Attempt {
+  sealed class Attempt {
    public int Index;
    public bool Undo;
    public string FileId;
   }
-  sealed class Record:Attempt {
+  sealed class Record {
+   public int? Index {get;set;}
+   public bool? Undo {get;set;}
+   public string FileId {get;set;}
    public string Issue {get;set;}
   }
   static readonly object gate=new object();
@@ -83,72 +110,149 @@ namespace WhaleDesk {
    file.Write(bytes,0,bytes.Length);
    file.Flush(true);
   }
-  static bool Arrived(ScreenshotBatch batch,Attempt attempt){
+  static bool Arrived(ScreenshotBatch batch,ScreenshotEntry item,bool undo){
    ScreenshotPlan.LocalRoot(batch.Root);
-   var item=batch.Entries[attempt.Index];
-   string path=SecureFiles.Inside(batch.Root,attempt.Undo?item.Relative:item.Target);
+   string path=SecureFiles.Inside(batch.Root,undo?item.Relative:item.Target);
    if(!File.Exists(path))return false;
-   using(var stream=File.OpenRead(path))return SecureFiles.FileIdentity(stream)==attempt.FileId;
+   using(var stream=File.OpenRead(path))return SecureFiles.FileIdentity(stream)==item.FileId;
+  }
+  const string Stamp="yyyyMMddTHHmmssfffffffZ";
+  IEnumerable<string> Paths(){
+   string folder=Folder;
+   if(!Directory.Exists(folder))return Enumerable.Empty<string>();
+   return Directory.GetFiles(folder,"*.jsonl").OrderByDescending(p=>p,StringComparer.Ordinal);
+  }
+  static void Require(bool valid){
+   if(!valid)throw new InvalidDataException("搬移紀錄格式或項次不符。");
+  }
+  ScreenshotBatch Read(string path){
+   SecureFiles.SingleLink(path);
+   using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
+    Require(file.Length>0&&file.Length<=64*1024*1024);
+    string hash=SecureFiles.HashStream(file);
+    file.Position=0;
+    using(var reader=new StreamReader(file,new UTF8Encoding(false,true))){
+     var json=Storage.Json();
+     var batch=json.Deserialize<ScreenshotBatch>(reader.ReadLine());
+     Require(batch!=null&&batch.Id==Path.GetFileNameWithoutExtension(path)&&
+      batch.Entries!=null&&batch.Entries.Length>0&&batch.Entries.All(e=>e!=null&&
+      !String.IsNullOrWhiteSpace(e.Relative)&&!String.IsNullOrWhiteSpace(e.Target))&&
+      !String.IsNullOrEmpty(batch.Root)&&batch.Root.Length>=3&&batch.Root[1]==':'&&batch.Root[2]=='\\'&&
+      Path.GetFullPath(batch.Root)==batch.Root);
+     var stamp=batch.Id.Split('-');
+     Guid guid;
+     Require(stamp.Length==2&&Guid.TryParseExact(stamp[1],"N",out guid));
+     var row=batch.History=new MoveHistoryItem{Id=batch.Id,Root=batch.Root,Tool=tool,Hash=hash,
+      Time=DateTime.ParseExact(stamp[0],Stamp,System.Globalization.CultureInfo.InvariantCulture,
+       System.Globalization.DateTimeStyles.AssumeUniversal).ToLocalTime()};
+     var recorded=new HashSet<int>();
+     var attempted=new HashSet<int>();
+     bool restoring=false;
+     string line;
+     while((line=reader.ReadLine())!=null){
+      if(line.Length==0)continue;
+      var record=json.Deserialize<Record>(line);
+      Require(record!=null&&record.Index.HasValue&&record.Undo.HasValue);
+      int index=record.Index.Value;
+      bool undo=record.Undo.Value;
+      Require(index>=0&&index<batch.Entries.Length);
+      if(undo){
+       restoring=true;
+       Require(batch.Remaining.Contains(index));
+      }else Require(!restoring&&!recorded.Contains(index));
+      if(record.Issue!=null){
+       Require((record.Issue=="skipped"||record.Issue=="failed")&&record.FileId==null);
+       if(!undo){
+        recorded.Add(index);
+        if(record.Issue=="skipped")row.Skipped++;else row.Failed++;
+       }
+       continue;
+      }
+      var entry=batch.Entries[index];
+      Require((undo||attempted.Add(index))&&record.FileId!=null&&record.FileId.Length==24&&
+       record.FileId==entry.FileId&&entry.Digest!=null&&entry.Digest.Length==64&&validTarget(entry.Relative,entry.Target));
+      string outcome=reader.ReadLine();
+      if(outcome==null){
+       // Reconcile an interrupted final rename in memory. Only a confirmed undo appends the receipt.
+       outcome=row.PendingOutcome=Arrived(batch,entry,undo)?"1":"0";
+      }
+      Require(outcome=="0"||outcome=="1");
+      if(outcome=="0")continue;
+      if(undo)batch.Remaining.Remove(index);
+      else{
+       recorded.Add(index);
+       batch.Remaining.Add(index);
+       row.Success++;
+      }
+     }
+     row.Unknown=batch.Entries.Length-recorded.Count;
+     row.Remaining=batch.Remaining.Count;
+     return batch;
+    }
+   }
+  }
+  internal MoveHistory History(){
+   ChannelScope.DesktopRead();
+   lock(gate){
+    var history=new MoveHistory();
+    foreach(string path in Paths()){
+     try{history.Items.Add(Read(path).History);}
+     catch(Exception){history.Errors.Add("已跳過損壞或無法讀取的紀錄："+Path.GetFileName(path));}
+    }
+    return history;
+   }
   }
   internal ScreenshotBatch Last(){
    ChannelScope.DesktopRead();
    lock(gate){
-    if(!Directory.Exists(Folder))return null;
-    foreach(var path in Directory.GetFiles(Folder,"*.jsonl").OrderByDescending(p=>p,StringComparer.Ordinal)){
-     SecureFiles.NoLinks(path);
-     var lines=File.ReadAllLines(path).Where(s=>s.Length!=0).ToArray();
-     if(lines.Length<2)continue;
-     var batch=Storage.Json().Deserialize<ScreenshotBatch>(lines[0]);
-     if(batch.Id!=Path.GetFileNameWithoutExtension(path))throw new InvalidDataException("復原紀錄識別不符。");
-     bool moved=false;
-     for(int i=1;i<lines.Length;i++){
-      if(!lines[i].EndsWith("}"))continue; // Interrupted intent, before rename.
-      var attempt=Storage.Json().Deserialize<Record>(lines[i]);
-      if(recordIssues&&attempt.Issue!=null)continue;
-      if(attempt.Index<0||attempt.Index>=batch.Entries.Length)throw new InvalidDataException("復原紀錄項次錯誤。");
-      bool ok;
-      if(i+1<lines.Length&&(lines[i+1]=="1"||lines[i+1]=="0"))ok=lines[++i]=="1";
-      else{
-       ok=Arrived(batch,attempt);
-       batch.PendingOutcome=ok?"1":"0";
-      }
-      if(!ok)continue;
-      if(attempt.Undo)batch.Remaining.Remove(attempt.Index);
-      else{batch.Remaining.Add(attempt.Index);moved=true;}
-     }
-     if(!moved)continue;
-     batch.Length=new FileInfo(path).Length;
-     return batch.Remaining.Count==0?null:batch;
+    foreach(string path in Paths()){
+     ScreenshotBatch batch;
+     try{batch=Read(path);}
+     catch(Exception){throw new InvalidDataException("無法判定上一批，請從搬移歷史選取。已跳過："+Path.GetFileName(path));}
+     if(batch.History.Success>0)return batch.Remaining.Count==0?null:batch;
     }
     return null;
    }
   }
+  internal ScreenshotResult Restore(MoveHistoryItem selected){
+   if(selected==null||selected.Tool!=tool||selected.Remaining<=0)
+    throw new InvalidOperationException("請選擇尚有待復原項目的批次。");
+   return RunCore(null,true,selected);
+  }
   internal ScreenshotResult Run(ScreenshotBatch request,bool undo){
+   return RunCore(request,undo,null);
+  }
+  ScreenshotResult RunCore(ScreenshotBatch request,bool undo,MoveHistoryItem selected){
    ChannelScope.DesktopWrite();
    lock(gate){
     string action=undo?"restore":"write";
     SafetyPolicy.Demand(action,ActionOrigin.UserInterface);
     var batch=request;
-    if(undo){
+    if(selected!=null){
+     batch=Read(SecureFiles.Inside(Folder,selected.Id+".jsonl"));
+     if(batch.History.Hash!=selected.Hash||batch.Remaining.Count==0||batch.History.PendingOutcome!=selected.PendingOutcome)
+      throw new InvalidOperationException("所選批次已變更或已復原，請重新載入搬移歷史。");
+    }else if(undo){
      batch=Last();
-     if(batch==null||batch.Length!=request.Length||Storage.Json().Serialize(batch)!=Storage.Json().Serialize(request)||
+     if(batch==null||request==null||request.History==null||batch.History.Hash!=request.History.Hash||Storage.Json().Serialize(batch)!=Storage.Json().Serialize(request)||
         !batch.Remaining.SetEquals(request.Remaining))
       throw new InvalidOperationException("上一批已變更或已復原，請重新確認。");
     }else{
      if(batch.Entries.Length==0||batch.Id!=null)throw new InvalidOperationException("請重新盤點並勾選項目。");
-     batch.Id=DateTime.UtcNow.ToString("yyyyMMddTHHmmssfffffffZ",System.Globalization.CultureInfo.InvariantCulture)+"-"+Guid.NewGuid().ToString("N");
+     batch.Id=DateTime.UtcNow.ToString(Stamp,System.Globalization.CultureInfo.InvariantCulture)+"-"+Guid.NewGuid().ToString("N");
     }
     ScreenshotPlan.LocalRoot(batch.Root);
     string folder=Folder;
     if((folder+"\\").StartsWith(batch.Root+"\\",StringComparison.OrdinalIgnoreCase))
      throw new IOException("盤點範圍包含復原紀錄目錄，請選擇較小的範圍。");
-    Directory.CreateDirectory(folder);
+    if(!undo)Directory.CreateDirectory(folder);
     string path=SecureFiles.Inside(folder,batch.Id+".jsonl");
-    using(var file=new FileStream(path,undo?FileMode.Open:FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+    if(undo)SecureFiles.SingleLink(path);
+    using(var file=new FileStream(path,undo?FileMode.Open:FileMode.CreateNew,undo?FileAccess.ReadWrite:FileAccess.Write,FileShare.None)){
      if(undo){
-      if(file.Length!=batch.Length)throw new IOException("復原紀錄已變更。");
+      if(SecureFiles.HashStream(file)!=batch.History.Hash)throw new IOException("復原紀錄已變更。");
       file.Seek(0,SeekOrigin.End);
-      if(batch.PendingOutcome!=null)Append(file,batch.PendingOutcome);
+      if(batch.History.PendingOutcome!=null)Append(file,batch.History.PendingOutcome);
      }else Append(file,Storage.Json().Serialize(batch));
 
      var result=new ScreenshotResult();
@@ -164,18 +268,18 @@ namespace WhaleDesk {
         result.Skipped++;
         result.Issues[entry.Relative]="【跳過】";
         result.Details.Add("跳過 "+entry.Relative+"　"+reason);
-        if(recordIssues)journal.Issue(i,undo,"skipped",reason);
+        journal.Issue(i,undo,"skipped",reason);
         continue;
        }
       }catch(Exception ex){
        result.Failed++;
        result.Issues[entry.Relative]="【失敗】";
        result.Details.Add("失敗 "+entry.Relative+"　"+ex.Message);
-       if(recordIssues)journal.Issue(i,undo,"failed",ex.Message);
+       journal.Issue(i,undo,"failed",ex.Message);
        continue;
       }
       result.Success++;
-      if(recordIssues)result.Details.Add("成功 "+entry.Relative);
+      if(reportSuccess||selected!=null)result.Details.Add("成功 "+entry.Relative);
      }
      return result;
     }
