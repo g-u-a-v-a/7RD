@@ -117,6 +117,12 @@ namespace WhaleDesk {
    RequireOnline();
    return Task.FromResult(new MobileView(sessions,false).List());
   }
+  public Task<object> Manage(string action,string room,string name,CancellationToken stop){
+   stop.ThrowIfCancellationRequested();
+   RequireOnline();
+   if(busy&&action!=null)throw new MobileError(409,"busy");
+   return Task.FromResult(new MobileView(sessions,false).Manage(action,room,name));
+  }
   public Task<object> History(string room,string cursor){
    RequireOnline();
    return Task.FromResult(new MobileView(sessions,false).History(room,cursor));
@@ -384,6 +390,60 @@ namespace WhaleDesk {
    data=await Request(list,200);
    Check(data.Contains("\"limited\":true")&&((System.Collections.ArrayList)json.Deserialize<Dictionary<string,object>>(data)["tasks"]).Count==MobileView.TaskLimit,"task cap");
   }
+  async Task CheckManagement(){
+   const string path="/api/manage";
+   Func<string> key=()=>Guid.NewGuid().ToString("N");
+   Func<string,string,string,string> edit=(action,room,name)=>json.Serialize(new{action,room,name});
+   string create=edit("create","",""),k=key();
+   int before=sessions.Chats.Count;
+   await Request(path,403,create,k,true);
+   await Request(path,400,create);
+   await Request(path,400,edit("delete",hidden.Id,""),key());
+   await Request(path,400,create.Replace("{","{\"action\":\"create\","),key());
+   Check(sessions.Chats.Count==before,"management origin, key, duplicate fields and no delete");
+   foreach(var verb in new[]{"rename","archive","restore","delete"})
+    await Request(path,400,edit(verb,main.Id,verb=="rename"?"新名稱":""),key());
+   Check(!sessions.Archived(main)&&sessions.Name(main)=="主聊天室","main protected");
+   offline=true;
+   await Request(path,503,create,key());
+   offline=false;
+   busy=true;
+   await Request(path,409,create,key());
+   busy=false;
+   Check(sessions.Chats.Count==before,"no creation during outage or busy");
+   var results=await Task.WhenAll(Request(path,200,create,k),Request(path,200,create,k));
+   string id=json.Deserialize<Dictionary<string,string>>(results[0])["id"];
+   var c=sessions.Chats.Single(x=>x.Id==id);
+   await Request(path,409,edit("archive",id,""),k);
+   Check(results[0]==results[1]&&sessions.Chats.Count==before+1&&!c.IsMain&&c.Messages.Count==0&&
+    Storage.LoadChats().Any(x=>x.Id==id),"create persisted once and conflict blocked");
+   await Request(path,200,edit("rename",id,new string('字',128)),key());
+   foreach(string invalid in new[]{""," 　",new string('字',128)+" "})
+    await Request(path,400,edit("rename",id,invalid),key());
+   Check(sessions.Name(c).Length==128,"desktop whitespace and raw length");
+   await Request(path,200,edit("rename",id," 合成副室 "),key());
+   Check(sessions.Name(c)==sessions.Name(side)&&(await Request("/api/rooms",200)).Contains("合成副室 · "+id.Substring(0,8)),"duplicate trimmed names distinguished");
+   using(File.Open(Path.Combine(Storage.Root,"DesktopSessions.json"),FileMode.Open,FileAccess.Read,FileShare.None)){
+    await Request(path,503,edit("rename",id,"寫入失敗"),key());
+    await Request(path,503,edit("archive",id,""),key());
+   }
+   Check(!sessions.Archived(c)&&sessions.Name(c)==sessions.Name(side),"failed writes preserve name and archive state");
+   await Request(path,200,edit("archive",id,""),key());
+   string list=await Request(path,200);
+   Check(list.Contains(id)&&!list.Contains(plain.Title)&&!list.Contains("Messages")&&
+    !(await Request("/api/rooms",200)).Contains(id),"archived metadata only in management");
+   int prior=calls;
+   await Page(id,"",404);
+   await Request("/api/messages",404,json.Serialize(new{room=id,text="封存測試"}),key());
+   Check(calls==prior&&c.Messages.Count==0,"archived history and send denied before model");
+   await Request(path,200,edit("rename",id,"封存改名"),key());
+   var loaded=new DesktopSessions();
+   var saved=loaded.Chats.Single(x=>x.Id==id);
+   Check(loaded.Archived(saved)&&loaded.Name(saved)=="封存改名","archived rename survives reload");
+   await Request(path,200,edit("restore",id,""),key());
+   await Page(id);
+   Check(!sessions.Archived(c)&&(await Request("/api/rooms",200)).Contains(id),"restore reopens chat");
+  }
   static async Task Test(){
    var chat=new Mobile01();
    DateTime now=DateTime.UtcNow;
@@ -425,6 +485,9 @@ namespace WhaleDesk {
      await Request("/api/task",401,"{}");
      await Request("/api/candidates",401);
      await Request("/api/candidate",401,"{}");
+     await Request("/api/manage",401);
+     await Request("/api/manage",401,"{}");
+     Check(true,"management list and edits require bearer");
      Check(true,"candidate routes require bearer");
      Check(true,"task list and detail require bearer");
      Check(true,"all protected routes require bearer");
@@ -484,6 +547,7 @@ namespace WhaleDesk {
      }
      await chat.CheckCandidates();
      await chat.CheckTasks();
+     await chat.CheckManagement();
     }
    }
   }
@@ -514,7 +578,13 @@ namespace WhaleDesk {
      }
     }
    }else{
-    try{Test().GetAwaiter().GetResult();Desktop("test","Off");}
+    try{
+     Test().GetAwaiter().GetResult();
+     int mobile=count;
+     Console.WriteLine("Mobile01 "+mobile+" passed");
+     Desktop("test","Off");
+     Console.WriteLine("Mobile05 "+(count-mobile)+" passed");
+    }
     catch(Exception e){Console.Error.WriteLine(e.GetType().Name+" "+e.Message);Environment.ExitCode=1;return;}
     Console.WriteLine(count+" passed");
    }

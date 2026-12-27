@@ -14,7 +14,7 @@ async function verify(origin, code, command) {
   const cache = {addAll: paths => cached.push(...paths), match: async p => p};
   vm.runInNewContext(await script('sw.js'), {
     URL, self:{location:{origin},addEventListener:(name,fn) => listeners[name]=fn},
-    caches:{open:async name => {assert.equal(name,'sunday-shell-07');return cache;},
+    caches:{open:async name => {assert.equal(name,'sunday-shell-08');return cache;},
       delete:async name => retired.push(name)}
   });
   let install;
@@ -25,14 +25,14 @@ async function verify(origin, code, command) {
   assert.equal(retired.length,0);
   listeners.activate({waitUntil:p => install=p});
   await install;
-  assert.deepEqual(retired,['sunday-shell-06']);
+  assert.deepEqual(retired,['sunday-shell-07']);
   for (const route of cached) {
     let response;
     listeners.fetch({request:new Request(origin+route),respondWith:p => response=p});
     assert.equal(await response,route);
   }
-  console.log('PASS new worker retires only 06 at activation and serves cached assets offline');
-  for (const route of ['/api/candidates','/api/candidate','/api/status','/api/tasks','/api/task','/api/history','/api/rooms','/api/messages','/api/pair','/?code=0','/other']) {
+  console.log('PASS new worker retires only 07 at activation and serves cached assets offline');
+  for (const route of ['/api/manage','/api/candidates','/api/candidate','/api/status','/api/tasks','/api/task','/api/history','/api/rooms','/api/messages','/api/pair','/?code=0','/other']) {
     listeners.fetch({request:new Request(origin+route),respondWith:() => assert.fail('unexpected interception')});
   }
   listeners.fetch({request:new Request(origin+'/',{headers:{Authorization:'fixture'}}),
@@ -420,6 +420,71 @@ async function verify(origin, code, command) {
   await listeners.online();
   assert.equal(keys.length,3);
   console.log('PASS late probe cannot overwrite offline or replay on recovery');
+  await nodes.manage.onclick();
+  const cards=()=>nodes.cards.children;
+  const edit=(row,i)=>row.children.at(-1).children[i].onclick();
+  const saveRoom=()=>nodes.roomForm.onsubmit(submit);
+  assert.equal(cards().length,5);
+  assert.match(cards()[0].children.at(-1),/固定/);
+  assert.deepEqual(cards().at(-1).children.at(-1).children.map(b=>b.textContent),['改名','取消封存']);
+  console.log('PASS main has no edits and archive has no delete');
+  nodes.createRoom.onclick();
+  const roomKeys=[];
+  env.fetch=async (url,opts)=>{
+    const response=await transport(url,opts);
+    if(url==='/api/manage' && opts.method==='POST'){
+      roomKeys.push(opts.headers['Idempotency-Key']);
+      if(roomKeys.length===1){await response.text();throw new TypeError('lost response');}
+    }
+    return response;
+  };
+  env.navigator.onLine=false;
+  listeners.offline();
+  await saveRoom();
+  assert.match(nodes.editError.textContent,/離線/);
+  assert.equal(roomKeys.length,0);
+  assert.equal(cards().length,5);
+  env.navigator.onLine=true;
+  await listeners.online();
+  assert.equal(roomKeys.length,0);
+  console.log('PASS offline edit preserves list without automatic replay');
+  await Promise.all([saveRoom(),saveRoom()]);
+  assert.match(nodes.editError.textContent,/未確認/);
+  assert.equal(cards().length,5);
+  assert.equal(roomKeys.length,1);
+  await saveRoom();
+  assert.equal(roomKeys[0],roomKeys[1]);
+  assert.equal(cards().length,6);
+  assert.equal(nodes.rooms.children.length,5);
+  console.log('PASS lost create response and double submit create one room');
+  edit(cards()[1],0);
+  nodes.roomName.value='   ';
+  await saveRoom();
+  assert.match(nodes.editError.textContent,/空白/);
+  nodes.roomName.value=' 合成新副室 ';
+  await command('busy');
+  await saveRoom();
+  assert.match(nodes.editError.textContent,/忙線/);
+  assert.equal(nodes.roomName.value,' 合成新副室 ');
+  await command('idle');
+  await saveRoom();
+  assert.equal(nodes.rooms.children[1].textContent,'合成新副室');
+  console.log('PASS rename keeps input on rejection and updates sidebar after retry');
+  await select(1);
+  type('保留副室草稿');
+  await nodes.manage.onclick();
+  edit(cards()[1],1);
+  await saveRoom();
+  assert.equal(nodes.rooms.children.length,4);
+  const archived=cards().find(row=>row.children[0].textContent==='合成新副室');
+  assert.match(archived.children[1],/無法傳送/);
+  edit(archived,1);
+  await saveRoom();
+  assert.equal(nodes.rooms.children.length,5);
+  await select(1);
+  assert.equal(nodes.message.value,'保留副室草稿');
+  assert.equal(nodes.send.disabled,false);
+  console.log('PASS archive removes chat and restore retains its draft');
   await command('revoke');
   await nodes.refresh.onclick();
   assert.equal(nodes.pair.hidden,false);

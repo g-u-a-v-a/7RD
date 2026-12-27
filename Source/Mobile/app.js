@@ -2,6 +2,7 @@
 const $ = id => document.getElementById(id);
 const storageKey = 'sunday-device', sessionKey = 'sunday-chat';
 const narrow = window.matchMedia('(max-width:839px)');
+const pages = ['tasks','system','candidates','manage'];
 let page = '', detail = '';
 let token = '', room = '', rooms = [], drafts = {}, next = null;
 let working = false, ready = false, drawer = false, request, reconnect = false;
@@ -16,6 +17,7 @@ function save() {
   catch { $('notice').textContent = '瀏覽器無法保存草稿，請勿重整。'; }
 }
 const errors = {
+  target:'副室已不可用，請重新整理聊天室清單。',
   candidate:'候選已處理或已無法查看。',
   desktop:'請回桌面核對候選與現有版本。',
   task:'這張任務卡已無法查看，請回到任務清單。',
@@ -33,7 +35,8 @@ function layout(open) {
   $('body').inert = drawer;
   $('thread').hidden = !!page || !room || !rooms.length;
   $('panel').hidden = !page;
-  for (const id of ['tasks','system','candidates']) $(id).setAttribute('aria-current',String(page === id));
+  for (const id of pages) $(id).setAttribute('aria-current',String(page === id));
+  $('createRoom').hidden = page !== 'manage';
   $('refresh').textContent = page ? '重新整理' : '重新連線';
   $('pair').hidden = !!token;
 }
@@ -52,6 +55,7 @@ function reset() {
   disconnected = deferred = false;
   next = null;
   dismiss();
+  closeEditor();
   page = detail = '';
   $('cards').replaceChildren();
   token = room = '';
@@ -314,6 +318,84 @@ function candidateCard(c) {
   }
   row.append(choices);
 }
+function requestKey() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    n => n.toString(16).padStart(2,'0')).join('');
+}
+function closeEditor() {
+  if ($('editor').open) $('editor').close();
+  $('roomForm').onsubmit = null;
+  $('roomName').value = $('editTitle').textContent = $('editError').textContent = '';
+}
+$('cancelEdit').onclick = closeEditor;
+$('editor').oncancel = e => working ? e.preventDefault() : closeEditor();
+const verbs = {create:'新增副聊天室',rename:'改名',archive:'封存',restore:'取消封存'};
+function editRoom(action,r) {
+  if (working || page !== 'manage' || r?.main || (!r && action !== 'create')) return;
+  const rename = action === 'rename';
+  $('editTitle').textContent = verbs[action] + (r ? ' · ' + r.name + ' · ' + r.id.slice(0,8) : '');
+  $('editHint').textContent = action === 'create' ? '建立空白副室後，可在管理清單改名。' :
+    rename ? '可與其他聊天室同名，首尾空白會移除。' :
+    r.archived ? '取消封存後，可從選單開啟並傳送訊息。' : '封存後無法傳送訊息，草稿會保留。';
+  $('nameLabel').hidden = !rename;
+  $('roomName').value = rename ? r.name : '';
+  $('saveRoom').textContent = verbs[action];
+  const pending = {};
+  $('roomForm').onsubmit = event => {
+    event.preventDefault();
+    const name = rename ? $('roomName').value : '';
+    if (rename && (!name.trim() || name.length > 128)) {
+      $('editError').textContent = '請輸入 1 至 128 字元的名稱，不可全為空白。';
+      return;
+    }
+    if (!navigator.onLine) { $('editError').textContent = '離線 · 未送出，請連線後再試。'; return; }
+    if (working) return;
+    if (!pending.key || pending.name !== name) {
+      pending.key = requestKey();
+      pending.name = name;
+    }
+    return submitRoom({action,room:r?.id || '',name},pending);
+  };
+  $('editor').showModal();
+  if (rename) $('roomName').focus();
+}
+function submitRoom(data,pending) {
+  return action(async () => {
+    $('editError').textContent = '處理中…';
+    let result;
+    try { result = await api('manage',data,pending.key); }
+    catch (e) {
+      if (!token) throw e;
+      if (['busy','offline','invalid'].includes(e.code)) pending.key = null;
+      $('editError').textContent = e.code === 'unavailable' ? '桌面無法完成要求，請關閉視窗並重新整理核對。' :
+        e.code ? e.message : '連線中斷，結果未確認。請重新整理核對，或沿用原請求重試。';
+      return;
+    }
+    closeEditor();
+    const done = verbs[data.action] + '完成 · 副室 ' + result.id.slice(0,8);
+    try { await openPage('manage'); $('notice').textContent = done; }
+    catch (e) {
+      if (!token) throw e;
+      unavailable(e);
+      $('notice').textContent = done + '，清單更新失敗，請重新整理。';
+    }
+  });
+}
+$('createRoom').onclick = () => editRoom('create');
+function roomCard(r) {
+  const row = card(r.name);
+  if (r.main) { row.append('主聊天室固定，不可改名或封存。'); return; }
+  row.append((r.archived ? '已封存 · 無法傳送訊息' : '副室') + ' · ' + r.id.slice(0,8));
+  const choices = document.createElement('div');
+  choices.className = 'choices';
+  for (const verb of ['rename',r.archived ? 'restore' : 'archive']) {
+    const button = document.createElement('button');
+    button.textContent = verbs[verb];
+    button.onclick = () => editRoom(verb,r);
+    choices.append(button);
+  }
+  row.append(choices);
+}
 function systemCards(s) {
   const usage = (n,max) => n == null ? '無資料' : n + ' / ' + max;
   card('桌面服務').append((s.online ? '在線' : '離線') + ' · ' + (s.busy ? '忙線中' : '未忙線'));
@@ -328,7 +410,8 @@ async function openPage(name,id = '') {
   ready = false;
   showRooms();
   layout(false);
-  $('heading').textContent = page === 'candidates' ? '記憶候選' : page === 'system' ? '系統狀態' : detail ? '任務詳情' : '目前任務';
+  $('heading').textContent = {manage:'管理聊天室',candidates:'記憶候選',system:'系統狀態',
+    tasks:detail ? '任務詳情' : '目前任務'}[page];
   $('panel').scrollTop = 0;
   $('heading').focus();
   clearPanel('載入中…');
@@ -337,9 +420,14 @@ async function openPage(name,id = '') {
   const data = await (page === 'system' ? api('status') : detail ? api('task',{id}) : api(page));
   if (!navigator.onLine) { clearPanel('離線 · 無法更新'); return; }
   disconnected = false;
-  const mode = page === 'candidates' ? '逐筆確認' : '唯讀';
+  const mode = page === 'manage' ? '管理聊天室' : page === 'candidates' ? '逐筆確認' : '唯讀';
   state('已連線 · ' + new Date().toLocaleString('zh-TW',{hour12:false}) + ' 快照 · ' + mode,'ok');
-  if (page === 'candidates') {
+  if (page === 'manage') {
+    rooms = data.active;
+    showRooms();
+    $('hint').textContent = '封存後無法傳送訊息。永久刪除僅限桌面操作。';
+    data.rooms.forEach(roomCard);
+  } else if (page === 'candidates') {
     $('hint').textContent = data.limited ? '僅顯示前 24 筆，其他候選請在桌面查看。' :
       data.candidates.length ? '候選尚未生效。請核對來源、適用範圍與摘要。' : '目前沒有待確認候選。';
     data.candidates.forEach(candidateCard);
@@ -355,7 +443,7 @@ async function openPage(name,id = '') {
     tasks.forEach(taskCard);
   }
 }
-for (const name of ['tasks','system','candidates']) $(name).onclick = () => action(() => openPage(name));
+for (const name of pages) $(name).onclick = () => action(() => openPage(name));
 async function connect() {
   if (page) return openPage(page,detail);
   ready = false;
@@ -509,8 +597,7 @@ $('chat').onsubmit = event => {
     const value = $('message').value, text = value.trim();
     if (!text) { $('notice').textContent = '請輸入訊息。'; return; }
     const pending = drafts[room]?.value.trim() === text ? drafts[room] : {value};
-    if (!pending.key) pending.key = Array.from(crypto.getRandomValues(new Uint8Array(16)),
-      n => n.toString(16).padStart(2,'0')).join('');
+    if (!pending.key) pending.key = requestKey();
     drafts[room] = pending;
     save();
     sending = true;
@@ -548,7 +635,8 @@ window.addEventListener('offline', () => {
     dismiss();
     $('notice').textContent = '離線 · 未送出，候選仍待確認。';
   } else if (page === 'candidates') $('notice').textContent = '離線 · 無法審核，回線後會重新核對清單。';
-  if (page) clearPanel('離線 · 無法更新');
+  if (page === 'manage') $('notice').textContent = '離線 · 清單尚未更新。';
+  else if (page) clearPanel('離線 · 無法更新');
   probe?.abort();
   probe = null;
   request?.abort();

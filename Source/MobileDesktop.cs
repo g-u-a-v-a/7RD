@@ -11,16 +11,39 @@ namespace WhaleDesk {
  internal sealed class MobileView {
   internal const int PageSize=24;
   readonly DesktopSessions sessions;
-  readonly Conversation[] visible;
+  readonly Conversation[] all,visible;
   internal MobileView(DesktopSessions rooms,bool privateMode){
    ChannelScope.DesktopWrite();
    if(rooms.ReadOnly||privateMode)throw new MobileError(409,"busy");
    sessions=rooms;
    Guid id;
-   visible=rooms.Chats.Where(c=>Guid.TryParse(c.Id,out id)).GroupBy(c=>Guid.Parse(c.Id))
+   all=rooms.Chats.Where(c=>Guid.TryParse(c.Id,out id)).GroupBy(c=>Guid.Parse(c.Id))
     .Where(g=>g.Count()==1).Select(g=>g.First())
-    .Where(c=>Guid.TryParseExact(c.Id,"N",out id)&&!rooms.Archived(c))
+    .Where(c=>Guid.TryParseExact(c.Id,"N",out id))
     .OrderByDescending(c=>c.IsMain).ToArray();
+   visible=all.Where(c=>!rooms.Archived(c)).ToArray();
+  }
+  internal object Manage(string action,string room,string name){
+   if(action==null)return new{active=ActiveRooms(),rooms=all.OrderBy(sessions.Archived).Select(c=>new{
+    id=c.Id,main=c.IsMain,name=sessions.MobileName(c),archived=sessions.Archived(c)
+   }).ToArray()};
+   if(action=="create"){
+    var created=new Conversation();
+    Storage.Save(created);
+    sessions.Chats.Insert(0,created);
+    return new{id=created.Id};
+   }
+   var target=all.SingleOrDefault(c=>c.Id==room);
+   if(target==null||target.IsMain)throw new MobileError(404,"target");
+   switch(action){
+    case "rename":sessions.Rename(target,name);break;
+    case "archive":
+     if(sessions.Main==null)throw new MobileError(409,"busy");
+     sessions.Archive(target,true);break;
+    case "restore":sessions.Archive(target,false);break;
+    default:throw new MobileError(400,"invalid");
+   }
+   return new{id=target.Id};
   }
   internal Conversation Find(string room){
    var target=visible.SingleOrDefault(c=>c.Id==room);
@@ -42,10 +65,11 @@ namespace WhaleDesk {
     return name;
    });
   }
-  internal object List(){
+  object ActiveRooms(){
    var names=Names();
-   return new{rooms=visible.Select(c=>new{id=c.Id,name=names[c.Id],main=c.IsMain}).ToArray()};
+   return visible.Select(c=>new{id=c.Id,name=names[c.Id],main=c.IsMain}).ToArray();
   }
+  internal object List(){return new{rooms=ActiveRooms()};}
   static string Label(string value,string fallback){
    if(String.IsNullOrWhiteSpace(value)||value.Length>80||
     System.Text.RegularExpressions.Regex.IsMatch(value,@"(?i)[^\p{L}\p{N} ._·:+-]|token|bearer|secret|password|api[ _-]?key|sk-|密碼|金鑰|[a-z0-9_-]{32,}"))return fallback;
@@ -284,6 +308,18 @@ namespace WhaleDesk {
   }
   Task<object> IMobileChat.Rooms(){
    return Window.Dispatcher.InvokeAsync<object>(()=>MobileRooms().List()).Task;
+  }
+  Task<object> IMobileChat.Manage(string action,string room,string name,CancellationToken stop){
+   return Window.Dispatcher.InvokeAsync<object>(()=>{
+    stop.ThrowIfCancellationRequested();
+    if(action!=null&&(MobileBusy()||editing!=null||roomMenu.IsOpen))throw new MobileError(409,"busy");
+    var result=MobileRooms().Manage(action,room,name);
+    if(action!=null){
+     if(rooms.Archived(current)){SwitchConversation(rooms.Main);Render();}
+     RefreshSessions();
+    }
+    return result;
+   }).Task;
   }
   Task<string> IMobileChat.Send(string room,string text,CancellationToken stop){
    return Window.Dispatcher.InvokeAsync<Task<string>>(()=>SendMobile(room,text,stop)).Task.Unwrap();
