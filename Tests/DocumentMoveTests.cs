@@ -74,6 +74,15 @@ internal static class DocumentMoveTests {
   var recovery=Directory.CreateDirectory(Path.Combine(Storage.Root,"DocumentMoves")).FullName;
   File.WriteAllLines(Path.Combine(recovery,Path.GetFileName(log)),lines.Take(lines.Length-1));
   Check(DocumentMove.Last().Remaining.Count==11,"missing receipt reconciled by identity");
+  var recoveryPath=Path.Combine(recovery,Path.GetFileName(log));
+  string originalHash=SecureFiles.HashFile(recoveryPath);
+  var interrupted=DocumentMove.History().Items.Single();
+  Check(interrupted.Success==11&&SecureFiles.HashFile(recoveryPath)==originalHash,"listing reconciles interrupted receipt without appending");
+  File.AppendAllText(recoveryPath,"1");
+  Refuse(()=>DocumentMove.Restore(interrupted),"receipt added after listing invalidates selection");
+  File.AppendAllText(recoveryPath,"\n"+lines[1]+"\n1");
+  var damaged=DocumentMove.History();
+  Check(damaged.Items.Count==0&&damaged.Errors.Count==1&&damaged.Errors[0].Contains(last.Id),"duplicate success in valid JSON rejected");
   Storage.Root=data;
   var conflict=plan.Items.First(i=>i.Selected);
   File.WriteAllText(src(conflict),"occupied");
@@ -127,6 +136,23 @@ internal static class DocumentMoveTests {
   Refuse(()=>DocumentMove.Run(last,true),"older successful batch refused");
   Check(DocumentMove.Run(DocumentMove.Last(),true).Success==1&&DocumentMove.Last()==null&&File.Exists(log)&&
    File.Exists(Path.Combine(logs,last.Id+".jsonl")),"history retained without falling back after undo");
+  var listing=DocumentMove.History();
+  var selected=listing.Items.Single(i=>i.Id==last.Id);
+  Check(selected.Tool=="整理檔案"&&selected.Success==6&&selected.Skipped==5&&selected.Failed==1&&
+   selected.Unknown==0&&selected.Remaining==6,"old batch has exact forward counts");
+  Refuse(()=>ScreenshotMove.Restore(selected),"cross-tool restore refused");
+  File.WriteAllText(path(6),"keep");
+  result=DocumentMove.Restore(selected);
+  Check(result.Success==5&&result.Skipped==1&&result.Details.Count==6&&File.ReadAllText(path(6))=="keep"&&
+   File.Exists(target(6)),"selected restore reports conflict and each success");
+  Refuse(()=>DocumentMove.Restore(selected),"stale history selection refused");
+  selected=DocumentMove.History().Items.Single(i=>i.Id==last.Id);
+  Check(selected.Remaining==1&&selected.Skipped==5&&selected.Detail.Contains("部分復原"),"retry status excludes undo issues from forward counts");
+  File.Move(path(6),path(6)+".aside");
+  Check(DocumentMove.Restore(selected).Success==1&&SecureFiles.HashFile(path(6))==plan.Items[6].Digest,"retry only selected outstanding file");
+  Refuse(()=>DocumentMove.Restore(selected),"completed selection cannot replay");
+  var done=DocumentMove.History().Items.Single(i=>i.Id==last.Id);
+  Refuse(()=>DocumentMove.Restore(done),"completed history row rejected by engine");
   SafetyPolicy.Save(new SafetySettings{ReadOnly=true});
   Refuse(()=>Move(All(root)),"read-only policy blocks document moves");
   Console.WriteLine("DocumentMove "+count+" passed");
