@@ -195,6 +195,21 @@ internal static class ScreenshotClassifierTests {
   Check(calls==1&&summary.Contains("模型設定已變更 2 張"),"changed endpoint stops further image requests");
   summary=Run(plan,(body,ct)=>Task.FromResult(@"..\外部|高"));
   Check(items.All(i=>i.Failure!=null&&i.Category=="2026-11"),"path-like model text never enters a target");
+  var item=items[0];
+  item.Suggest("遊戲","低",cached:true);
+  foreach(string invalid in new[]{null,"","照片","待確認","文件 ",@"..\聊天",@"文件\2026-11"}){
+   bool rejected=false;
+   try{item.Choice=invalid;}catch(ArgumentException){rejected=true;}
+   Check(rejected&&item.Target==@"整理後\遊戲\2026-11\0.png"&&item.Choice=="遊戲","reject manual label ["+invalid+"] without mutation");
+  }
+  item.Choice="未分類";
+  var remaining=ScreenshotPlan.Scan(plan.Root,false,CancellationToken.None).Items[0];
+  remaining.Suggest("遊戲","低",cached:true);
+  remaining.KeepSuggestion(item);
+  Check(remaining.Target==@"整理後\2026-11\0.png"&&remaining.LowConfidence&&remaining.Detail.Contains("手動"),
+   "manual month fallback survives partial move refresh over cached prediction");
+  remaining.Suggest("聊天","中");
+  Check(!remaining.LowConfidence&&!remaining.Detail.Contains("手動")&&remaining.Choice=="聊天","new prediction resets manual suggestion and low flag");
  }
  internal static IEnumerable<T> Find<T>(DependencyObject parent) where T:DependencyObject{
   for(int i=0;i<VisualTreeHelper.GetChildrenCount(parent);i++){
@@ -211,6 +226,7 @@ internal static class ScreenshotClassifierTests {
   SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
   var host=new DockPanel();
   bool approve=false,stall=false;
+  int lowAt=-1;
   TaskCompletionSource<string> next=null;
   int prompts=0,calls=0;
   var worker=new ScreenshotClassifier(new Settings(),async (body,ct)=>{
@@ -218,7 +234,7 @@ internal static class ScreenshotClassifierTests {
    Interlocked.Increment(ref calls);
    if(reply!=null)return await reply.Task;
    if(stall)await Task.Delay(10000,ct);
-   return "聊天|高";
+   return calls==lowAt?"聊天|低":"聊天|高";
   },pressure:new Probe());
   bool moveBlocked=false;
   var page=new ScreenshotPage(host,CancellationToken.None,m=>{
@@ -307,9 +323,29 @@ internal static class ScreenshotClassifierTests {
    Check(nested().Target==@"整理後\2026-11\sub\0.png"&&!nested().Detail.Contains("4B")&&!button("清除分類").IsEnabled,"clear restores month and drops confidence");
    run("內容分類");run("開始盤點");
    Check(nested().Category=="2026-11"&&!nested().Detail.Contains("4B"),"rescan discards old classification");
+   lowAt=calls+4;
    run("內容分類");
    var entry=nested();
-   entry.Selected=true;
+   var hidden=(ScreenshotItem)list.Items[0];
+   hidden.Selected=true;
+   click("只看低信心");
+   Check(list.Items.Count==1&&nested()==entry&&entry.LowConfidence,"low confidence filter excludes high and damaged rows");
+   var picker=Find<ComboBox>(list).Single();
+   Check(!picker.IsEditable&&picker.Items.Cast<string>().SequenceEqual(new[]{"遊戲","聊天","文件","網頁","其他","未分類"})&&
+    (string)picker.SelectedItem=="聊天","row picker shows prediction and only six fixed choices");
+   picker.SelectedItem="文件";layout();
+   Check(entry.Target==@"整理後\文件\2026-11\sub\0.png"&&Find<TextBlock>(list).Any(t=>t.Text.Contains(entry.Target)&&
+    t.Text.Contains("手動")&&t.Text.Contains("信心：低")&&t.Text.Contains("重複組"))&&!entry.Selected,"manual change updates bound target, retains original confidence and warnings");
+   picker.SelectedItem="未分類";layout();
+   Check(entry.Target==@"整理後\2026-11\sub\0.png"&&entry.Choice=="未分類"&&list.Items.Count==1,"unclassified restores month and keeps reviewed row visible");
+   picker.SelectedItem="網頁";layout();
+   click("全選");click("全不選");
+   Check(hidden.Selected&&!entry.Selected,"filtered selection does not modify hidden checks");
+   click("顯示全部");
+   Check(list.Items.Count==5&&nested().Choice=="網頁"&&hidden.Selected,"show all keeps overrides and checks");
+   click("只看低信心");click("全選");
+   Check(entry.Target==@"整理後\網頁\2026-11\sub\0.png"&&before.SequenceEqual(Snapshot(root))&&!Directory.Exists(Storage.Root),
+    "editing and filtering write neither files nor journal");
    run("執行搬移");
    Check(moveBlocked,"move preview disables classification with reason");
    Check(prompts==1&&before.SequenceEqual(Snapshot(root))&&!Directory.Exists(Storage.Root),"declined classified preview has no side effects");
@@ -324,7 +360,7 @@ internal static class ScreenshotClassifierTests {
    var forged=ScreenshotPlan.Scan(root,true,CancellationToken.None);
    var first=forged.Items.First();
    first.Selected=true;
-   foreach(string prefix in new[]{@"整理後\照片\2026-11",@"整理後\聊天\2026-99",@"整理後\聊天\2026-11\extra"}){
+   foreach(string prefix in new[]{@"整理後\照片",@"整理後\聊天",@"整理後\照片\2026-11",@"整理後\聊天\2026-99",@"整理後\聊天\2026-11\extra",@"整理後\聊天\2026-11\.."}){
     first.Target=Path.Combine(prefix,first.Relative);
     Check(ScreenshotMove.Run(ScreenshotBatch.Prepare(forged),false).Failed==1&&File.Exists(Path.Combine(root,first.Relative)),
      "reject forged target "+prefix);

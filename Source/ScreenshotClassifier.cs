@@ -10,6 +10,7 @@ using System.Windows.Media.Imaging;
 namespace WhaleDesk {
  internal sealed class ScreenshotClassifier {
   static readonly string[] categories={"遊戲","聊天","文件","網頁","其他"};
+  internal static string[] Choices(){return categories.Concat(new[]{"未分類"}).ToArray();}
   internal static bool IsCategory(string value){return categories.Contains(value);}
   const string Offline="本機 4B 未就緒或無法看圖";
   const string Invalid="回覆格式或類別無效";

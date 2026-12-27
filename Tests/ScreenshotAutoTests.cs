@@ -267,11 +267,15 @@ internal static class ScreenshotAutoTests {
    click("開始盤點");
    var item=ScreenshotClassifierTests.Find<ListBox>(host).Single().Items.Cast<ScreenshotItem>().Single();
    Check(toggle.IsChecked==true&&item.Reason.Contains("快取")&&button("清除分類").IsEnabled&&prompts==0,"tool page shows persisted toggle and cached plan without prompts");
+   var original=item.Choice;
+   var priorCache=File.ReadAllText(cache);
+   item.Choice="文件";
+   Check(item.Choice!=original&&File.ReadAllText(cache)==priorCache,"editing a cached suggestion leaves persisted cache unchanged");
    click("清除分類");
    Check(item.Category=="2026-11"&&!button("清除分類").IsEnabled,"tool page restores month only");
    int count=calls;
    click("內容分類");
-   Check(count==calls&&item.Reason.Contains("快取"),"tool page manual cache hit");
+   Check(count==calls&&item.Reason.Contains("快取")&&item.Choice==original,"tool page manual cache hit restores original prediction");
    click("清除快取");
    Check(prompts==1&&service.Status.Contains("已分類 1"),"declining cache clear preserves entries");
    allow=true;click("清除快取");

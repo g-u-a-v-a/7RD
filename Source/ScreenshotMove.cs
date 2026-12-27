@@ -17,8 +17,8 @@ namespace WhaleDesk {
   public ScreenshotEntry[] Entries;
   internal readonly HashSet<int> Remaining=new HashSet<int>();
   internal MoveHistoryItem History;
-  internal static ScreenshotBatch Prepare(ScreenshotPlan plan){
-   var entries=plan.Items.Where(i=>i.Selected).Select(i=>new ScreenshotEntry{
+  internal static ScreenshotBatch Prepare(ScreenshotPlan plan,bool lowOnly=false){
+   var entries=plan.Items.Where(i=>i.Selected&&(!lowOnly||i.LowConfidence)).Select(i=>new ScreenshotEntry{
     Relative=i.Relative,Target=i.Target,Bytes=i.Bytes,UtcTicks=i.Modified.ToUniversalTime().Ticks,Digest=i.Digest,FileId=i.FileId
    }).ToArray();
    if(entries.Length==0)throw new InvalidOperationException("請先勾選要搬移的圖片。");
@@ -42,14 +42,19 @@ namespace WhaleDesk {
   internal static ScreenshotResult Restore(MoveHistoryItem selected){return journal.Restore(selected);}
   internal static ScreenshotBatch Last(){return journal.Last();}
   internal static ScreenshotResult Run(ScreenshotBatch request,bool undo){return journal.Run(request,undo);}
-  static bool ValidTarget(string relative,string target){
-   var parts=target.Split('\\');
+  static bool ValidMonth(string value){
    // Verify the recorded month without recalculating it in a potentially different time zone on undo.
    DateTime month;
-   bool classified=parts.Length>=4&&ScreenshotClassifier.IsCategory(parts[1])&&
-    DateTime.TryParseExact(parts[2],"yyyy-MM",System.Globalization.CultureInfo.InvariantCulture,
-     System.Globalization.DateTimeStyles.None,out month)&&target==Path.Combine("整理後",parts[1],parts[2],relative);
-   return parts.Length>=3&&parts[0]=="整理後"&&(classified||target==Path.Combine("整理後",parts[1],relative))&&
+   return DateTime.TryParseExact(value,"yyyy-MM",System.Globalization.CultureInfo.InvariantCulture,
+    System.Globalization.DateTimeStyles.None,out month);
+  }
+  static bool ValidTarget(string relative,string target){
+   var parts=target.Split('\\');
+   bool classified=parts.Length>=4&&ScreenshotClassifier.IsCategory(parts[1])&&ValidMonth(parts[2])&&
+    target==Path.Combine("整理後",parts[1],parts[2],relative);
+   bool fallback=parts.Length>=3&&(parts[1]=="待確認"||ValidMonth(parts[1]))&&
+    target==Path.Combine("整理後",parts[1],relative);
+   return parts[0]=="整理後"&&(classified||fallback)&&
     FileHit.Kind(relative)=="圖片"&&!relative.StartsWith(@"整理後\",StringComparison.OrdinalIgnoreCase);
   }
  }

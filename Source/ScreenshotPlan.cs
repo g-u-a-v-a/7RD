@@ -20,19 +20,36 @@ namespace WhaleDesk {
   public string Detail {
    get {
     string mark=Duplicate>0?"重複組 "+Duplicate+" · ":HashFailed?"比對失敗 · ":"";
-    string status=MoveStatus+(Failure!=null?"【未分類】":Category=="待確認"?"【待確認】":
+    string status=MoveStatus+(manual&&Category!="待確認"?"【手動】":Failure!=null?"【未分類】":Category=="待確認"?"【待確認】":
      ScreenshotClassifier.IsCategory(Category)?"":"【待分類】");
     return status+mark+Name+" · "+Dimensions+" · "+Bytes.ToString("N0")+" B · "+Modified.ToString("yyyy-MM-dd HH:mm:ss")+
      "\n來源　"+Relative+"\n建議　"+Category+" → "+Target+"\n理由　"+Reason;
    }
   }
   internal string Failure,MoveStatus;
-  string confidence;
-  bool cached;
+  string confidence,prediction;
+  bool cached,manual;
+  internal bool HasSuggestion {get{return manual||Failure!=null||prediction!=null;}}
+  internal bool LowConfidence {get{return confidence=="低";}}
+  public string Choice {
+   get{return ScreenshotClassifier.IsCategory(Category)?Category:"未分類";}
+   set{
+    if(value!="未分類"&&!ScreenshotClassifier.IsCategory(value))throw new ArgumentException("無效的截圖類別。");
+    if(value==Choice)return;
+    manual=true;
+    Failure=null;
+    UpdateTarget(value=="未分類"?null:value);
+   }
+  }
   internal void KeepSuggestion(ScreenshotItem previous){
    if(Digest==null||Digest!=previous.Digest||Modified!=previous.Modified||FileId!=previous.FileId)return;
-   if(previous.Failure!=null||ScreenshotClassifier.IsCategory(previous.Category))
-    Suggest(previous.Failure==null?previous.Category:null,previous.confidence,previous.Failure,previous.cached);
+   if(!previous.HasSuggestion)return;
+   manual=previous.manual;
+   Failure=previous.Failure;
+   prediction=previous.prediction;
+   confidence=previous.confidence;
+   cached=previous.cached;
+   UpdateTarget(previous.Choice=="未分類"?null:previous.Choice);
   }
   internal void MarkMove(string status){
    MoveStatus=status;
@@ -43,17 +60,28 @@ namespace WhaleDesk {
    if(changed!=null)changed(this,new PropertyChangedEventArgs("Detail"));
   }
   internal void Suggest(string category=null,string confidence=null,string failure=null,bool cached=false){
+   if(category!=null&&!ScreenshotClassifier.IsCategory(category))throw new ArgumentException("無效的截圖類別。");
+   manual=false;
+   prediction=category;
    Failure=failure;
    this.confidence=confidence;
    this.cached=cached;
+   UpdateTarget(category);
+  }
+  void UpdateTarget(string category){
    bool unknown=Dimensions=="尺寸讀不到";
    string month=Modified.ToString("yyyy-MM",CultureInfo.InvariantCulture);
    Category=category??(unknown?"待確認":month);
    Target=category==null?Path.Combine("整理後",Category,Relative):Path.Combine("整理後",category,month,Relative);
-   Reason=category!=null?"本機 4B "+(cached?"快取":"即時判定")+"「"+category+"」，模型信心："+confidence+"。":
-    (failure==null?"":"未分類（程式："+failure+"）。")+(unknown?"可能損壞或缺少解碼器，請先檢查。":"依修改月份分類，保留原目錄層級。");
+   Reason=manual?"手動設定為「"+Choice+"」。":"";
+   if(prediction!=null)Reason+="本機 4B "+(cached?"快取":"即時判定")+"「"+prediction+"」，模型信心："+confidence+"。";
+   if(Failure!=null)Reason+="未分類（程式："+Failure+"）。";
+   if(unknown)Reason+="可能損壞或缺少解碼器，請先檢查。";
+   else if(category==null)Reason+="依修改月份分類，保留原目錄層級。";
    if(Duplicate>0)Reason+=" 同組內容相同，請核對後只保留一份。";
    if(HashFailed)Reason+=" 無法讀取完整內容，未完成重複比對。";
+   var changed=PropertyChanged;
+   if(changed!=null)changed(this,new PropertyChangedEventArgs("Choice"));
    NotifyDetail();
   }
  }
