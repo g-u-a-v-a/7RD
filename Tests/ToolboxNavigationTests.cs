@@ -13,7 +13,7 @@ using WhaleDesk;
 
 internal static class ToolboxNavigationTests {
  static readonly string[] Expected={
-  "程式與檔案|開啟程式|程式別名|搜尋檔案|新檔案|搜尋範圍|檔案位置|檔案整理|整理截圖（唯讀盤點）",
+  "程式與檔案|開啟程式|程式別名|搜尋檔案|新檔案|搜尋範圍|檔案位置|檔案整理|整理截圖",
   "記憶與互動|記憶|經驗",
   "任務與研究|任務與技能|程式工作區|Codex 協作|知識庫|網路研究|Bilibili 影片",
   "整合|Discord|無人值守","系統與安全|系統監控|權限|備份復原"
