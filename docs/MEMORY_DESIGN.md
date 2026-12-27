@@ -14,15 +14,15 @@ Sunday 的持久資料是**模型外部的本機檔案**。程式在需要時選
 |---|---|---|
 | 完整聊天紀錄 | 已實作 | Data/Chats/<id>.json；完整訊息、來源、附件 ID、工具結果與任務連結 |
 | 手動背景筆記 | 已實作 | Data/memory.json；Text，讀取／寫入最多 600 字元 |
-| 自動偏好／背景 | 已實作 | Data/auto-memory.json；明確使用者原句、限定分類、來源追溯 |
+| 背景記憶 | 已實作 | Data/auto-memory.json；S1 明確記住，舊分類工作凍結。S8 聊天室擷取另列候選 |
 | 程式別名 | 已實作 | Data/app-aliases.json；使用者別名對應已核對的程式／參數 |
 | 檔案位置 | 已實作 | Data/file-locations.json；求助後確認的單檔位置，不擴大為整個資料夾 |
 | 操作經驗 | 已實作 | Data/experiences.json；操作、條件、觀測、候選原因、人工驗證 |
 | 任務技能 | 已實作 | Data/skills.json；固定流程配方及成功／失敗次數，供規劃參考 |
 | 任務／啟動接續 | 已實作 | Conversation 綁定 ID、RuntimeTasks、Tasks、LaunchEvidence／Away 紀錄 |
 | 文件知識庫 | 已實作 | Knowledge/index.json、Sources；文件副本、分段與詞彙檢索 |
-| 全歷史語意檢索、對話自動摘要 | 尚未實作 | 目前只選取有限最近完整回合 |
-| 向量記憶、記憶衝突推理／版本合併 | 尚未實作 | 自動背景主要是同 key 以新項目取代，沒有完整多版本事實管理 |
+| 全歷史語意檢索、對話自動摘要 | 部分實作 | S6 分段摘要需確認，S7 排程限隔離驗收，未涵蓋全歷史語意檢索 |
+| 向量記憶、記憶衝突推理／版本合併 | 部分實作 | S8 同題衝突列為候選，待人工處理。未涵蓋向量記憶或自動合併 |
 | 權重訓練、LoRA、自我微調 | 尚未實作 | 沒有對應訓練／部署管線 |
 
 盤點時正式版可見手動筆記、別名與經驗檔；**未見 auto-memory.json、skills.json、Knowledge/index.json**。未落盤不代表功能不存在，也不能推論已保存使用者的自動記憶或文件。
@@ -79,7 +79,7 @@ flowchart LR
 | TaskText 任務生成／分析 | 2000；輸入 data 最多 16,000 字元、instruction 最多 3,000 |
 | 圖片分析 | 1400 |
 | 固定遊戲畫面判斷 | 500 |
-| 自動記憶分類 | max_output_tokens=600，reasoning=off |
+| 舊記憶分類器（S1 不排程） | LM Studio 路徑 max_output_tokens=600，reasoning=off |
 
 來源：`Core.cs:65,71,78,83,86`、`ModelStartup.cs:69`、`Vision.cs:50`、`AwayClient.cs:21`、`AutoMemory.cs:120`。本機服務實際如何分配推理輸出仍取決於模型／服務；這裡列的是 Sunday 傳送的設定。
 
@@ -91,19 +91,23 @@ flowchart LR
 
 注意：MemoryNotes.Save 僅檢查長度，**沒有使用自動記憶的 Sensitive 篩選**。不能因此聲稱整個記憶系統會自動排除所有秘密；本次文件不轉錄原始筆記內容。
 
-### 自動背景資料結構
+### 背景資料結構
 
-- MemoryDocument：Enabled、Revision、Facts、Pending、Seen。
+- MemoryDocument：Enabled、SuppressContext、Revision、Facts、Explicit、Pending、Seen。
 - MemoryFact：Key、Text、Quote、SourceId、ConversationId、Updated、Edited。
 - MemoryJob：Id、ConversationId、Text、Attempts。
 
-同一 key 只留一筆；`Put` 移除舊 key 後加入新值。`Edited` 是人工編輯標記，程式沒有將它視為永久不可覆寫的鎖定。遇到新的同主題明確陳述仍可能取代舊項目。
+### S1 明確記住與 S8 聊天室候選
 
-### 接收條件與限定分類
+S1 的 `Observe` 只接受符合篩選條件的完整使用者文字，須有訊息與對話 ID、Source 為空且未附圖。例如「記住：我偏好簡短回答」，內容限單行、最多 180 字元。停用背景記憶、停用全部長期記憶、重複來源或相同內容都不新增。通過後以獨立識別碼加入 Explicit，保留來源，不按主題覆寫舊項目。
 
-只觀察完整、尚未處理、Source 為空的 user 訊息；一般聊天若正在接續求助或此輪是圖片，不走該自動記憶觀察點。模型回答、工具結果、網頁內容不直接當成使用者背景。
+[S8 聊天室記憶](CHAT_ROOMS_S8.md) 另行處理。手動觸發擷取只建立候選。人工新增若與既有同題記憶衝突，也先列為候選，由使用者決定如何處理。
 
-12 個 key：
+依據：`Source/AutoMemory.cs:86–105`、`Source/ChatRoomMemory.cs:151–163、195–203`、`Source/DesktopRecall.cs:79–84`。
+
+### 舊版自動分類流程（歷史紀錄）
+
+舊版按 key 取代同類背景，使用以下 12 個 key。下表及分類條件僅說明舊流程。
 
 | 分類 | 處理 |
 |---|---|
@@ -114,9 +118,13 @@ Eligible 會排除空白、過長、疑似敏感資訊、假設／引用／角�
 
 分類輸出只能是 items／key／quote 結構；最多 6 筆，quote 必須等於候選中的完整原句，不允許改寫、刪否定詞或補推論。宿主還會再驗證 key 與原句的匹配。不是讓模型自由產生摘要後直接入庫。
 
-依據：`AutoMemory.cs:27,31,60,82,113`、`SundayRuntime.cs` 的 observe 呼叫。
+### 舊佇列與資料保護
 
-### 背景排程與一致性
+S1 不啟動分類計時器，也不消耗舊 Pending。`ProcessNow` 直接返回，`Apply` 一律拒絕套用。切換開關不清空舊佇列，`Clear` 才會一併清除 Facts、Explicit 和 Pending。記憶檔無法讀取時保留原檔，停用並改為唯讀。
+
+依據：`Source/AutoMemory.cs:79–80、105–112、233–253`、`Tests/MemoryTests.cs:39`。
+
+**舊版排程參數（歷史紀錄，S1 不執行）**
 
 - 閒置約 8 秒後可開始，計時器每 3 秒檢查。
 - 前景聊天會取消／等候目前背景分類，聊天優先。
@@ -126,15 +134,17 @@ Eligible 會排除空白、過長、疑似敏感資訊、假設／引用／角�
 - 非取消類失敗計 Attempts，達 2 次移除候選；模型未載入與取消／逾時走不同分支，不能概括成所有失敗都只重試一次。
 - Observe／修改／刪除／啟停會更新 Revision。舊工作只在 Revision 仍吻合且仍在佇列時套用，避免晚到結果覆寫新資料。
 - 修改、刪除、清空或切換開關會清掉待處理候選。
-- JSON 損毀時停用、唯讀並保留原檔，不默默覆蓋。
-
-依據：`AutoMemory.cs:76–102,128–143`。
+- 舊版分類器仍保留提示與請求格式，見 `Source/AutoMemory.cs:149–170`。
 
 ### 如何引用
 
-MemoryStore.Context 先放手動筆記，再在合計 **600 字元**內挑自動 Facts。前四種偏好有基礎優先分數；query 與標籤／字元對匹配會加分，其後按更新時間排序。這是簡單字面相關性，不是 embedding。
+S1 的 `MemoryStore.Context` 依序檢查：
 
-手動筆記若已占滿 600 字元，自動 Facts 就可能完全無法進入這輪背景。關閉自動記憶只停止自動記憶引用，手動筆記仍會傳入。依據：`AutoMemory.cs:103`。
+1. `SuppressContext=true` 或記憶檔讀取失敗而進入唯讀時，直接回傳空背景。一般聊天也略過操作經驗與別名背景。
+2. 讀取手動筆記，排除敏感內容及已匯入的重複資料。若只有 `Enabled=false`，就只回傳篩選後的筆記。
+3. 若啟用背景記憶，從 Facts 與 Explicit 中依偏好、查詢相關性及更新時間挑選符合範圍的項目。與手動筆記合計最多 **600 字元**。筆記占滿時不再加入其他項目。
+
+上述預算限 S1。桌面另由 `DesktopRecall.Context` 組裝 S8 記憶與可用的舊背景。依據：`Source/AutoMemory.cs:23–28、125–145`、`Source/DesktopRecall.cs:16–39`、`Source/Core.cs:55–58`。
 
 ## 4. 別名、檔案位置與求助
 
@@ -223,11 +233,13 @@ KnowledgeStore 保存使用者匯入文件的副本與 SHA-256，不是持續掃
 
 ## 10. 尚未完成的改善方向
 
-以下是後續建議，並非目前功能：用 token 預算統一上下文、保留可查的對話摘要、記憶來源與衝突版本、手動鎖定重要背景、查看本輪引用哪些記憶、改進語意檢索、全域刪除／保留政策，以及有明確測試集的記憶正確性驗收。優先順序與完成條件見 ROADMAP。
+以下為原盤點的改善方向，後續 S5–S8 進度見 [PROJECT_STATUS](PROJECT_STATUS.md)。原提案包含統一上下文預算、可查的對話摘要、記憶來源與衝突版本、手動鎖定重要背景、查看本輪引用哪些記憶、改進語意檢索、全域刪除／保留政策，以及有明確測試集的記憶正確性驗收。優先順序與完成條件見 ROADMAP。
 
 ## 11. 本機日記 1A（2026-12-15 分支增補）
 
-「工具 → 記憶 → 本機日記」預設關閉，與自動記憶開關獨立。啟用後只接受手動儲存的文字，或由使用者載入任務、選擇並確認的固定格式摘要。儲存前重新讀取任務，要求狀態完成、每步完成且 Verified、目標及步數與預覽一致。摘要不取步驟輸出、附件或聊天。日記不供模型讀取，不從 Discord 匯入，也不觸發網路或排程。
+1A 階段的「工具 → 記憶 → 本機日記」預設關閉，與自動記憶開關獨立。啟用後只接受手動儲存的文字，或由使用者載入任務、選擇並確認的固定格式摘要。儲存前重新讀取任務，要求狀態完成、每步完成且 Verified、目標及步數與預覽一致。摘要不取步驟輸出、附件或聊天。1A 寫入流程不呼叫模型、不從 Discord 匯入，也不觸發網路或排程。
+
+後續 1B 另有[本機每日摘要](DIARY_SUMMARY_1B1.md)、[授權後的昨日摘要排程](DIARY_SUMMARY_1B2B.md)與[使用者指定的單次本機問答](DIARY_QUESTION_1B3B.md)。各入口依各自授權使用日記，不把日記加入一般聊天背景或 Discord 私訊。聊天室摘要的確認規則另見 [D13](CHAT_ISOLATION.md)。依據：`Source/DiaryAutomatic.cs:28–37`、`Source/DiaryQuestion.cs:8、52–54、111–145`。
 
 - Data/Diary/enabled.dpapi 保存開關。yyyy-MM-dd.dpapi 依加入時的本機日期分檔。事件含 Id、At（帶時差）、Text、選用的 TaskId。每日整份 JSON 使用 Windows DPAPI CurrentUser 加密，加入版本與日期用途字串，密文轉為 Base64 後由 SecureFiles.Save 原子替換。每個檔案上限 8 MiB。同一 Windows 帳號下的其他程式仍可能解密。
 - 只新增事件或經確認整日清除。手寫文字最多 1,500 個 UTF-16 單位，統一 CRLF 並去除首尾空白後，同日同文只存一次。任務依 ID 在現存日記中跨日去重。新增任務時需解密查核其他日期，歷史量大時較慢，若無法核對則拒絕新增。手寫文字與查詢只讀目標日期。

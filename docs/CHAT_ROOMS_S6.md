@@ -2,6 +2,8 @@
 
 2026-12-23，feature/chat-rooms-s6，開工基底 main 95388479a23889a50b62d83946363c8ed88c230b。待 Master 真人驗收，未合併、未推送、未部署。只有隔離腳本編譯 S6。正式聊天沒有接入摘要或讀取真實對話。
 
+以上為開工時的紀錄。後續合成預覽已通過真人驗收，見[進度紀錄](PROJECT_STATUS.md)。基準 `810193a` 的 `Build.ps1:31` 已納入 `ChatRoomSummary.cs` 與 `RoomQwen.cs`。編譯清單本身無法證明正式聊天已啟用摘要。部署狀態未核實。
+
 ## 隔離驗收
 
 在 Sunday-S6 worktree 執行。每次在 %TEMP% 建立新的 SundayRoomsS6-GUID 目錄與合成資料。腳本沒有真實資料路徑參數，也不啟動正式 Sunday。

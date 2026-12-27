@@ -2,6 +2,8 @@
 
 2026-12-23，基底 main 2b79414。隔離測試與預覽，待 Master 真人驗收。未合併、未部署。
 
+以上為開工時的紀錄。後續合成預覽已通過真人驗收，見[進度紀錄](PROJECT_STATUS.md)。基準 `810193a` 的 `Build.ps1:31` 未列入 `ChatRoomSchedule.cs`，驗收範圍為隔離排程。部署狀態未核實。
+
 ## 邊界
 
 - Source/ChatRoomSchedule.cs 的 SummarySchedule 預設關閉。宿主提供獨立的 ChatRoomStore 和 IDiaryProbe，Start 啟動單一背景計時器，Enable(true) 才授權排程。Enable(false) 保留佇列、計數與歷史，Dispose 釋放租約。沿用 S6 的獨立編譯方式，正式聊天、正式啟動流程和 Build.ps1 均未接線。
