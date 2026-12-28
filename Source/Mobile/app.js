@@ -129,22 +129,30 @@ function stamp(date, today = new Date()) {
     date.getFullYear() + '/' + two(date.getMonth()+1) + '/' + two(date.getDate()) + ' ';
   return day + two(date.getHours()) + ':' + two(date.getMinutes());
 }
-function messageLabel(m) {
+function messageName(m) {
   const label = document.createElement('strong');
-  label.textContent = (m.role === 'user' ? '你' : m.role === 'tool' ? '工具' : 'Sunday') +
-    (m.incomplete ? ' · 未完成' : '');
+  label.textContent = m.role === 'user' ? '你' : m.role === 'tool' ? '工具' : 'Sunday';
+  return label;
+}
+function messageTime(m) {
   const date = m.created ? new Date(m.created) : null;
-  if (date && Number.isFinite(date.getTime())) {
-    const time = document.createElement('time');
-    time.dateTime = date.toISOString();
-    time.textContent = stamp(date);
-    label.append(time);
-  } else label.textContent += ' · 時間未知';
+  if (!date || !Number.isFinite(date.getTime())) return null;
+  const time = document.createElement('time');
+  time.dateTime = date.toISOString();
+  time.textContent = stamp(date);
+  return time;
+}
+function messageLabel(m) {
+  const label = messageName(m), time = messageTime(m);
+  if (m.incomplete) label.textContent += ' · 未完成';
+  if (time) label.append(time);
+  else label.textContent += ' · 時間未知';
   return label;
 }
 function bubble(m) {
-  const row = document.createElement('article'), label = messageLabel(m);
+  const row = document.createElement('article'), label = messageName(m);
   row.className = m.role;
+  if (m.incomplete) row.classList.add('incomplete');
   const content = document.createElement('div');
   content.className = 'bubble';
   row.append(label,content);
@@ -166,13 +174,31 @@ function bubble(m) {
     if (m.kind !== 'text') content.className += ' placeholder';
     content.append(m.kind === 'text' ? m.text : '〔' + kinds[m.kind] + ' · 請在桌面查看〕');
   }
+  const meta = document.createElement('span');
+  meta.className = 'message-meta';
+  if (m.incomplete) meta.textContent = '未完成 · ';
+  meta.append(messageTime(m) || '時間未知');
+  content.append(meta);
   return row;
 }
-function nearBottom(view = $('scroll')) {
-  return view.scrollHeight - view.clientHeight - view.scrollTop <= 48;
+// Compare adjacent rendered rows so loading an older page also joins its boundary.
+function groupMessage(previous, row) {
+  if (!previous || !row || previous.classList[0] !== row.classList[0] ||
+      previous.classList.contains('incomplete') || row.classList.contains('incomplete')) return;
+  const before = previous.querySelector('time'), time = row.querySelector('time');
+  if (!before || !time) return;
+  const start = new Date(before.dateTime), end = new Date(time.dateTime);
+  if (end >= start && end - start <= 5 * 60 * 1000 && start.toDateString() === end.toDateString()) {
+    row.classList.add('continued');
+    row.replaceChildren(row.lastElementChild);
+  }
+}
+function nearBottom(view = $('scroll'), height = view.clientHeight) {
+  return view.scrollHeight - height - view.scrollTop <= 48;
 }
 function bottom() {
-  $('scroll').scrollTop = $('scroll').scrollHeight;
+  const view = $('scroll');
+  view.scrollTop = Math.max(0, view.scrollHeight - view.clientHeight);
   $('bottom').hidden = true;
 }
 let synced;
@@ -239,6 +265,7 @@ async function historyPage(cursor = '', force = false) {
   next = page.next;
   $('older').hidden = !next;
   const rows = page.messages.map(bubble);
+  for (let i = 1; i < rows.length; i++) groupMessage(rows[i-1],rows[i]);
   if (Number.isInteger(page.focus)) {
     list.replaceChildren(...rows);
     deferred = true;
@@ -253,8 +280,10 @@ async function historyPage(cursor = '', force = false) {
     target.scrollIntoView({block:'center'});
     return;
   }
-  if (cursor) list.prepend(...rows);
-  else list.replaceChildren(...(rows.length ? rows : ['還沒有訊息']));
+  if (cursor) {
+    groupMessage(rows[rows.length-1],list.children[0]);
+    list.prepend(...rows);
+  } else list.replaceChildren(...(rows.length ? rows : ['還沒有訊息']));
   if (cursor) view.scrollTop = top + view.scrollHeight - height;
   else {
     deferred = false;
@@ -626,6 +655,15 @@ $('pair').onsubmit = event => {
 };
 $('older').onclick = () => next && action(() => historyPage(next));
 $('bottom').onclick = () => deferred ? action(() => historyPage('',true)) : bottom();
+// A wrapped status or delivery notice can shrink the thread after history renders.
+if (window.ResizeObserver) {
+  let previousHeight = 0;
+  new window.ResizeObserver(() => {
+    const view = $('scroll'), height = view.clientHeight;
+    if (height && height < previousHeight && !deferred && nearBottom(view,previousHeight)) bottom();
+    previousHeight = height;
+  }).observe($('scroll'));
+}
 $('scroll').onscroll = () => {
   $('bottom').hidden = !deferred && nearBottom();
   if (!page && $('scroll').scrollTop <= 1 && navigator.onLine) $('older').onclick();
