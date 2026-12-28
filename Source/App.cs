@@ -403,6 +403,8 @@ namespace WhaleDesk {
    var settings=host.Settings;
    var services=new SettingsServices{
     Mobile=ShowMobile,
+    CloudTrial=owner=>new CloudTrialWindow(new CloudTrial(new LocalTrialTransport(),
+     System.IO.Path.Combine(Storage.Root,"CloudTrial"))){Owner=owner}.ShowDialog(),
     Catalog=client.Models,
     Record=message=>diagnostics.Record(message,DateTime.Now),
     Probe=(endpoint,model)=>ManualDiagnostics.Read(endpoint,model),

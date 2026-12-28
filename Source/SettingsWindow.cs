@@ -20,6 +20,7 @@ namespace WhaleDesk {
   internal Func<bool,Task<bool>> Connect;
   internal Func<string> ConnectionDetail;
   internal Action Stop,Mobile;
+  internal Action<Window> CloudTrial;
  }
 
  internal abstract class ConnectionPage : Window {
@@ -104,6 +105,7 @@ namespace WhaleDesk {
    Details=NightPage.Button(tools,"連線診斷");
    CatalogStatus=NightPage.Label(local,"檢查連線會更新模型清單，保留內建選項。兩項檢查都不儲存。");
    if(api.Mobile!=null)NightPage.Button(tools,"手機連線與配對").Click+=delegate{api.Mobile();};
+   if(api.CloudTrial!=null)NightPage.Button(tools,"雲端試作（僅模擬）").Click+=delegate{api.CloudTrial(this);};
    var preferences=Card(RightPane,"啟動偏好");
    Auto.IsChecked=auto;Login.IsChecked=login;
    Toggle(Auto,"啟動時自動載入模型並連線");preferences.Children.Add(Auto);
