@@ -94,8 +94,10 @@ namespace WhaleDesk {
    foreach(var pair in input){
     if(pair.Key!=Code&&pair.Key!=Topic)continue;
     string value=pair.Value as string;
+    // Conservative trial guard: allow spaced division, reject path-like separators
+    // and display controls. This cannot classify arbitrary pasted prose as private.
     if(String.IsNullOrWhiteSpace(value)||value.Length>8192||
-       Regex.IsMatch(value,@"[\\]|[A-Za-z]:/|(?:^|[\s""'(=~.]|/)/[\w.]|[\u202a-\u202e\u2066-\u2069]"))
+       Regex.IsMatch(value,@"\\|(?<!\s)/|/(?!\s)|[\u202a-\u202e\u2066-\u2069]"))
      throw new ArgumentException();
     allowed.Add(pair.Key,value);
    }

@@ -49,7 +49,7 @@ namespace WhaleDesk {
    Target.SelectionChanged+=delegate{Edited();};
    Preview.Click+=delegate{
     if(!Preview.IsEnabled)return;
-    Reset("請檢查公開問題與程式碼，移除路徑或不支援的字元。");
+    Reset("請填公開問題。每欄限 8192 字元，請移除路徑、反斜線與方向控制字元，除號兩側需留空白。");
     var fields=new Dictionary<string,object>{{CloudRoute.Topic,Topic.Text}};
     if(!String.IsNullOrWhiteSpace(Code.Text))fields.Add(CloudRoute.Code,Code.Text);
     try{PreviewText.Text=trial.Preview((TrialProvider)Target.SelectedItem,CloudRoute.TaskName,fields);}
