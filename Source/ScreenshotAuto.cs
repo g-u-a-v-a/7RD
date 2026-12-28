@@ -35,6 +35,13 @@ namespace WhaleDesk {
   CancellationTokenSource active;
   DateTimeOffset due;
   bool disposed,manual,paused,processing;
+  internal bool KeepWindow {
+   get{
+    if(!Monitor.TryEnter(gate))return true;
+    try{return processing||(options.Enabled&&!paused);}
+    finally{Monitor.Exit(gate);}
+   }
+  }
   string state="等待空閒",warning="",failure="";
 
   internal ScreenshotAuto(ScreenshotClassifier worker,IDiaryProbe pressure,Func<DateTimeOffset> now=null,bool schedule=true){

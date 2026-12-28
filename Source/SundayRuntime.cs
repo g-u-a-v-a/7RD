@@ -55,6 +55,67 @@ namespace WhaleDesk {
    }return count;
   }
  }
+ // Keep a possible context echo out of streamed bubbles, even across token boundaries.
+ internal sealed class CandidateEcho {
+  const string Label="可核對的候選資料";
+  static readonly System.Text.RegularExpressions.Regex Header=new System.Text.RegularExpressions.Regex(
+   Label+@"\s*[:：]\s*(?<fence>```(?:json)?\s*)?(?=$|\{\s*""(?:files|apps)""\s*:\s*(?:\[|null))");
+  string pending="";
+  bool streamed;
+  internal string ToolContext;
+  public string Push(string chunk){
+   string text=pending+chunk;
+   int cut=text.IndexOf(Label,StringComparison.Ordinal);
+   int brace=ToolContext==null?-1:text.IndexOf('{');
+   if(brace>=0&&(cut<0||brace<cut))cut=brace;
+   if(cut<0){
+    cut=text.Length;
+    for(int n=Math.Min(Label.Length-1,text.Length);n>0;n--)
+     if(text.EndsWith(Label.Substring(0,n),StringComparison.Ordinal)){cut-=n;break;}
+   }
+   while(cut>0&&(Char.IsWhiteSpace(text[cut-1])||"、，,；;：:".Contains(text[cut-1])))cut--;
+   streamed|=cut>0;
+   pending=text.Substring(cut);
+   return text.Substring(0,cut);
+  }
+  public string Finish(){
+   // An unlabelled tool response must match the actual payload for this turn.
+   if(ToolContext!=null)pending=pending.Replace(ToolContext,"");
+   string tail=Clean(pending,streamed);
+   pending="";
+   return tail;
+  }
+  // ContextBuilder clips long lists. A truncated tagged object ends at EOF.
+  static int End(string text,int start){
+   int depth=0;bool quoted=false;
+   for(int i=start;i<text.Length;i++){
+    char c=text[i];
+    if(quoted&&c=='\\'){i++;continue;}
+    if(c=='"')quoted=!quoted;
+    if(quoted)continue;
+    if(c=='{')depth++;
+    if(c=='}'&&--depth==0)return i+1;
+   }
+   return text.Length;
+  }
+  public static string Clean(string text,bool streamed=false){
+   for(var match=Header.Match(text);match.Success;match=Header.Match(text,match.Index)){
+    int end=End(text,match.Index+match.Length);
+    if(match.Groups["fence"].Success){
+     int close=text.IndexOf("```",end,StringComparison.Ordinal);
+     if(close>=0&&String.IsNullOrWhiteSpace(text.Substring(end,close-end)))end=close+3;
+    }
+    if(end<text.Length&&"。，；、".Contains(text[end]))end++;
+    text=text.Remove(match.Index,end-match.Index);
+    if(String.IsNullOrWhiteSpace(text.Substring(match.Index))){
+     string prefix=text.Substring(0,match.Index).TrimEnd();
+     string sentence=prefix.TrimEnd('、','，',',','；',';','：',':').TrimEnd();
+     return (streamed||sentence.Length>0)&&sentence!=prefix?sentence+"。":sentence;
+    }
+   }
+   return text;
+  }
+ }
  public sealed class SundayRuntime {
   readonly ISundayModel model;readonly ISundayTools tools;readonly ISundayRunStore store;readonly Action<Message,string> observe;int running;
   public SundayRuntime(ISundayModel model,ISundayTools tools,ISundayRunStore store,Action<Message,string> observe=null){if(model==null||tools==null||store==null)throw new ArgumentNullException();this.model=model;this.tools=tools;this.store=store;this.observe=observe;}
@@ -72,8 +133,10 @@ namespace WhaleDesk {
    Action<string,string,string> state=(value,notice,tool)=>{run.State=value;run.Notice=notice;run.UpdatedUtc=DateTime.UtcNow;run.Events.Add(new SundayRunEvent{Sequence=run.Events.Count+1,AtUtc=run.UpdatedUtc,State=value,Tool=tool,Evidence=lastOutcome==null||lastOutcome.LaunchEvidence==null?null:lastOutcome.LaunchEvidence.State});store.SaveRun(run);emit("state",notice);};
    Action save=()=>{store.SaveConversation(conversation);emit("changed",null);};
    Func<ToolOutcome,Message> record=result=>{var message=OutcomeMessage(result,run.Id);conversation.Messages.Add(message);if(message.LaunchEvidence!=null)conversation.PendingLaunchMessageId=message.Id;lastOutcome=message;save();return message;};
-   Action<string,string> delta=(kind,chunk)=>{if(kind=="text"){answer+=chunk;emit("text",chunk);}else emit("activity",kind);};
-   Action reset=()=>{answer="";emit("reset",null);};
+   var echo=new CandidateEcho();
+   Action<string> append=text=>{if(text.Length>0){answer+=text;emit("text",text);}};
+   Action<string,string> delta=(kind,chunk)=>{if(kind=="text")append(echo.Push(chunk));else emit("activity",kind);};
+   Action reset=()=>{echo=new CandidateEcho();answer="";emit("reset",null);};
    try {
     token.ThrowIfCancellationRequested();var previous=conversation.Messages.LastOrDefault();
     if(previous!=null&&previous.Source=="tool"&&previous.Help!=null)run.ContinuesRunId=previous.RuntimeTaskId;
@@ -110,6 +173,7 @@ namespace WhaleDesk {
        offered=openTool==null?null:new[]{openTool};
        if(run.Steps>=3){state("incomplete","沒有可核對的啟動紀錄，本次未啟動程式。",null);break;}
        state("planning","正在重新確認操作需求",null);
+       echo.ToolContext=LocalClient.ToolContext(outcome);
        reply=await model.Continue(settings,conversation,call,outcome,offered,delta,token);run.ModelComplete=Complete(reply);token.ThrowIfCancellationRequested();
        if(offered!=null&&reply.Calls.Count==0)throw new MissingActionCallException();
        continue;
@@ -127,7 +191,7 @@ namespace WhaleDesk {
      if(outcome.LaunchEvidence!=null&&outcome.LaunchEvidence.State=="user_cancelled"){state("cancelled",outcome.LaunchEvidence.Detail,null);break;}
      if(outcome.Help!=null||!outcome.Success){
       state("planning","正在判斷缺少的資訊",null);
-      try{using(var limit=CancellationTokenSource.CreateLinkedTokenSource(token)){limit.CancelAfter(TimeSpan.FromSeconds(75));string question=await model.Ask(settings,outcome,limit.Token);if(!ActionEvidence.ClaimsExecution(question))outcome.Text+="\n\nSunday："+SecureFiles.Clip(question,600);}}
+      try{using(var limit=CancellationTokenSource.CreateLinkedTokenSource(token)){limit.CancelAfter(TimeSpan.FromSeconds(75));string question=CandidateEcho.Clean(await model.Ask(settings,outcome,limit.Token));if(!String.IsNullOrWhiteSpace(question)&&!ActionEvidence.ClaimsExecution(question))outcome.Text+="\n\nSunday："+SecureFiles.Clip(question,600);}}
       catch(OperationCanceledException){if(token.IsCancellationRequested)throw;outcome.Text+="\n模型追問逾時，請依上面的工具結果補充資訊。";}
       catch(Exception){outcome.Text+="\n模型暫時無法整理追問，請依上面的工具結果補充資訊。";}
       CopyOutcome(saved,outcome);save();state(outcome.Help!=null?"needs_input":"failed",outcome.Help!=null?"等待你補充或確認位置 · 下次回覆也會先由模型判斷":"本次操作未完成，請查看工具結果",null);break;
@@ -137,8 +201,10 @@ namespace WhaleDesk {
      if(call.Name!="list_apps"&&call.Name!="search_files"){state("completed","模型已判斷，工具結果與紀錄已保存",null);break;}
      if(run.Steps==3){state("incomplete","已完成查詢，但已達本次三步上限；後續操作尚未執行。",null);run.Incomplete=true;break;}
      state("planning","正在核對工具結果並決定下一步",null);reset();offered=settings.LocalToolsEnabled?tools.Offered(user.Text,false):null;
+     echo.ToolContext=LocalClient.ToolContext(outcome);
      reply=await model.Continue(settings,conversation,call,outcome,offered,delta,token);run.ModelComplete=Complete(reply);token.ThrowIfCancellationRequested();
     }
+    append(echo.Finish());
     if(run.State=="planning"){
      if(!vision&&ActionEvidence.ClaimsExecution(answer)){reset();throw new MissingActionCallException();}
      if(reply.Finish=="length"){answerIncomplete=true;state("incomplete","已達單次輸出上限，可請我縮短回答或接著說。",null);}
@@ -154,6 +220,7 @@ namespace WhaleDesk {
     state(token.IsCancellationRequested?"cancelled":"failed",failure,null);
    }finally{
     try{run.Incomplete=run.Incomplete||answerIncomplete||run.State=="failed"||run.State=="cancelled"||run.State=="incomplete";
+     answer+=echo.Finish();
      if(answer.Length>0)conversation.Messages.Add(new Message("assistant"){Source=vision?"vision":null,Text=answer,Incomplete=run.Incomplete,RuntimeTaskId=run.Id});
      store.SaveConversation(conversation);store.SaveRun(run);emit("changed",null);
     }finally{Interlocked.Exchange(ref running,0);}

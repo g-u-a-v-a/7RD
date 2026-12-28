@@ -280,13 +280,17 @@ internal static class ScreenshotClassifierTests {
   var chat=new Button{Content="傳送"};
   var owner=new Window{Content=chat,ShowInTaskbar=false,Width=200,Height=120};
   owner.Show();
+  var pet=new Window{ShowInTaskbar=false,Width=50,Height=50};pet.Show();
   var other=new Button{Content="測試工具"};
   var nav=new ToolNavigation(new Dictionary<string,Action<System.Windows.Controls.Panel>>{
    {ScreenshotPage.Title,p=>p.Children.Add(host)},{"搜尋檔案",p=>p.Children.Add(other)}
   });
   nav.Select(ScreenshotPage.Title);
   var window=new Window{Owner=owner,Content=nav,Width=580,Height=700,ShowInTaskbar=false};
-  ToolboxVisibility.Attach(window,()=>page.Running);
+  bool restore=false;
+  Action collapse=()=>restore|=ToolboxVisibility.HideAll(owner,window,pet);
+  ToolboxVisibility.Attach(window,()=>page.Occupied,collapse);
+  ToolboxVisibility.Attach(owner,()=>page.Running,collapse);
   try{
    ToolboxVisibility.Show(window);
    Action layout=()=>{window.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));window.UpdateLayout();};
@@ -339,9 +343,15 @@ internal static class ScreenshotClassifierTests {
    Check(Find<TextBlock>(host).Any(t=>t.Text.Contains("暫停盤點、搬移"))&&!button("復原上一批").IsEnabled,"conflicting actions explain why disabled");
    window.WindowState=WindowState.Minimized;layout();
    Check(!window.IsVisible&&page.Running,"minimize hides tools without ending inference");
+   Check(!owner.IsVisible&&!pet.IsVisible,"minimize clears chat and pet during inference");
    next=new TaskCompletionSource<string>();
    firstReply.SetResult("聊天|高");wait(()=>calls==3);
-   ToolboxVisibility.Show(window);layout();
+   pet.Show();ToolboxVisibility.Show(owner);
+   if(restore)ToolboxVisibility.Show(window);layout();
+   Check(owner.IsVisible&&pet.IsVisible&&window.IsVisible,"tray restores group");
+   owner.Close();layout();
+   Check(!owner.IsVisible&&!window.IsVisible&&!pet.IsVisible&&page.Running,"chat close collapses group");
+   pet.Show();ToolboxVisibility.Show(owner);ToolboxVisibility.Show(window);layout();
    Check(window.IsVisible&&page.Progress.Contains("1/5")&&calls==3&&button("取消分類").IsEnabled,"hidden work advances and reopen retains count without resubmission");
    run("取消分類");next.SetResult("文件|低");
    Check(list.Items.Cast<ScreenshotItem>().First().Category=="聊天"&&list.Items.Cast<ScreenshotItem>().Skip(1).First().Category=="2026-11","reopened cancel keeps completed rows and month fallback");
@@ -349,6 +359,7 @@ internal static class ScreenshotClassifierTests {
    click("內容分類");wait(()=>calls==4);
    window.Close();layout();
    Check(!window.IsVisible&&page.Running,"close during inference behaves like hide");
+   Check(!owner.IsVisible&&!pet.IsVisible,"tools close collapses group");
    page.Cancel();wait(()=>!page.Running);
    next.SetResult("文件|低");next=null;
    ToolboxVisibility.Show(window);layout();
@@ -432,6 +443,6 @@ internal static class ScreenshotClassifierTests {
    Check(first.Failure!=null&&sent==3&&result.Contains("已變更 1 張"),"changed image skipped before transport");
    page.Choose(sub);
    Check(!button("內容分類").IsEnabled&&list.Items.Count==0,"changing folders clears classification scope");
-  }finally{page.Cancel();window.Close();owner.Close();}
+  }finally{page.Cancel();window.Close();owner.Close();pet.Close();}
  }
 }

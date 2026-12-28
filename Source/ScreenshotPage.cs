@@ -19,6 +19,7 @@ namespace WhaleDesk {
   readonly ComboBox batchChoice=new ComboBox{ItemsSource=ScreenshotClassifier.Choices(),MinWidth=98};
   bool lowOnly;
   CancellationTokenSource running;
+  internal bool Occupied {get;private set;}
   internal bool Running {get{return running!=null;}}
   internal string Progress {get;private set;}
   internal void Cancel(){if(running!=null)running.Cancel();}
@@ -33,9 +34,8 @@ namespace WhaleDesk {
    var controls=new WrapPanel();
    var actions=new WrapPanel();
    var bar=new WrapPanel();
-   bool occupied=false;
    var autoControls=auto==null?null:Automatic(page,auto,confirm,working=>{
-    if(!occupied)controls.IsEnabled=actions.IsEnabled=bar.IsEnabled=!working;
+    if(!Occupied)controls.IsEnabled=actions.IsEnabled=bar.IsEnabled=!working;
    });
    var scope=page.Section("盤點範圍");
    NightPage.Label(scope,"盤點最多 "+ScreenshotPlan.Limit+" 張，略過根目錄下的「整理後」。勾選不會更動檔案，確認搬移後才會寫入復原紀錄。");
@@ -118,7 +118,7 @@ namespace WhaleDesk {
    list.SelectionChanged+=(s,e)=>{if(e.OriginalSource==list)Preview.Select(plan.Root,list.SelectedItem as ScreenshotItem);};
    Action<string> operation=reason=>{
     bool free=reason==null;
-    occupied=!free;
+    Occupied=!free;
     conflict.Text=reason;
     conflict.Visibility=free?Visibility.Collapsed:Visibility.Visible;
     controls.IsEnabled=actions.IsEnabled=list.IsEnabled=free;

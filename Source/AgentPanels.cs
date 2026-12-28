@@ -1,6 +1,7 @@
 ﻿using System;using System.IO;using System.Linq;using System.Threading;using System.Threading.Tasks;using System.Collections.Generic;using System.Windows;using System.Windows.Controls;using System.Windows.Media.Imaging;using Forms=System.Windows.Forms;
 namespace WhaleDesk {
  public class OrganizePanel:SecurePanel {
+  internal bool Running {get{return Active!=null;}}
   string folder="";OrganizePlan plan;readonly TextBlock chosen=PageLabel("尚未選擇資料夾");readonly ComboBox mode=new ComboBox{ItemsSource=new[]{"類型","月份"},SelectedIndex=0,Margin=new Thickness(0,4,8,8)};readonly ListBox items=new ListBox{Height=220},history=new ListBox{Height=130};readonly TextBox detail=ReadBox("",100);
   public OrganizePanel(Window owner):base(owner,"檔案整理","預覽選定資料夾的頂層檔案，依類型或修改月份分類。搬移前備份，不覆寫同名檔，可撤銷。"){
    Body.Children.Add(chosen);var top=Bar();top.Children.Add(ActionButton("選擇資料夾",t=>{using(var picker=new Forms.FolderBrowserDialog{Description="選擇要整理的資料夾（只處理頂層檔案）",ShowNewFolderButton=false})if(picker.ShowDialog()==Forms.DialogResult.OK){folder=FileOrganizer.CheckedRoot(picker.SelectedPath);chosen.Text=folder;plan=null;items.ItemsSource=null;}return Task.FromResult(0);}));Section("分類方式");Body.Children.Add(mode);

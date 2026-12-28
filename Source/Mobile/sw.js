@@ -1,11 +1,16 @@
-const cacheName = 'sunday-shell-10';
+// Bump for every shell asset change, including HTML and icons.
+const cacheName = 'sunday-shell-12';
 const shell = ['/', '/app.js', '/app.css', '/icon-180.png', '/icon-192.png', '/icon-512.png', '/icon.svg', '/manifest.webmanifest'];
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(shell)));
+  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(shell)).then(() => self.skipWaiting()));
 });
-// Let existing clients finish on their original shell before retiring it.
 self.addEventListener('activate', event => {
-  event.waitUntil(caches.delete('sunday-shell-09'));
+  event.waitUntil((async () => {
+    const old = (await caches.keys()).filter(name =>
+      /^sunday-shell-[0-9]+$/.test(name) && name !== cacheName);
+    await Promise.all(old.map(name => caches.delete(name)));
+    await self.clients.claim();
+  })());
 });
 self.addEventListener('fetch', event => {
   const r = event.request;

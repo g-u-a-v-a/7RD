@@ -251,7 +251,7 @@ internal static class ScreenshotAutoTests {
   var page=new ScreenshotPage(host,CancellationToken.None,m=>{prompts++;return allow;},config,worker,service);
   var window=new Window{Content=host,Width=580,Height=700,ShowInTaskbar=false};
   try{
-   ToolboxVisibility.Attach(window,()=>page.Running);
+   ToolboxVisibility.Attach(window,()=>page.Occupied||service.KeepWindow);
    ToolboxVisibility.Show(window);
    Action layout=()=>{window.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle,new Action(()=>{}));window.UpdateLayout();};
    layout();
@@ -309,6 +309,9 @@ internal static class ScreenshotAutoTests {
    ToolboxVisibility.Show(window);layout();
    Check(!button("執行搬移").IsEnabled&&button("取消自動分類").IsEnabled&&
     ScreenshotClassifierTests.Find<TextBlock>(host).Any(t=>t.Text.Contains("暫停手動盤點")),"auto classification explains blocked manual operations after reopening");
+   window.Close();layout();
+   Check(!window.IsVisible&&!work.IsCompleted&&service.KeepWindow,"close keeps automatic request alive");
+   ToolboxVisibility.Show(window);layout();
    button("取消自動分類").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    late.SetResult("遊戲|高");
    work.GetAwaiter().GetResult();
