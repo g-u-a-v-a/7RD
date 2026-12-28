@@ -25,9 +25,15 @@ async function verify(origin, code, command) {
   const listeners = {};
   const cached = [], retired = [];
   const cache = {addAll: paths => cached.push(...paths), match: async p => p};
-  vm.runInNewContext(await script('sw.js'), {
-    URL, self:{location:{origin},addEventListener:(name,fn) => listeners[name]=fn},
-    caches:{open:async name => {assert.equal(name,'sunday-shell-10');return cache;},
+  const workerSource=await script('sw.js');
+  assert.doesNotMatch(workerSource,/localStorage|sessionStorage|indexedDB/);
+  const version=workerSource.match(/const cacheName = '(sunday-shell-([0-9]+))'/);
+  assert.ok(Number(version[2])>10);
+  const lifecycle=[];
+  vm.runInNewContext(workerSource, {
+    URL, self:{location:{origin},skipWaiting:()=>lifecycle.push(cached.length),clients:{claim:()=>lifecycle.push(retired.length)},addEventListener:(name,fn) => listeners[name]=fn},
+    caches:{keys:async()=>['sunday-shell-09','sunday-shell-10',version[1],'sunday-shell-user','other'],
+      open:async name => {assert.equal(name,version[1]);return cache;},
       delete:async name => retired.push(name)}
   });
   let install;
@@ -38,13 +44,15 @@ async function verify(origin, code, command) {
   assert.equal(retired.length,0);
   listeners.activate({waitUntil:p => install=p});
   await install;
-  assert.deepEqual(retired,['sunday-shell-09']);
+  assert.deepEqual(retired,['sunday-shell-09','sunday-shell-10']);
+  assert.deepEqual(lifecycle,[8,2]);
+  console.log('PASS install before skipWaiting, scoped cleanup before claim, no pairing storage');
   for (const route of cached) {
     let response;
     listeners.fetch({request:new Request(origin+route),respondWith:p => response=p});
     assert.equal(await response,route);
   }
-  console.log('PASS new worker retires only 09 at activation and serves cached assets offline');
+  console.log('PASS new worker retires only old shells at activation and serves cached assets offline');
   for (const route of ['/api/search','/api/manage','/api/candidates','/api/candidate','/api/status','/api/tasks','/api/task','/api/history','/api/rooms','/api/messages','/api/pair','/?code=0','/other']) {
     listeners.fetch({request:new Request(origin+route),respondWith:() => assert.fail('unexpected interception')});
   }
@@ -85,16 +93,19 @@ async function verify(origin, code, command) {
   const keys=[];
   let nodes, drop=false, decisions=0, loseDecision=false;
   const js = await script('app.js');
+  let reloads=0, checks=0;
+  const worker={controller:{},addEventListener:(name,fn)=>listeners[name]=fn,
+    register:async()=>({update:async()=>checks++})};
   async function screen() {
     nodes = {};
     for (const [,id] of html.matchAll(/id="([^"]+)"/g)) nodes[id]=element();
     const env = {
-      crypto:require('node:crypto').webcrypto, navigator:{onLine:true},AbortController,
-      setTimeout,clearTimeout,setInterval:(fn,ms)=>{listeners.tick=fn;assert.equal(ms,15000);},
+      crypto:require('node:crypto').webcrypto, navigator:{onLine:true,serviceWorker:worker},AbortController,
+      setTimeout,clearTimeout,setInterval:(fn,ms)=>{if(ms===3600000)return; listeners.tick=fn;assert.equal(ms,15000);},
       document:{body:element(),addEventListener:(name,fn)=>listeners[name]=fn,getElementById:id => nodes[id],
         querySelectorAll:s => s==='#history time' ? [] : [...Object.values(nodes),...nodes.rooms.children],
         createElement:element},
-      window:{innerHeight:640,visualViewport:{height:640,scale:1,addEventListener:(name,fn)=>listeners['visual'+name]=fn},
+      window:{location:{reload:()=>reloads++},innerHeight:640,visualViewport:{height:640,scale:1,addEventListener:(name,fn)=>listeners['visual'+name]=fn},
         addEventListener:(name,fn) => listeners[name]=fn,matchMedia:() => ({matches:true,addEventListener(){}})},
       localStorage,sessionStorage,
       fetch:async (url,opts) => {
@@ -124,6 +135,13 @@ async function verify(origin, code, command) {
   const type=value=>{nodes.message.value=value; nodes.message.oninput();};
   const messages=()=>nodes.history.children.map(row=>row.children?.[1]);
   let env=await screen();
+  listeners.controllerchange();
+  assert.equal(reloads,0);
+  nodes.updateShell.onclick(); nodes.updateShell.onclick();
+  assert.equal(reloads,1);
+  console.log('PASS only one explicit reload');
+  reloads=0;
+  env=await screen();
   const live=env.fetch;
   env.fetch=async()=>{throw new TypeError('disabled');};
   nodes.code.value='00000000';
@@ -138,6 +156,19 @@ async function verify(origin, code, command) {
   assert.equal(nodes.thread.hidden,false);
   assert.equal(nodes.rooms.children.length,4);
   console.log('PASS pair and list rooms');
+  const paired=localStorage.getItem('sunday-device');
+  assert.ok(paired);
+  listeners.focus();
+  assert.equal(checks,1);
+  type('合成草稿');
+  listeners.controllerchange();
+  assert.equal(nodes.updateShell.hidden,false);
+  nodes.updateShell.onclick();
+  assert.equal(reloads,0);
+  assert.equal(nodes.message.value,'合成草稿');
+  assert.equal(localStorage.getItem('sunday-device'),paired);
+  type('');
+  console.log('PASS foreground update prompts and protects draft and token');
   assert.match(nodes.state.textContent,/已連線 · 閒置/);
   assert.match(nodes.taskSummary.textContent,/任務 · /);
   await command('busy');
@@ -386,6 +417,11 @@ async function verify(origin, code, command) {
   await listeners.online();
   drop=true;
   const sending=nodes.chat.onsubmit(submit);
+  listeners.controllerchange();
+  nodes.updateShell.onclick();
+  assert.equal(reloads,0);
+  assert.match(nodes.notice.textContent,/操作完成/);
+  console.log('PASS no reload during send');
   await nodes.chat.onsubmit(submit);
   assert.match(nodes.state.textContent,/送出中/);
   assert.equal(nodes.send.disabled,true);

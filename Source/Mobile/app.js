@@ -712,7 +712,35 @@ window.addEventListener('online', () => {
   if (working) reconnect = true;
   else return action(connect);
 });
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {
-  $('notice').textContent = '離線外殼無法使用。';
-});
+if ('serviceWorker' in navigator) {
+  const worker = navigator.serviceWorker, update = $('updateShell');
+  let controlled = !!worker.controller, reloading = false;
+  worker.addEventListener('controllerchange', () => {
+    if (controlled) update.hidden = false;
+    controlled = true;
+  });
+  update.onclick = () => {
+    if (reloading) return;
+    if (working || sending || $('review').open) {
+      $('notice').textContent = '請等操作完成後再更新。';
+      return;
+    }
+    if ($('message').value || Object.keys(drafts).length) {
+      $('notice').textContent = '聊天室仍有草稿，請先送出或清空再更新。';
+      return;
+    }
+    reloading = true;
+    window.location.reload();
+  };
+  worker.register('/sw.js',{updateViaCache:'none'}).then(registration => {
+    const check = () => {
+      if (!document.hidden && navigator.onLine) registration.update().catch(() => {});
+    };
+    document.addEventListener('visibilitychange',check);
+    window.addEventListener('focus',check);
+    setInterval(check, 60 * 60 * 1000);
+  }).catch(() => {
+    $('notice').textContent = '離線外殼無法使用。';
+  });
+}
 action(connect);
