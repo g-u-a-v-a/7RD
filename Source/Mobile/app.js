@@ -145,6 +145,7 @@ function messageLabel(m) {
 function bubble(m) {
   const row = document.createElement('article'), label = messageLabel(m);
   row.className = m.role;
+  if (m.incomplete) row.classList.add('incomplete');
   const content = document.createElement('div');
   content.className = 'bubble';
   row.append(label,content);
@@ -168,11 +169,24 @@ function bubble(m) {
   }
   return row;
 }
-function nearBottom(view = $('scroll')) {
-  return view.scrollHeight - view.clientHeight - view.scrollTop <= 48;
+// Compare adjacent rendered rows so loading an older page also joins its boundary.
+function groupMessage(previous, row) {
+  if (!previous || !row || previous.classList[0] !== row.classList[0] ||
+      previous.classList.contains('incomplete') || row.classList.contains('incomplete')) return;
+  const before = previous.children[0].children[0], label = row.children[0], time = label.children[0];
+  if (!before || !time) return;
+  const start = new Date(before.dateTime), end = new Date(time.dateTime);
+  if (end >= start && end - start <= 5 * 60 * 1000 && start.toDateString() === end.toDateString()) {
+    row.classList.add('continued');
+    label.replaceChildren(time);
+  }
+}
+function nearBottom(view = $('scroll'), height = view.clientHeight) {
+  return view.scrollHeight - height - view.scrollTop <= 48;
 }
 function bottom() {
-  $('scroll').scrollTop = $('scroll').scrollHeight;
+  const view = $('scroll');
+  view.scrollTop = Math.max(0, view.scrollHeight - view.clientHeight);
   $('bottom').hidden = true;
 }
 let synced;
@@ -239,6 +253,7 @@ async function historyPage(cursor = '', force = false) {
   next = page.next;
   $('older').hidden = !next;
   const rows = page.messages.map(bubble);
+  for (let i = 1; i < rows.length; i++) groupMessage(rows[i-1],rows[i]);
   if (Number.isInteger(page.focus)) {
     list.replaceChildren(...rows);
     deferred = true;
@@ -253,8 +268,10 @@ async function historyPage(cursor = '', force = false) {
     target.scrollIntoView({block:'center'});
     return;
   }
-  if (cursor) list.prepend(...rows);
-  else list.replaceChildren(...(rows.length ? rows : ['還沒有訊息']));
+  if (cursor) {
+    groupMessage(rows[rows.length-1],list.children[0]);
+    list.prepend(...rows);
+  } else list.replaceChildren(...(rows.length ? rows : ['還沒有訊息']));
   if (cursor) view.scrollTop = top + view.scrollHeight - height;
   else {
     deferred = false;
@@ -626,6 +643,15 @@ $('pair').onsubmit = event => {
 };
 $('older').onclick = () => next && action(() => historyPage(next));
 $('bottom').onclick = () => deferred ? action(() => historyPage('',true)) : bottom();
+// A wrapped status or delivery notice can shrink the thread after history renders.
+if (window.ResizeObserver) {
+  let previousHeight = 0;
+  new window.ResizeObserver(() => {
+    const view = $('scroll'), height = view.clientHeight;
+    if (height && height < previousHeight && !deferred && nearBottom(view,previousHeight)) bottom();
+    previousHeight = height;
+  }).observe($('scroll'));
+}
 $('scroll').onscroll = () => {
   $('bottom').hidden = !deferred && nearBottom();
   if (!page && $('scroll').scrollTop <= 1 && navigator.onLine) $('older').onclick();

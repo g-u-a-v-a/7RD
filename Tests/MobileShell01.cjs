@@ -44,7 +44,7 @@ async function verify(origin, code, command) {
   const workerSource=await script('sw.js');
   assert.doesNotMatch(workerSource,/localStorage|sessionStorage|indexedDB/);
   const version=workerSource.match(/const cacheName = '(sunday-shell-([0-9]+))'/);
-  assert.ok(Number(version[2])>=15);
+  assert.ok(Number(version[2])>=16);
   const lifecycle=[];
   vm.runInNewContext(workerSource, {
     URL, self:{location:{origin},skipWaiting:()=>lifecycle.push(cached.length),clients:{claim:()=>lifecycle.push(retired.length)},addEventListener:(name,fn) => listeners[name]=fn},
@@ -77,10 +77,11 @@ async function verify(origin, code, command) {
   console.log('PASS worker ignores API, credentials, queries and unknown paths');
   function element() {
     return {value:'',children:[],scrollHeight:500,scrollTop:0,clientHeight:500,offsetHeight:500,
-      style:{setProperty(k,v){this[k]=v;}},classList:{toggle(k,v){this[k]=v;},add(k){this[k]=true;}},
+      style:{setProperty(k,v){this[k]=v;}},classList:{toggle(k,v){this[k]=v;},add(k){this[k]=true;},contains(k){return !!this[k];}},
+      set className(value){this.classes=value;this.classList[0]=value.split(' ')[0];},get className(){return this.classes;},
       focus(){},scrollIntoView(opts){this.scrolled=opts.block;},setAttribute(k,v){this[k]=v;},
       showModal(){this.open=true;},close(){this.open=false;},
-      replaceChildren(...rows){this.children=rows;},append(...rows){this.children.push(...rows);},
+      replaceChildren(...rows){this.textContent='';this.children=rows;},append(...rows){this.children.push(...rows);},
       prepend(...rows){this.children.unshift(...rows);}};
   }
 
@@ -137,13 +138,21 @@ async function verify(origin, code, command) {
   assert.match(mobile,/main\s*\{[^}]*max-width:none/);
   assert.match(mobile,/aside\s*\{[^}]*position:fixed[^}]*width:min\(82vw,20rem\)/);
   assert.match(mobile,/#menu,#close,#shade\s*\{ display:block/);
-  assert.match(mobile,/#history article\s*\{ max-width:96%/);
-  assert.match(css,/#history article\.user\s*\{ margin-left:auto/);
+  assert.doesNotMatch(mobile,/#history article\s*\{ max-width:96%/);
+  assert.match(css,/#history article\.user\s*\{ align-self:flex-end; align-items:flex-end/);
   console.log('PASS layout: full width chat, bubbles and overlay drawer');
   assert.doesNotMatch(css,/min-width:\s*min\(\s*40%,\s*12rem\)/);
-  assert.match(css,/#history article \{[^}]*flex-wrap:wrap[^}]*width:fit-content; min-width:0; max-width:85%; margin:3px 0/);
-  assert.match(css,/#history \.bubble \{ width:fit-content; max-width:100%;[^}]*padding:4px 9px; line-height:1\.4/);
-  assert.match(css,/#history strong \{ order:1;[^}]*font-size:\.75rem; line-height:1\.2; margin:0/);
+  assert.match(css,/#history \{ display:flex; flex-direction:column; justify-content:flex-start/);
+  assert.doesNotMatch(css,/#history[^{]*\{[^}]*(?:order:\s*1\b|row-reverse|margin-top:\s*auto|justify-content:\s*flex-end)/);
+  assert.match(css,/#history article \{[^}]*flex-direction:column;[^}]*gap:2px; width:fit-content; min-width:0; max-width:85%/);
+  assert.match(css,/#history \.bubble \{ width:fit-content; max-width:100%;[^}]*padding:7px 12px; line-height:1\.5/);
+  assert.match(css,/#history strong \{ display:flex;[^}]*font-size:\.75rem; line-height:1\.25/);
+  assert.match(css,/#history article \+ article \{ margin-top:10px/);
+  assert.match(css,/#history article\.continued \{ margin-top:4px/);
+  assert.match(js,/row\.append\(label,content\)/);
+  assert.match(js,/!force && list\.children\.length && !nearBottom\(view\)/);
+  assert.match(js,/updateTimes\(\);\s*bottom\(\);/);
+  assert.match(js,/groupMessage\(rows\[rows\.length-1\],list\.children\[0\]\)/);
   assert.equal((mobile.match(/max\(5px,env\(safe-area-inset-(left|right)\)\)/g)||[]).length,2);
   assert.match(css,/#chat \{ padding-top:3px; gap:5px/);
   assert.match(css,/#send,#message \{ min-height:42px; padding-block:6px/);
@@ -160,7 +169,8 @@ async function verify(origin, code, command) {
       document:{body:element(),addEventListener:(name,fn)=>listeners[name]=fn,getElementById:id => nodes[id],
         querySelectorAll:s => s==='#history time' ? [] : [...Object.values(nodes),...nodes.rooms.children],
         createElement:element},
-      window:{location:{reload:()=>reloads++},innerHeight:640,visualViewport:{height:640,scale:1,addEventListener:(name,fn)=>listeners['visual'+name]=fn},
+      window:{ResizeObserver:class {constructor(fn){listeners.resizeThread=fn;} observe(view){assert.equal(view,nodes.scroll);}},
+        location:{reload:()=>reloads++},innerHeight:640,visualViewport:{height:640,scale:1,addEventListener:(name,fn)=>listeners['visual'+name]=fn},
         addEventListener:(name,fn) => listeners[name]=fn,matchMedia:query => {
           assert.equal(query,'(max-width:1024px)');
           return listeners.media={matches:true,addEventListener(name,fn){listeners[name]=fn;}};
@@ -259,11 +269,38 @@ async function verify(origin, code, command) {
   assert.match(codeBlock.children[0].textContent,/時間未知/);
   const attachment=env.bubble({role:'user',kind:'attachment'}).children[1];
   assert.equal(attachment.className,'bubble placeholder');
-  assert.match(css,/#history \.placeholder \{ font-size:\.875rem; line-height:1\.3; padding-block:3px/);
+  assert.match(css,/#history \.placeholder \{ font-size:\.875rem; line-height:1\.5; padding-block:7px/);
   console.log('PASS compact attachment placeholder');
   const past=env.bubble({role:'tool',kind:'tool',created:new Date(2020,0,2,3,4).toISOString()});
   assert.equal(past.children[0].children[0].textContent,'2020/01/02 03:04');
   console.log('PASS local time, previous day and literal fenced code');
+  const timed=(minute,role='assistant',incomplete=false)=>env.bubble({
+    kind:'text',text:'合成',role,incomplete,created:new Date(2026,11,27,23,minute).toISOString()
+  });
+  for (const role of ['assistant','user']) {
+    const first=timed(0,role), second=timed(5,role);
+    env.groupMessage(first,second);
+    assert.ok(first.children[0].textContent);
+    assert.equal(second.classList.continued,true);
+    assert.equal(second.children[0].textContent,'');
+    assert.match(second.children[0].children[0].textContent,/23:05$/);
+  }
+  for (const [prev,row] of [[timed(0),timed(6)],[timed(59),timed(60)],[timed(5),timed(4)],
+    [timed(0),timed(1,'user')],[timed(0),timed(1,'assistant',true)],[codeBlock,timed(1)]]) {
+    env.groupMessage(prev,row);
+    assert.ok(!row.classList.continued && row.children[0].textContent);
+  }
+  console.log('PASS consecutive names, per-message times and group boundaries');
+  assert.equal(nodes.scroll.scrollTop,0);
+  listeners.resizeThread();
+  Object.assign(nodes.scroll,{scrollHeight:1000,clientHeight:400,scrollTop:452});
+  listeners.resizeThread();
+  assert.equal(nodes.scroll.scrollTop,600);
+  Object.assign(nodes.scroll,{clientHeight:300,scrollTop:551});
+  listeners.resizeThread();
+  assert.equal(nodes.scroll.scrollTop,551);
+  Object.assign(nodes.scroll,{scrollHeight:500,clientHeight:500,scrollTop:0});
+  console.log('PASS short history starts at top and thread shrink respects reading position');
   Object.assign(env.window.visualViewport,{height:280,offsetTop:17});
   listeners.visualresize();
   assert.equal(env.document.body.style['--screen'],'280px');
@@ -407,7 +444,7 @@ async function verify(origin, code, command) {
   assert.equal(messages().length,57);
   assert.match(nodes.bottom.textContent,/更新/);
   await nodes.bottom.onclick();
-  assert.equal(view.scrollTop,1200);
+  assert.equal(view.scrollTop,800);
   assert.equal(messages().length,24);
   assert.equal(nodes.bottom.hidden,true);
   await nodes.older.onclick();
