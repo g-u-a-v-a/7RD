@@ -143,22 +143,27 @@ function messageLabel(m) {
 function bubble(m) {
   const row = document.createElement('article'), label = messageLabel(m);
   row.className = m.role;
+  const content = document.createElement('div');
+  content.className = 'bubble';
+  row.append(label,content);
   if (m.kind === 'task' && m.card) {
     const link = document.createElement('button');
     link.textContent = '查看任務卡';
     link.onclick = () => action(() => openPage('tasks',m.card));
-    row.append(label,link);
+    content.append(link);
   } else if (m.kind === 'text' && m.text.includes('```')) {
-    row.append(label);
     for (const [i,part] of m.text.split('```').entries()) {
-      if (i % 2 === 0) row.append(part);
+      if (i % 2 === 0) content.append(part);
       else {
         const code = document.createElement('code');
         code.textContent = part;
-        row.append(code);
+        content.append(code);
       }
     }
-  } else row.append(label, m.kind === 'text' ? m.text : '〔' + kinds[m.kind] + ' · 請在桌面查看〕');
+  } else {
+    if (m.kind !== 'text') content.className += ' placeholder';
+    content.append(m.kind === 'text' ? m.text : '〔' + kinds[m.kind] + ' · 請在桌面查看〕');
+  }
   return row;
 }
 function nearBottom(view = $('scroll')) {
