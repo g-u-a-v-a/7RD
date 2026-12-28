@@ -44,7 +44,7 @@ async function verify(origin, code, command) {
   const workerSource=await script('sw.js');
   assert.doesNotMatch(workerSource,/localStorage|sessionStorage|indexedDB/);
   const version=workerSource.match(/const cacheName = '(sunday-shell-([0-9]+))'/);
-  assert.ok(Number(version[2])>=16);
+  assert.ok(Number(version[2])>=17);
   const lifecycle=[];
   vm.runInNewContext(workerSource, {
     URL, self:{location:{origin},skipWaiting:()=>lifecycle.push(cached.length),clients:{claim:()=>lifecycle.push(retired.length)},addEventListener:(name,fn) => listeners[name]=fn},
@@ -75,8 +75,17 @@ async function verify(origin, code, command) {
   listeners.fetch({request:new Request(origin+'/',{headers:{Authorization:'fixture'}}),
     respondWith:() => assert.fail('credentialed request')});
   console.log('PASS worker ignores API, credentials, queries and unknown paths');
-  function element() {
+  function element(tag) {
     return {value:'',children:[],scrollHeight:500,scrollTop:0,clientHeight:500,offsetHeight:500,
+      tag, get lastElementChild(){return this.children.at(-1);},
+      querySelector(name){
+        for(const child of this.children){
+          if(child.tag===name)return child;
+          const found=child.querySelector?.(name);
+          if(found)return found;
+        }
+        return null;
+      },
       style:{setProperty(k,v){this[k]=v;}},classList:{toggle(k,v){this[k]=v;},add(k){this[k]=true;},contains(k){return !!this[k];}},
       set className(value){this.classes=value;this.classList[0]=value.split(' ')[0];},get className(){return this.classes;},
       focus(){},scrollIntoView(opts){this.scrolled=opts.block;},setAttribute(k,v){this[k]=v;},
@@ -146,7 +155,10 @@ async function verify(origin, code, command) {
   assert.doesNotMatch(css,/#history[^{]*\{[^}]*(?:order:\s*1\b|row-reverse|margin-top:\s*auto|justify-content:\s*flex-end)/);
   assert.match(css,/#history article \{[^}]*flex-direction:column;[^}]*gap:2px; width:fit-content; min-width:0; max-width:85%/);
   assert.match(css,/#history \.bubble \{ width:fit-content; max-width:100%;[^}]*padding:7px 12px; line-height:1\.5/);
-  assert.match(css,/#history strong \{ display:flex;[^}]*font-size:\.75rem; line-height:1\.25/);
+  assert.match(css,/#history strong \{ font-size:\.75rem; line-height:1\.25/);
+  assert.doesNotMatch(css,/#history strong\s*\{[^}]*display:flex/);
+  assert.match(css,/#history \.bubble \{[^}]*display:flow-root/);
+  assert.match(css,/#history \.message-meta \{ float:right; margin:9px 0 0 8px; font-size:\.6875rem; line-height:1\.1/);
   assert.match(css,/#history article \+ article \{ margin-top:10px/);
   assert.match(css,/#history article\.continued \{ margin-top:4px/);
   assert.match(js,/row\.append\(label,content\)/);
@@ -201,7 +213,7 @@ async function verify(origin, code, command) {
   const submit={preventDefault(){}};
   const select=i=>nodes.rooms.children[i].onclick();
   const type=value=>{nodes.message.value=value; nodes.message.oninput();};
-  const messages=()=>nodes.history.children.map(row=>row.children[1].children[0]);
+  const messages=()=>nodes.history.children.map(row=>row.lastElementChild.children[0]);
   let env=await screen();
   const selected=id=>assert.deepEqual([...tabIds,'manage'].filter(key=>nodes[key]['aria-current']==='true'),[id]);
   assert.equal(nodes.tabs.hidden,true);
@@ -266,13 +278,14 @@ async function verify(origin, code, command) {
   assert.equal(env.stamp(new Date(2026,11,27,23,58),today),'2026/12/27 23:58');
   const codeBlock=env.bubble({kind:'text',role:'assistant',text:'前\n```<img src=x>\n  x```後'});
   assert.equal(codeBlock.children[1].children[1].textContent,'<img src=x>\n  x');
-  assert.match(codeBlock.children[0].textContent,/時間未知/);
+  const metaOf=row=>row.lastElementChild.lastElementChild;
+  assert.equal(metaOf(codeBlock).children[0],'時間未知');
   const attachment=env.bubble({role:'user',kind:'attachment'}).children[1];
   assert.equal(attachment.className,'bubble placeholder');
   assert.match(css,/#history \.placeholder \{ font-size:\.875rem; line-height:1\.5; padding-block:7px/);
   console.log('PASS compact attachment placeholder');
   const past=env.bubble({role:'tool',kind:'tool',created:new Date(2020,0,2,3,4).toISOString()});
-  assert.equal(past.children[0].children[0].textContent,'2020/01/02 03:04');
+  assert.equal(metaOf(past).children[0].textContent,'2020/01/02 03:04');
   console.log('PASS local time, previous day and literal fenced code');
   const timed=(minute,role='assistant',incomplete=false)=>env.bubble({
     kind:'text',text:'合成',role,incomplete,created:new Date(2026,11,27,23,minute).toISOString()
@@ -280,11 +293,22 @@ async function verify(origin, code, command) {
   for (const role of ['assistant','user']) {
     const first=timed(0,role), second=timed(5,role);
     env.groupMessage(first,second);
-    assert.ok(first.children[0].textContent);
+    assert.equal(first.children[0].textContent,role==='user'?'你':'Sunday');
+    assert.equal(first.children[0].children.length,0);
+    assert.equal(metaOf(first).className,'message-meta');
     assert.equal(second.classList.continued,true);
-    assert.equal(second.children[0].textContent,'');
-    assert.match(second.children[0].children[0].textContent,/23:05$/);
+    assert.equal(second.children.length,1);
+    assert.equal(second.children[0].className,'bubble');
+    assert.match(metaOf(second).children[0].textContent,/23:05$/);
+    const third=timed(6,role);
+    env.groupMessage(second,third);
+    assert.equal(third.querySelector('strong'),null);
   }
+  const unfinished=timed(1,'assistant',true);
+  assert.equal(unfinished.children[0].textContent,'Sunday');
+  assert.equal(metaOf(unfinished).textContent,'未完成 · ');
+  assert.equal(metaOf(unfinished).children[0].tag,'time');
+  console.log('PASS trailing bubble time and incomplete status without repeated name rows');
   for (const [prev,row] of [[timed(0),timed(6)],[timed(59),timed(60)],[timed(5),timed(4)],
     [timed(0),timed(1,'user')],[timed(0),timed(1,'assistant',true)],[codeBlock,timed(1)]]) {
     env.groupMessage(prev,row);
@@ -417,7 +441,7 @@ async function verify(origin, code, command) {
   assert.equal(sessionStorage.getItem('sunday-chat'),saved);
   assert.equal(keys.length,0);
   const focused=nodes.history.children.find(row=>row.classList.match);
-  assert.equal(focused.children[1].children[0],'航程 20');
+  assert.equal(focused.lastElementChild.children[0],'航程 20');
   assert.equal(focused.scrolled,'center');
   await nodes.older.onclick();
   assert.equal(messages()[0],'航程 1');
@@ -616,9 +640,9 @@ async function verify(origin, code, command) {
   assert.equal(keys[0],keys[1]);
   assert.equal(messages()[0].textContent,'查看任務卡');
   assert.deepEqual(messages().slice(1),['你好 "Sunday"','合成回覆 · 副室 · 你好 "Sunday"']);
-  assert.match(nodes.history.children[0].children[0].textContent,/時間未知/);
+  assert.equal(metaOf(nodes.history.children[0]).children[0],'時間未知');
   for (const row of nodes.history.children.slice(1)) {
-    const time=row.children[0].children[0];
+    const time=metaOf(row).children[0];
     assert.ok(time.dateTime.endsWith('Z'));
     assert.equal(time.textContent,env.stamp(new Date(time.dateTime)));
   }

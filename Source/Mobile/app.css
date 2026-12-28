@@ -47,7 +47,7 @@ article { background:var(--surface); white-space:pre-wrap; tab-size:4 }
 #history article { display:flex; flex-direction:column; align-items:flex-start; gap:2px; width:fit-content; min-width:0; max-width:85%; background:transparent }
 #history article + article { margin-top:10px }
 #history article.continued { margin-top:4px }
-#history .bubble { width:fit-content; max-width:100%; background:var(--surface); border-radius:.2rem 1rem 1rem; padding:7px 12px; line-height:1.5 }
+#history .bubble { width:fit-content; max-width:100%; display:flow-root; background:var(--surface); border-radius:.2rem 1rem 1rem; padding:7px 12px; line-height:1.5 }
 #history .placeholder { font-size:.875rem; line-height:1.5; padding-block:7px }
 #history article.user { align-self:flex-end; align-items:flex-end }
 #history .user .bubble { border-radius:1rem .2rem 1rem 1rem; background:var(--raised); border-right:3px solid var(--accent) }
@@ -101,7 +101,9 @@ aside { overflow:auto }
 #state[data-level="down"] { color:var(--danger) }
 #bottom { position:absolute; right:.5rem; bottom:calc(100% + .35rem); background:var(--accent); color:var(--canvas); box-shadow:0 2px 12px #0006 }
 #bottom:disabled { opacity:1 }
-#history strong { display:flex; flex-wrap:wrap; gap:4px; font-size:.75rem; line-height:1.25; margin:0 3px }
+#history strong { font-size:.75rem; line-height:1.25; margin:0 3px }
+/* Float after the text so only the last line needs room for the timestamp. */
+#history .message-meta { float:right; margin:9px 0 0 8px; font-size:.6875rem; line-height:1.1; color:var(--muted); white-space:normal }
 #results strong { display:flex; flex-wrap:wrap; gap:.5rem }
 time { color:var(--muted); font-weight:400; font-variant-numeric:tabular-nums }
 #history code { display:block; font: .92rem/1.55 Consolas,monospace; padding:.6rem; background:var(--canvas); border-radius:.5rem; overflow-wrap:anywhere }

@@ -129,21 +129,28 @@ function stamp(date, today = new Date()) {
     date.getFullYear() + '/' + two(date.getMonth()+1) + '/' + two(date.getDate()) + ' ';
   return day + two(date.getHours()) + ':' + two(date.getMinutes());
 }
-function messageLabel(m) {
+function messageName(m) {
   const label = document.createElement('strong');
-  label.textContent = (m.role === 'user' ? '你' : m.role === 'tool' ? '工具' : 'Sunday') +
-    (m.incomplete ? ' · 未完成' : '');
+  label.textContent = m.role === 'user' ? '你' : m.role === 'tool' ? '工具' : 'Sunday';
+  return label;
+}
+function messageTime(m) {
   const date = m.created ? new Date(m.created) : null;
-  if (date && Number.isFinite(date.getTime())) {
-    const time = document.createElement('time');
-    time.dateTime = date.toISOString();
-    time.textContent = stamp(date);
-    label.append(time);
-  } else label.textContent += ' · 時間未知';
+  if (!date || !Number.isFinite(date.getTime())) return null;
+  const time = document.createElement('time');
+  time.dateTime = date.toISOString();
+  time.textContent = stamp(date);
+  return time;
+}
+function messageLabel(m) {
+  const label = messageName(m), time = messageTime(m);
+  if (m.incomplete) label.textContent += ' · 未完成';
+  if (time) label.append(time);
+  else label.textContent += ' · 時間未知';
   return label;
 }
 function bubble(m) {
-  const row = document.createElement('article'), label = messageLabel(m);
+  const row = document.createElement('article'), label = messageName(m);
   row.className = m.role;
   if (m.incomplete) row.classList.add('incomplete');
   const content = document.createElement('div');
@@ -167,18 +174,23 @@ function bubble(m) {
     if (m.kind !== 'text') content.className += ' placeholder';
     content.append(m.kind === 'text' ? m.text : '〔' + kinds[m.kind] + ' · 請在桌面查看〕');
   }
+  const meta = document.createElement('span');
+  meta.className = 'message-meta';
+  if (m.incomplete) meta.textContent = '未完成 · ';
+  meta.append(messageTime(m) || '時間未知');
+  content.append(meta);
   return row;
 }
 // Compare adjacent rendered rows so loading an older page also joins its boundary.
 function groupMessage(previous, row) {
   if (!previous || !row || previous.classList[0] !== row.classList[0] ||
       previous.classList.contains('incomplete') || row.classList.contains('incomplete')) return;
-  const before = previous.children[0].children[0], label = row.children[0], time = label.children[0];
+  const before = previous.querySelector('time'), time = row.querySelector('time');
   if (!before || !time) return;
   const start = new Date(before.dateTime), end = new Date(time.dateTime);
   if (end >= start && end - start <= 5 * 60 * 1000 && start.toDateString() === end.toDateString()) {
     row.classList.add('continued');
-    label.replaceChildren(time);
+    row.replaceChildren(row.lastElementChild);
   }
 }
 function nearBottom(view = $('scroll'), height = view.clientHeight) {
