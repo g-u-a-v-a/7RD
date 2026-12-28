@@ -29,6 +29,8 @@ const errors = {
 function layout(open) {
   drawer = open && narrow.matches && !!token;
   $('menu').hidden = !token;
+  $('tabs').hidden = !token;
+  $('chatTab').setAttribute('aria-current',String(!page));
   $('menu').setAttribute('aria-expanded',String(drawer));
   $('sidebar').hidden = !token || (narrow.matches && !drawer);
   $('shade').hidden = !drawer;
@@ -262,17 +264,19 @@ async function historyPage(cursor = '', force = false) {
     bottom();
   }
 }
+async function enterRoom(r, preserve = false) {
+  page = detail = '';
+  clearPanel('');
+  if (!r) return connect();
+  await select(r,preserve);
+  if (navigator.onLine) await snapshot();
+}
 function showRooms() {
   $('rooms').replaceChildren(...rooms.map(r => {
     const button = document.createElement('button');
     button.textContent = (r.main ? '固定 · ' : '') + r.name + (drafts[r.id]?.value ? '　草稿' : '');
     button.setAttribute('aria-current',String(!page && room === r.id));
-    button.onclick = () => action(async () => {
-      page = detail = '';
-      clearPanel('');
-      await select(r);
-      if (navigator.onLine) await snapshot();
-    });
+    button.onclick = () => action(() => enterRoom(r));
     button.disabled = working;
     return button;
   }));
@@ -599,7 +603,11 @@ document.addEventListener('visibilitychange',() => {
     return poll();
   }
 });
-$('taskSummary').onclick = $('tasks').onclick;
+$('chatTab').onclick = () => {
+  if (!page) return;
+  const original = rooms.find(r => r.id === room);
+  return action(() => enterRoom(original || rooms[0],!!original));
+};
 $('menu').onclick = () => { layout(true); $('close').focus(); };
 $('shade').onclick = $('close').onclick = () => { layout(false); $('menu').focus(); };
 window.addEventListener('keydown',e => { if (drawer && e.key === 'Escape') $('close').onclick(); });

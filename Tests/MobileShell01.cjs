@@ -44,11 +44,11 @@ async function verify(origin, code, command) {
   const workerSource=await script('sw.js');
   assert.doesNotMatch(workerSource,/localStorage|sessionStorage|indexedDB/);
   const version=workerSource.match(/const cacheName = '(sunday-shell-([0-9]+))'/);
-  assert.ok(Number(version[2])>13);
+  assert.ok(Number(version[2])>=15);
   const lifecycle=[];
   vm.runInNewContext(workerSource, {
     URL, self:{location:{origin},skipWaiting:()=>lifecycle.push(cached.length),clients:{claim:()=>lifecycle.push(retired.length)},addEventListener:(name,fn) => listeners[name]=fn},
-    caches:{keys:async()=>['sunday-shell-09','sunday-shell-10',version[1],'sunday-shell-user','other'],
+    caches:{keys:async()=>['sunday-shell-09','sunday-shell-10','sunday-shell-14',version[1],'sunday-shell-user','other'],
       open:async name => {assert.equal(name,version[1]);return cache;},
       delete:async name => retired.push(name)}
   });
@@ -60,8 +60,8 @@ async function verify(origin, code, command) {
   assert.equal(retired.length,0);
   listeners.activate({waitUntil:p => install=p});
   await install;
-  assert.deepEqual(retired,['sunday-shell-09','sunday-shell-10']);
-  assert.deepEqual(lifecycle,[8,2]);
+  assert.deepEqual(retired,['sunday-shell-09','sunday-shell-10','sunday-shell-14']);
+  assert.deepEqual(lifecycle,[8,3]);
   console.log('PASS install before skipWaiting, scoped cleanup before claim, no pairing storage');
   for (const route of cached) {
     let response;
@@ -113,6 +113,26 @@ async function verify(origin, code, command) {
   assert.match(html,/<aside id="sidebar"[^>]*>[\s\S]*?id="manage"[\s\S]*?id="rooms"[\s\S]*?<\/aside>/);
   assert.match(html,/<main[^>]*>\s*<header><button id="menu" aria-controls="sidebar"/);
   console.log('PASS layout: one shared sidebar and common header');
+  const tabIds=['chatTab','tasks','system','candidates'];
+  const sidebar=html.match(/<aside\b[\s\S]*?<\/aside>/)[0];
+  assert.deepEqual([...sidebar.matchAll(/id="([^"]+)"/g)].map(m=>m[1]),['sidebar','close','manage','rooms']);
+  const tabs=html.match(/<nav id="tabs"[^>]* hidden>([\s\S]*?)<\/nav>\s*<\/main>/)[1];
+  assert.deepEqual([...tabs.matchAll(/<button id="([^"]+)"><svg aria-hidden="true"[^>]*>.*?<\/svg>([^<]+)<\/button>/g)].map(m=>m.slice(1)),
+    tabIds.map((id,i)=>[id,['聊天','任務','系統狀態','記憶候選'][i]]));
+  for(const id of [...tabIds,'manage','rooms']) assert.equal(html.split('id="'+id+'"').length,2);
+  assert.match(html,/<button id="search" aria-haspopup="dialog">搜尋<\/button>/);
+  assert.match(html,/<dialog id="finder"/);
+  assert.match(html,/<section id="panel" hidden>[\s\S]*?<button id="createRoom" hidden>/);
+  assert.match(html,/<span id="taskSummary">/);
+  console.log('PASS bottom navigation destinations and room-only drawer');
+  assert.match(html,/id="composer"[\s\S]*?id="tabs"/);
+  assert.match(css,/#tabs \{[^}]*repeat\(4,1fr\)[^}]*flex:none[^}]*margin-top:auto/);
+  assert.match(css,/#tabs button \{[^}]*min-height:50px/);
+  assert.match(css,/#thread \{[^}]*flex:1[^}]*min-height:0/);
+  assert.match(css,/#scroll \{ overflow:auto; flex:1/);
+  assert.match(css,/body\.compact:has\(#message:focus\) #tabs \{ display:none/);
+  assert.match(css,/button\[aria-current=true\] \{ background:var\(--accent\)/);
+  console.log('PASS bottom navigation sizing, selection and compact keyboard layout');
   const mobile=css.match(/@media\(max-width:1024px\)\{([\s\S]*?)\n\}/)[1];
   assert.match(mobile,/main\s*\{[^}]*max-width:none/);
   assert.match(mobile,/aside\s*\{[^}]*position:fixed[^}]*width:min\(82vw,20rem\)/);
@@ -173,6 +193,8 @@ async function verify(origin, code, command) {
   const type=value=>{nodes.message.value=value; nodes.message.oninput();};
   const messages=()=>nodes.history.children.map(row=>row.children[1].children[0]);
   let env=await screen();
+  const selected=id=>assert.deepEqual([...tabIds,'manage'].filter(key=>nodes[key]['aria-current']==='true'),[id]);
+  assert.equal(nodes.tabs.hidden,true);
   listeners.controllerchange();
   assert.equal(reloads,0);
   nodes.updateShell.onclick(); nodes.updateShell.onclick();
@@ -194,6 +216,9 @@ async function verify(origin, code, command) {
   assert.equal(nodes.thread.hidden,false);
   assert.equal(nodes.rooms.children.length,4);
   console.log('PASS pair and list rooms');
+  assert.equal(nodes.tabs.hidden,false);
+  selected('chatTab');
+  console.log('PASS bottom navigation appears after pairing with chat selected');
   const paired=localStorage.getItem('sunday-device');
   assert.ok(paired);
   listeners.focus();
@@ -279,6 +304,7 @@ async function verify(origin, code, command) {
   assert.equal(nodes.panel.hidden,false);
   assert.equal(nodes.menu.hidden,false);
   assert.equal(nodes.manage['aria-current'],'true');
+  selected('manage');
   assert.ok(nodes.rooms.children.every(b=>b['aria-current']==='false'));
   nodes.menu.onclick();
   checkDrawer(true);
@@ -303,6 +329,32 @@ async function verify(origin, code, command) {
   await select(2);
   assert.equal(nodes.message.value,'');
   assert.equal(messages().length,24);
+  const roomTitle=nodes.title.textContent;
+  type('分頁草稿');
+  for (const id of ['tasks','system','candidates']) {
+    await nodes[id].onclick();
+    selected(id);
+    assert.equal(nodes.thread.hidden,true);
+    assert.equal(nodes.panel.hidden,false);
+  }
+  await nodes.chatTab.onclick();
+  selected('chatTab');
+  assert.equal(nodes.title.textContent,roomTitle);
+  assert.equal(nodes.rooms.children[2]['aria-current'],'true');
+  assert.equal(nodes.message.value,'分頁草稿');
+  type('');
+  console.log('PASS bottom navigation returns to previous room and draft');
+  const transcript=messages();
+  await nodes.tasks.onclick();
+  env.navigator.onLine=false;
+  listeners.offline();
+  await nodes.chatTab.onclick();
+  selected('chatTab');
+  assert.deepEqual(messages(),transcript);
+  assert.equal(nodes.send.disabled,true);
+  env.navigator.onLine=true;
+  await listeners.online();
+  console.log('PASS offline return keeps loaded chat history');
   assert.ok(messages().some(x=>typeof x==='string' && x.includes('桌面查看')));
   nodes.search.onclick();
   assert.equal(nodes.finder.open,true);
@@ -366,6 +418,7 @@ async function verify(origin, code, command) {
   assert.equal(nodes.cards.children.length,1);
   assert.equal(nodes.cards.children[0].children[1].textContent,'等待批准');
   console.log('PASS task placeholder opens matching pending card');
+  selected('tasks');
   const loading=nodes.tasks.onclick();
   assert.match(nodes.hint.textContent,/載入中/);
   await loading;
@@ -640,6 +693,11 @@ async function verify(origin, code, command) {
   edit(cards()[1],1);
   await saveRoom();
   assert.equal(nodes.rooms.children.length,4);
+  await nodes.chatTab.onclick();
+  assert.equal(nodes.rooms.children[0]['aria-current'],'true');
+  assert.equal(nodes.thread.hidden,false);
+  await nodes.manage.onclick();
+  console.log('PASS chat tab falls back to active room after archive');
   const archived=cards().find(row=>row.children[0].textContent==='合成新副室');
   assert.match(archived.children[1],/無法傳送/);
   edit(archived,1);
