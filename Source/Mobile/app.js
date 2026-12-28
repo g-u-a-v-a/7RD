@@ -29,6 +29,8 @@ const errors = {
 function layout(open) {
   drawer = open && narrow.matches && !!token;
   $('menu').hidden = !token;
+  $('tabs').hidden = !token;
+  $('chatTab').setAttribute('aria-current',String(!page));
   $('menu').setAttribute('aria-expanded',String(drawer));
   $('sidebar').hidden = !token || (narrow.matches && !drawer);
   $('shade').hidden = !drawer;
@@ -143,22 +145,27 @@ function messageLabel(m) {
 function bubble(m) {
   const row = document.createElement('article'), label = messageLabel(m);
   row.className = m.role;
+  const content = document.createElement('div');
+  content.className = 'bubble';
+  row.append(label,content);
   if (m.kind === 'task' && m.card) {
     const link = document.createElement('button');
     link.textContent = '查看任務卡';
     link.onclick = () => action(() => openPage('tasks',m.card));
-    row.append(label,link);
+    content.append(link);
   } else if (m.kind === 'text' && m.text.includes('```')) {
-    row.append(label);
     for (const [i,part] of m.text.split('```').entries()) {
-      if (i % 2 === 0) row.append(part);
+      if (i % 2 === 0) content.append(part);
       else {
         const code = document.createElement('code');
         code.textContent = part;
-        row.append(code);
+        content.append(code);
       }
     }
-  } else row.append(label, m.kind === 'text' ? m.text : '〔' + kinds[m.kind] + ' · 請在桌面查看〕');
+  } else {
+    if (m.kind !== 'text') content.className += ' placeholder';
+    content.append(m.kind === 'text' ? m.text : '〔' + kinds[m.kind] + ' · 請在桌面查看〕');
+  }
   return row;
 }
 function nearBottom(view = $('scroll')) {
@@ -257,17 +264,19 @@ async function historyPage(cursor = '', force = false) {
     bottom();
   }
 }
+async function enterRoom(r, preserve = false) {
+  page = detail = '';
+  clearPanel('');
+  if (!r) return connect();
+  await select(r,preserve);
+  if (navigator.onLine) await snapshot();
+}
 function showRooms() {
   $('rooms').replaceChildren(...rooms.map(r => {
     const button = document.createElement('button');
     button.textContent = (r.main ? '固定 · ' : '') + r.name + (drafts[r.id]?.value ? '　草稿' : '');
     button.setAttribute('aria-current',String(!page && room === r.id));
-    button.onclick = () => action(async () => {
-      page = detail = '';
-      clearPanel('');
-      await select(r);
-      if (navigator.onLine) await snapshot();
-    });
+    button.onclick = () => action(() => enterRoom(r));
     button.disabled = working;
     return button;
   }));
@@ -594,7 +603,11 @@ document.addEventListener('visibilitychange',() => {
     return poll();
   }
 });
-$('taskSummary').onclick = $('tasks').onclick;
+$('chatTab').onclick = () => {
+  if (!page) return;
+  const original = rooms.find(r => r.id === room);
+  return action(() => enterRoom(original || rooms[0],!!original));
+};
 $('menu').onclick = () => { layout(true); $('close').focus(); };
 $('shade').onclick = $('close').onclick = () => { layout(false); $('menu').focus(); };
 window.addEventListener('keydown',e => { if (drawer && e.key === 'Escape') $('close').onclick(); });

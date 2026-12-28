@@ -5,22 +5,22 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#131729">
 <title>7RD · Sunday</title>
-<link rel="icon" type="image/svg+xml" href="/icon.svg">
-<link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png">
+<link rel="icon" type="image/svg+xml" href="/star-v2.svg">
+<link rel="apple-touch-icon" sizes="180x180" href="/star-v2-180.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/app.css">
 <script defer src="/app.js"></script>
 </head>
 <body>
 <button id="shade" aria-label="收起側欄" tabindex="-1" hidden></button>
-<aside id="sidebar" aria-label="聊天室與功能導覽" hidden>
+<aside id="sidebar" aria-label="聊天室導覽" hidden>
 <header><h2>Sunday</h2><button id="close" aria-label="關閉側欄">收起</button></header>
-<nav id="pages" aria-label="功能"><button id="tasks">任務</button><button id="system">系統狀態</button><button id="candidates">記憶候選</button><button id="manage">管理聊天室</button></nav>
+<button id="manage">管理聊天室</button>
 <h2>聊天室</h2>
 <nav id="rooms" aria-label="切換聊天室"></nav>
 </aside>
 <main id="body">
-<header><button id="menu" aria-controls="sidebar" aria-expanded="false" hidden><span aria-hidden="true">☰</span> 聊天室</button><img src="/icon.svg" alt="" width="44" height="44"><h1>Sunday</h1><button id="refresh">重新連線</button></header>
+<header><button id="menu" aria-controls="sidebar" aria-expanded="false" hidden><span aria-hidden="true">☰</span> 聊天室</button><img src="/star-v2.svg" alt="" width="44" height="44"><h1>Sunday</h1><button id="refresh">重新連線</button></header>
 <button id="updateShell" hidden>新版已就緒，點此更新</button>
 <p id="state" role="status">檢查連線中…</p>
 <form id="pair" hidden>
@@ -38,7 +38,7 @@
 <section id="thread" hidden>
 <div id="summary">
 <h2 id="title"></h2><button id="search" aria-haspopup="dialog">搜尋</button>
-<button id="taskSummary" title="查看所有聊天室的任務">任務待更新</button>
+<span id="taskSummary">任務待更新</span>
 </div>
 <p id="synced"></p>
 <div id="scroll" tabindex="0" role="region" aria-label="聊天紀錄">
@@ -54,6 +54,12 @@
 </form></div>
 </section>
 <p id="notice" role="alert"></p>
+<nav id="tabs" aria-label="主要功能" hidden>
+<button id="chatTab"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2Z"/></svg>聊天</button>
+<button id="tasks"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 7 2 2 4-5m-6 12 2 2 4-5M13 7h8m-8 9h8"/></svg>任務</button>
+<button id="system"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>系統狀態</button>
+<button id="candidates"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 7Q7 4 2 5v14q5-1 10 2 5-3 10-2V5q-5-1-10 2v14"/></svg>記憶候選</button>
+</nav>
 </main>
 <dialog id="finder" aria-labelledby="searchTitle">
 <header><h2 id="searchTitle">搜尋目前聊天室</h2><button id="closeSearch">關閉</button></header>

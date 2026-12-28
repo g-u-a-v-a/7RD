@@ -10,17 +10,33 @@ const fs = require('node:fs');
 async function verify(origin, code, command) {
   const script = async name => (await fetch(origin + '/' + name)).text();
   const manifest=await (await fetch(origin+'/manifest.webmanifest')).json();
+  const sha256=bytes=>require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+  const starHashes={
+    180:'cf2e9d5b569757878a4490ea9c7b1ef5ef41a262739eb94b91ec3fcde485bdb7',
+    192:'adcc78d439354b78a5d4a197753dd552785404594216fd08f2a0fc1f663f9b7b',
+    512:'ee6c544e904052847b69cdd1875de90714b0d9532d0f732ef7b094f5ad3ac8b8'
+  };
+  const html=await script('');
+  assert.deepEqual(manifest.icons.map(i=>i.src),['/star-v2-192.png','/star-v2-512.png','/star-v2.svg']);
+  assert.ok(html.includes('rel="icon" type="image/svg+xml" href="/star-v2.svg"'));
+  assert.ok(html.includes('<img src="/star-v2.svg"'));
+  const svg=await fetch(origin+'/star-v2.svg');
+  assert.equal(svg.headers.get('content-type'),'image/svg+xml');
+  assert.equal(sha256((await svg.text()).replace(/\r\n/g,'\n')),'22b9e61b85e0da445cda5a0c2fb3d0314ae7ff1209e313aac762ef9f5044d037');
+  console.log('PASS versioned manifest, favicon and seven-point star SVG');
   for(const size of [180,192,512]){
-    const url='/icon-'+size+'.png';
-    if(size===180)assert.ok((await script('')).includes('rel="apple-touch-icon" sizes="180x180" href="'+url+'"'));
+    const url='/star-v2-'+size+'.png';
+    if(size===180)assert.ok(html.includes('rel="apple-touch-icon" sizes="180x180" href="'+url+'"'));
     else assert.ok(manifest.icons.some(i=>i.src===url && i.sizes===size+'x'+size && i.type==='image/png'));
     const res=await fetch(origin+url);
     assert.equal(res.status,200);
     assert.equal(res.headers.get('content-type'),'image/png');
     const png=Buffer.from(await res.arrayBuffer());
+    assert.equal(sha256(png),starHashes[size]);
     assert.equal(png.readUInt32BE(16),size);
     assert.equal(png.readUInt32BE(20),size);
   }
+  console.log('PASS seven-point star PNG hashes at all three sizes');
   console.log('PASS mobile icon routes and PNG sizes');
   const listeners = {};
   const cached = [], retired = [];
@@ -28,24 +44,24 @@ async function verify(origin, code, command) {
   const workerSource=await script('sw.js');
   assert.doesNotMatch(workerSource,/localStorage|sessionStorage|indexedDB/);
   const version=workerSource.match(/const cacheName = '(sunday-shell-([0-9]+))'/);
-  assert.ok(Number(version[2])>11);
+  assert.ok(Number(version[2])>=15);
   const lifecycle=[];
   vm.runInNewContext(workerSource, {
     URL, self:{location:{origin},skipWaiting:()=>lifecycle.push(cached.length),clients:{claim:()=>lifecycle.push(retired.length)},addEventListener:(name,fn) => listeners[name]=fn},
-    caches:{keys:async()=>['sunday-shell-09','sunday-shell-10',version[1],'sunday-shell-user','other'],
+    caches:{keys:async()=>['sunday-shell-09','sunday-shell-10','sunday-shell-14',version[1],'sunday-shell-user','other'],
       open:async name => {assert.equal(name,version[1]);return cache;},
       delete:async name => retired.push(name)}
   });
   let install;
   listeners.install({waitUntil:p => install=p});
   await install;
-  assert.deepEqual(cached.sort(), ['/','/app.css','/app.js','/icon-180.png', '/icon-192.png', '/icon-512.png', '/icon.svg','/manifest.webmanifest']);
+  assert.deepEqual(cached.sort(), ['/','/app.css','/app.js','/star-v2-180.png', '/star-v2-192.png', '/star-v2-512.png', '/star-v2.svg','/manifest.webmanifest'].sort());
   console.log('PASS install caches only shell');
   assert.equal(retired.length,0);
   listeners.activate({waitUntil:p => install=p});
   await install;
-  assert.deepEqual(retired,['sunday-shell-09','sunday-shell-10']);
-  assert.deepEqual(lifecycle,[8,2]);
+  assert.deepEqual(retired,['sunday-shell-09','sunday-shell-10','sunday-shell-14']);
+  assert.deepEqual(lifecycle,[8,3]);
   console.log('PASS install before skipWaiting, scoped cleanup before claim, no pairing storage');
   for (const route of cached) {
     let response;
@@ -67,7 +83,7 @@ async function verify(origin, code, command) {
       replaceChildren(...rows){this.children=rows;},append(...rows){this.children.push(...rows);},
       prepend(...rows){this.children.unshift(...rows);}};
   }
-  const html = await (await fetch(origin)).text();
+
   const css = await script('app.css');
   assert.match(html,/viewport-fit=cover,interactive-widget=resizes-content/);
   for (const side of ['top','bottom','left','right']) assert.ok(css.includes('env(safe-area-inset-'+side+')'));
@@ -97,13 +113,41 @@ async function verify(origin, code, command) {
   assert.match(html,/<aside id="sidebar"[^>]*>[\s\S]*?id="manage"[\s\S]*?id="rooms"[\s\S]*?<\/aside>/);
   assert.match(html,/<main[^>]*>\s*<header><button id="menu" aria-controls="sidebar"/);
   console.log('PASS layout: one shared sidebar and common header');
+  const tabIds=['chatTab','tasks','system','candidates'];
+  const sidebar=html.match(/<aside\b[\s\S]*?<\/aside>/)[0];
+  assert.deepEqual([...sidebar.matchAll(/id="([^"]+)"/g)].map(m=>m[1]),['sidebar','close','manage','rooms']);
+  const tabs=html.match(/<nav id="tabs"[^>]* hidden>([\s\S]*?)<\/nav>\s*<\/main>/)[1];
+  assert.deepEqual([...tabs.matchAll(/<button id="([^"]+)"><svg aria-hidden="true"[^>]*>.*?<\/svg>([^<]+)<\/button>/g)].map(m=>m.slice(1)),
+    tabIds.map((id,i)=>[id,['聊天','任務','系統狀態','記憶候選'][i]]));
+  for(const id of [...tabIds,'manage','rooms']) assert.equal(html.split('id="'+id+'"').length,2);
+  assert.match(html,/<button id="search" aria-haspopup="dialog">搜尋<\/button>/);
+  assert.match(html,/<dialog id="finder"/);
+  assert.match(html,/<section id="panel" hidden>[\s\S]*?<button id="createRoom" hidden>/);
+  assert.match(html,/<span id="taskSummary">/);
+  console.log('PASS bottom navigation destinations and room-only drawer');
+  assert.match(html,/id="composer"[\s\S]*?id="tabs"/);
+  assert.match(css,/#tabs \{[^}]*repeat\(4,1fr\)[^}]*flex:none[^}]*margin-top:auto/);
+  assert.match(css,/#tabs button \{[^}]*min-height:50px/);
+  assert.match(css,/#thread \{[^}]*flex:1[^}]*min-height:0/);
+  assert.match(css,/#scroll \{ overflow:auto; flex:1/);
+  assert.match(css,/body\.compact:has\(#message:focus\) #tabs \{ display:none/);
+  assert.match(css,/button\[aria-current=true\] \{ background:var\(--accent\)/);
+  console.log('PASS bottom navigation sizing, selection and compact keyboard layout');
   const mobile=css.match(/@media\(max-width:1024px\)\{([\s\S]*?)\n\}/)[1];
   assert.match(mobile,/main\s*\{[^}]*max-width:none/);
   assert.match(mobile,/aside\s*\{[^}]*position:fixed[^}]*width:min\(82vw,20rem\)/);
   assert.match(mobile,/#menu,#close,#shade\s*\{ display:block/);
-  assert.match(mobile,/#history article\s*\{ max-width:92%/);
+  assert.match(mobile,/#history article\s*\{ max-width:96%/);
   assert.match(css,/#history article\.user\s*\{ margin-left:auto/);
   console.log('PASS layout: full width chat, bubbles and overlay drawer');
+  assert.doesNotMatch(css,/min-width:\s*min\(\s*40%,\s*12rem\)/);
+  assert.match(css,/#history article \{[^}]*flex-wrap:wrap[^}]*width:fit-content; min-width:0; max-width:85%; margin:3px 0/);
+  assert.match(css,/#history \.bubble \{ width:fit-content; max-width:100%;[^}]*padding:4px 9px; line-height:1\.4/);
+  assert.match(css,/#history strong \{ order:1;[^}]*font-size:\.75rem; line-height:1\.2; margin:0/);
+  assert.equal((mobile.match(/max\(5px,env\(safe-area-inset-(left|right)\)\)/g)||[]).length,2);
+  assert.match(css,/#chat \{ padding-top:3px; gap:5px/);
+  assert.match(css,/#send,#message \{ min-height:42px; padding-block:6px/);
+  console.log('PASS compact content bubbles, metadata, gutters and composer');
   let reloads=0, checks=0;
   const worker={controller:{},addEventListener:(name,fn)=>listeners[name]=fn,
     register:async()=>({update:async()=>checks++})};
@@ -147,8 +191,10 @@ async function verify(origin, code, command) {
   const submit={preventDefault(){}};
   const select=i=>nodes.rooms.children[i].onclick();
   const type=value=>{nodes.message.value=value; nodes.message.oninput();};
-  const messages=()=>nodes.history.children.map(row=>row.children?.[1]);
+  const messages=()=>nodes.history.children.map(row=>row.children[1].children[0]);
   let env=await screen();
+  const selected=id=>assert.deepEqual([...tabIds,'manage'].filter(key=>nodes[key]['aria-current']==='true'),[id]);
+  assert.equal(nodes.tabs.hidden,true);
   listeners.controllerchange();
   assert.equal(reloads,0);
   nodes.updateShell.onclick(); nodes.updateShell.onclick();
@@ -170,6 +216,9 @@ async function verify(origin, code, command) {
   assert.equal(nodes.thread.hidden,false);
   assert.equal(nodes.rooms.children.length,4);
   console.log('PASS pair and list rooms');
+  assert.equal(nodes.tabs.hidden,false);
+  selected('chatTab');
+  console.log('PASS bottom navigation appears after pairing with chat selected');
   const paired=localStorage.getItem('sunday-device');
   assert.ok(paired);
   listeners.focus();
@@ -206,8 +255,12 @@ async function verify(origin, code, command) {
   assert.equal(env.stamp(today,today),'00:01');
   assert.equal(env.stamp(new Date(2026,11,27,23,58),today),'2026/12/27 23:58');
   const codeBlock=env.bubble({kind:'text',role:'assistant',text:'前\n```<img src=x>\n  x```後'});
-  assert.equal(codeBlock.children[2].textContent,'<img src=x>\n  x');
+  assert.equal(codeBlock.children[1].children[1].textContent,'<img src=x>\n  x');
   assert.match(codeBlock.children[0].textContent,/時間未知/);
+  const attachment=env.bubble({role:'user',kind:'attachment'}).children[1];
+  assert.equal(attachment.className,'bubble placeholder');
+  assert.match(css,/#history \.placeholder \{ font-size:\.875rem; line-height:1\.3; padding-block:3px/);
+  console.log('PASS compact attachment placeholder');
   const past=env.bubble({role:'tool',kind:'tool',created:new Date(2020,0,2,3,4).toISOString()});
   assert.equal(past.children[0].children[0].textContent,'2020/01/02 03:04');
   console.log('PASS local time, previous day and literal fenced code');
@@ -251,6 +304,7 @@ async function verify(origin, code, command) {
   assert.equal(nodes.panel.hidden,false);
   assert.equal(nodes.menu.hidden,false);
   assert.equal(nodes.manage['aria-current'],'true');
+  selected('manage');
   assert.ok(nodes.rooms.children.every(b=>b['aria-current']==='false'));
   nodes.menu.onclick();
   checkDrawer(true);
@@ -275,6 +329,32 @@ async function verify(origin, code, command) {
   await select(2);
   assert.equal(nodes.message.value,'');
   assert.equal(messages().length,24);
+  const roomTitle=nodes.title.textContent;
+  type('分頁草稿');
+  for (const id of ['tasks','system','candidates']) {
+    await nodes[id].onclick();
+    selected(id);
+    assert.equal(nodes.thread.hidden,true);
+    assert.equal(nodes.panel.hidden,false);
+  }
+  await nodes.chatTab.onclick();
+  selected('chatTab');
+  assert.equal(nodes.title.textContent,roomTitle);
+  assert.equal(nodes.rooms.children[2]['aria-current'],'true');
+  assert.equal(nodes.message.value,'分頁草稿');
+  type('');
+  console.log('PASS bottom navigation returns to previous room and draft');
+  const transcript=messages();
+  await nodes.tasks.onclick();
+  env.navigator.onLine=false;
+  listeners.offline();
+  await nodes.chatTab.onclick();
+  selected('chatTab');
+  assert.deepEqual(messages(),transcript);
+  assert.equal(nodes.send.disabled,true);
+  env.navigator.onLine=true;
+  await listeners.online();
+  console.log('PASS offline return keeps loaded chat history');
   assert.ok(messages().some(x=>typeof x==='string' && x.includes('桌面查看')));
   nodes.search.onclick();
   assert.equal(nodes.finder.open,true);
@@ -300,7 +380,7 @@ async function verify(origin, code, command) {
   assert.equal(sessionStorage.getItem('sunday-chat'),saved);
   assert.equal(keys.length,0);
   const focused=nodes.history.children.find(row=>row.classList.match);
-  assert.equal(focused.children[1],'航程 20');
+  assert.equal(focused.children[1].children[0],'航程 20');
   assert.equal(focused.scrolled,'center');
   await nodes.older.onclick();
   assert.equal(messages()[0],'航程 1');
@@ -338,6 +418,7 @@ async function verify(origin, code, command) {
   assert.equal(nodes.cards.children.length,1);
   assert.equal(nodes.cards.children[0].children[1].textContent,'等待批准');
   console.log('PASS task placeholder opens matching pending card');
+  selected('tasks');
   const loading=nodes.tasks.onclick();
   assert.match(nodes.hint.textContent,/載入中/);
   await loading;
@@ -612,6 +693,11 @@ async function verify(origin, code, command) {
   edit(cards()[1],1);
   await saveRoom();
   assert.equal(nodes.rooms.children.length,4);
+  await nodes.chatTab.onclick();
+  assert.equal(nodes.rooms.children[0]['aria-current'],'true');
+  assert.equal(nodes.thread.hidden,false);
+  await nodes.manage.onclick();
+  console.log('PASS chat tab falls back to active room after archive');
   const archived=cards().find(row=>row.children[0].textContent==='合成新副室');
   assert.match(archived.children[1],/無法傳送/);
   edit(archived,1);
