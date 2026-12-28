@@ -13,8 +13,8 @@ class SundayRuntimeTests {
  static ToolOutcome Launched(string state="requested"){return new ToolOutcome{Success=true,Text="Windows accepted fixture",LaunchedAppId="fixture",LaunchProcessId=123,LaunchEvidence=new LaunchEvidence{State=state}};}
  static Message User(string text="開啟Probe"){return new Message{Role="user",Text=text};}
  class Model:ISundayModel {
-  public ToolOutcome Followup;public object[] Offered;public int Calls;public Func<Task<ModelReply>> Next=()=>Task.FromResult(Call());public Action Before;public string Text;public int Questions;
-  async Task<ModelReply> Reply(Action<string,string> delta){Calls++;if(Before!=null)Before();if(Text!=null)delta("text",Text);return await Next();}
+  public ToolOutcome Followup;public object[] Offered;public int Calls;public Func<Task<ModelReply>> Next=()=>Task.FromResult(Call());public Action Before;public string Text;public bool Split;public int Questions;
+  async Task<ModelReply> Reply(Action<string,string> delta){Calls++;if(Before!=null)Before();if(Split){foreach(char ch in Text)delta("text",ch.ToString());}else if(Text!=null)delta("text",Text);return await Next();}
   public Task<ModelReply> Plan(Settings s,Conversation c,object[] t,Action<string,string> d,CancellationToken ct){return Reply(d);}
   public Task<ModelReply> Continue(Settings s,Conversation c,ToolCall call,ToolOutcome o,object[] t,Action<string,string> d,CancellationToken ct){Followup=o;Offered=t;return Reply(d);}
   public Task<ModelReply> Ground(Settings s,ToolOutcome o,Action<string,string> d,CancellationToken ct){return Reply(d);}
@@ -32,6 +32,43 @@ class SundayRuntimeTests {
   public void SaveRun(SundayRun r){if(FailBeforeExecute&&r.State=="executing")throw new IOException("fixture disk unavailable");Saved.Add(Storage.Json().Deserialize<SundayRun>(Storage.Json().Serialize(r)));}
  }
  static Settings settings=new Settings{AutoStartModel=false,SearchFolders=new List<string>(),ExtraApps=new List<string>()};
+ static async Task Echo(string raw,string expected,string label){
+  var model=new Model{Text=raw,Split=true,Next=()=>Task.FromResult(new ModelReply{Finish="stop"})};
+  var c=new Conversation();
+  string visible="";
+  var run=await new SundayRuntime(model,new Broker(),new Store()).Run(settings,c,User("測試"),e=>{
+   if(e.Kind=="text")visible+=e.Text;
+  },CancellationToken.None);
+  Check(run.State=="completed"&&visible==expected&&c.Messages.Last().Text==expected,label);
+ }
+ static async Task EchoChecks(){
+  var follow=new Model{Split=true,Text=""};
+  follow.Before=()=>{if(follow.Calls==2)follow.Text=@"找到候選。{""success"":true,""text"":""fixture"",""apps"":[],""files"":[]}";};
+  follow.Next=()=>Task.FromResult(follow.Calls==1?Call("list_apps"):new ModelReply{Finish="stop"});
+  var broker=new Broker{Result=()=>new ToolOutcome{Success=true,Text="fixture"}};
+  string visible="";
+  await new SundayRuntime(follow,broker,new Store()).Run(settings,new Conversation(),User("列出程式"),e=>{
+   if(e.Kind=="text")visible+=e.Text;
+  },CancellationToken.None);
+  Check(visible=="找到候選。","exact tool continuation payload stays internal");
+  const string json="{\"files\":[],\"apps\":[]}",tag="可核對的候選資料：";
+  await Echo("測試完成。"+tag+json,"測試完成。","split internal echo absent from stream and history");
+  await Echo("完成。"+tag,"完成。","truncated header leaves no dangling label");
+  await Echo("完成。"+tag+"```json\n"+json+"\n```","完成。","tagged fenced candidates removed");
+  await Echo("完成， "+tag+json+"。","完成。","no dangling separator");
+  await Echo("前。"+tag+"{\"apps\":[{\"Name\":\"}\\\"{\"}],\"files\":null}。後。","前。後。","nested candidates preserve following prose");
+  await Echo("完成。\n"+tag+"{\"files\":[{\"Path\":\"合成","完成。","clipped candidate list");
+  string code="JSON 範例：\n```json\n"+json+"\n```";
+  await Echo(code,code,"ordinary JSON code preserved");
+  await Echo(tag+"{\"example\":1}",tag+"{\"example\":1}","marker alone does not remove unrelated JSON");
+  var c=new Conversation();
+  c.Messages.Add(User("合成輸入"));
+  var tool=SundayRuntime.OutcomeMessage(new ToolOutcome{Text="合成結果"},"fixture");
+  c.Messages.Add(tool);c.Messages.Add(User("測試"));
+  Check(!Storage.Json().Serialize(ContextBuilder.Build(c,settings)).Contains(tag),"empty candidates omitted from model history");
+  tool.Apps.Add(new AppEntry{Name="合成程式"});
+  Check(Storage.Json().Serialize(ContextBuilder.Build(c,settings)).Contains(tag),"nonempty candidates remain available to model");
+ }
  static async Task LaunchChecks(string root){
   var c=new Conversation();var broker=new Broker();var model=new Model();
   model.Next=()=>Task.FromResult(model.Calls==1?Call("check_launch"):Call());
@@ -52,7 +89,7 @@ class SundayRuntimeTests {
   }
  }
  static async Task Run(string root){
-  SecureFiles.Home=root;Storage.Root=Path.Combine(root,"Data");Directory.CreateDirectory(Storage.Root);await LaunchChecks(root);
+  SecureFiles.Home=root;Storage.Root=Path.Combine(root,"Data");Directory.CreateDirectory(Storage.Root);await EchoChecks();await LaunchChecks(root);
   var model=new Model();var broker=new Broker();var store=new Store();var c=new Conversation();
   var runtime=new SundayRuntime(model,broker,store);var run=await runtime.Run(settings,c,User(),null,CancellationToken.None);
   Check(run.State=="completed"&&broker.Executions==1&&broker.Verifications==1&&model.Calls==1,"headless core completes model -> tool -> verification without WPF or Codex");

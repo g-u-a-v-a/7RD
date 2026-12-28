@@ -141,6 +141,7 @@ namespace WhaleDesk {
    Interlocked.Increment(ref calls);
    await Task.Delay(80,ct);
    delta("text","合成回覆 · "+(c.IsMain?"主室":"副室")+" · "+c.Messages.Last().Text);
+   if(c.Messages.Last().Text=="你好")delta("text","可核對的候選資料：{\"files\":[],\"apps\":[]}");
    return new ModelReply{Finish="stop"};
   }
   public Task<ModelReply> Continue(Settings s,Conversation c,ToolCall a,ToolOutcome o,object[] t,Action<string,string>d,CancellationToken ct){throw new Exception();}
@@ -577,6 +578,7 @@ namespace WhaleDesk {
      string key=Guid.NewGuid().ToString("N"),body=json.Serialize(new{room=chat.side.Id,text="你好"});
      var replies=await Task.WhenAll(Request("/api/messages",200,body,key),Request("/api/messages",200,body,key));
      Check(replies[0].Contains("合成回覆 · 副室 · 你好")&&chat.main.Messages.Count==0&&chat.side.Messages.Count==2,"runtime round trip and isolation");
+     Check(!replies[0].Contains("候選資料")&&chat.side.Messages.Last().Text=="合成回覆 · 副室 · 你好","mobile response and stored history exclude candidate echo");
      Check((await Page(chat.side.Id)).Contains("你好")&&!(await Page(chat.twin.Id)).Contains("你好")&&!(await Page(chat.main.Id)).Contains("你好"),"device token reads only requested room");
      Check(replies[0]==replies[1]&&await Request("/api/messages",200,body,key)==replies[0]&&chat.calls==1,"concurrent and later retries");
      await Request("/api/messages",409,body.Replace("你好","不同"),key);
