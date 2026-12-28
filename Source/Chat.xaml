@@ -109,7 +109,7 @@
     </DockPanel>
     <StackPanel Grid.Column="2" Orientation="Horizontal">
      <Button x:Name="SettingsButton" Content="設定" Padding="7,4" Margin="5,0"/>
-     <Button x:Name="HideButton" Content="收起" Padding="7,4"/>
+     <Button x:Name="HideButton" Content="全部收起" ToolTip="收起到系統匣，背景工作會繼續。雙擊系統匣圖示可叫回。" Padding="7,4"/>
     </StackPanel>
    </Grid>
    <DockPanel Grid.Row="1" Margin="4,0,4,6">

@@ -34,7 +34,7 @@ namespace WhaleDesk {
     navigation.Select("搜尋檔案");info.Text=result.Text;
    }else if(screenshots)navigation.Select(ScreenshotPage.Title);
   }
-  internal Toolbox(Window owner,LocalTools engine,Settings config,Action<string,ToolOutcome> onResult,Message show,AutoMemoryService autoMemory,Action<string> modelRequest,DiarySchedule schedule,ScreenshotAuto screenshots=null){
+  internal Toolbox(Window owner,LocalTools engine,Settings config,Action<string,ToolOutcome> onResult,Message show,AutoMemoryService autoMemory,Action<string> modelRequest,DiarySchedule schedule,ScreenshotAuto screenshots=null,Action collapse=null){
    this.schedule=schedule;
    request=modelRequest;memory=autoMemory;tools=engine;settings=config;record=onResult;Title="7RD // SUNDAY · 本機工具";Width=900;Height=780;MinWidth=700;MinHeight=620;Owner=owner;WindowStartupLocation=owner.IsVisible?WindowStartupLocation.CenterOwner:WindowStartupLocation.CenterScreen;Background=new SolidColorBrush(Color.FromRgb(22,25,43));Foreground=Ink;FontFamily=owner.FontFamily;FontSize=14;
    var root=new DockPanel{Margin=new Thickness(20)};Content=root;
@@ -46,6 +46,8 @@ namespace WhaleDesk {
    title.SetResourceReference(TextBlock.ForegroundProperty,"Ink");DockPanel.SetDock(title,Dock.Left);header.Children.Add(title);
    info=new StatusText{Text="開程式與找檔案都在這台電腦執行。",TextWrapping=TextWrapping.Wrap,Foreground=new SolidColorBrush(Color.FromRgb(225,202,165)),Margin=new Thickness(0,12,0,0)};var status=StatusArea(info);NightPage.Theme(status);info.SetResourceReference(StyleProperty,"Feedback");info.SetResourceReference(TextBlock.ForegroundProperty,"Accent");root.Children.Add(status);
 
+   DocumentPage documents=null;
+   OrganizePanel organizer=null;
    navigation=new ToolNavigation(new Dictionary<string,Action<Panel>>{
     {"開啟程式",BuildApps},{"搜尋檔案",BuildFiles},{"新檔案",BuildRecent},{"搜尋範圍",BuildRoots},
     {"記憶",BuildMemory},{"程式別名",BuildAppAliases},{"檔案位置",BuildFileLocations},
@@ -59,17 +61,20 @@ namespace WhaleDesk {
     {"任務與技能",p=>p.Children.Add(new AgentPanel(this,settings))},
     {"網路研究",p=>p.Children.Add(new WebResearchPanel(this,settings))},
     {"Bilibili 影片",p=>p.Children.Add(new BilibiliPanel(this,settings))},
-    {"檔案整理",p=>p.Children.Add(new OrganizePanel(this))},
+    {"檔案整理",p=>p.Children.Add(organizer=new OrganizePanel(this))},
     {ScreenshotPage.Title,p=>Screenshots=new ScreenshotPage(p,appLifetime.Token,settings:settings,auto:screenshots)},
-    {DocumentPage.Title,p=>new DocumentPage(p,appLifetime.Token)},
+    {DocumentPage.Title,p=>documents=new DocumentPage(p,appLifetime.Token)},
     {"無人值守",p=>p.Children.Add(new AwayPanel())},
     {"Discord",p=>p.Children.Add(new ScrollViewer{Content=new DiscordPanel(settings,schedule==null?null:schedule.Speech),VerticalScrollBarVisibility=ScrollBarVisibility.Auto})},
    });
    root.Children.Add(navigation);
    if(screenshots!=null){
-    ToolboxVisibility.Attach(this,()=>!ShuttingDown&&Screenshots!=null&&Screenshots.Running);
-    var hide=Btn("收合到系統匣",()=>{Hide();owner.Hide();});
-    hide.ToolTip="聊天與工具視窗都會收合。可從系統匣查看進度、取消或重開整理截圖。";
+    if(collapse==null)collapse=()=>{Hide();owner.Hide();};
+    ToolboxVisibility.Attach(this,()=>!ShuttingDown&&(screenshots.KeepWindow||
+     (Screenshots!=null&&Screenshots.Occupied)||(documents!=null&&documents.Occupied)||
+     (organizer!=null&&organizer.Running)||cancellation!=null),collapse);
+    var hide=Btn("全部收起到系統匣",collapse);
+    hide.ToolTip="收起聊天、工具與精靈，工作會繼續。雙擊系統匣圖示可叫回。";
     DockPanel.SetDock(hide,Dock.Right);header.Children.Insert(0,hide);
    }
    navigation.Changed+=async page=>{
@@ -187,9 +192,17 @@ namespace WhaleDesk {
   }
  }
  internal static class ToolboxVisibility {
-  internal static void Attach(Window window,Func<bool> keepRunning){
-   window.StateChanged+=delegate{if(window.WindowState==WindowState.Minimized)window.Hide();};
-   window.Closing+=(s,e)=>{if(keepRunning()){e.Cancel=true;window.Hide();}};
+  internal static bool HideAll(Window chat,Window tools,Window pet){
+   bool visible=tools!=null&&tools.IsVisible;
+   if(visible)tools.Hide();
+   chat.Hide();
+   pet.Hide();
+   return visible;
+  }
+  internal static void Attach(Window window,Func<bool> keepRunning,Action collapse=null){
+   if(collapse==null)collapse=window.Hide;
+   window.StateChanged+=delegate{if(window.WindowState==WindowState.Minimized)collapse();};
+   window.Closing+=(s,e)=>{if(keepRunning()){e.Cancel=true;collapse();}};
   }
   internal static void Show(Window window){
    if(window.WindowState==WindowState.Minimized)window.WindowState=WindowState.Normal;

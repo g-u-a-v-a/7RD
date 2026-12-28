@@ -150,12 +150,12 @@ namespace WhaleDesk {
    DiscordBot.Attach(this);DiscordBot.Restore(Settings);
    Pet.Show();source=HwndSource.FromHwnd(new WindowInteropHelper(Pet).Handle);source.AddHook(Hook);registered=RegisterHotKey(source.Handle,1,0x4003,0x57);stopRegistered=RegisterHotKey(source.Handle,2,0x4003,0x1B);
    tray=new Forms.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location),Text="7RD · Ctrl+Alt+W",Visible=true};
-   var menu=new Forms.ContextMenuStrip();menu.Items.Add("開啟聊天",null,(s,e)=>ShowChat());menu.Items.Add("顯示／隱藏精靈",null,(s,e)=>{if(Pet.IsVisible)Pet.Hide();else Pet.Show();});menu.Items.Add("離開",null,(s,e)=>Quit());var discordState=new Forms.ToolStripMenuItem{Enabled=false};menu.Items.Insert(0,discordState);menu.Opening+=(s,e)=>discordState.Text="Discord · "+DiscordBot.Status;Chat.AddMobileSwitch(menu);ScreenshotMenu(menu);tray.ContextMenuStrip=menu;tray.DoubleClick+=(s,e)=>ShowChat();
+   var menu=new Forms.ContextMenuStrip();menu.Items.Add("開啟聊天",null,(s,e)=>ShowChat());menu.Items.Add("全部收起到系統匣",null,(s,e)=>Chat.Collapse());menu.Items.Add("顯示／隱藏精靈",null,(s,e)=>{if(Pet.IsVisible)Pet.Hide();else Pet.Show();});menu.Items.Add("離開",null,(s,e)=>Quit());var discordState=new Forms.ToolStripMenuItem{Enabled=false};menu.Items.Insert(0,discordState);menu.Opening+=(s,e)=>discordState.Text="Discord · "+DiscordBot.Status;Chat.AddMobileSwitch(menu);ScreenshotMenu(menu);tray.ContextMenuStrip=menu;tray.DoubleClick+=(s,e)=>ShowChat();
    if(quiet)Pet.Dispatcher.BeginInvoke(new Action(async()=>await Chat.Initialize()));else ShowChat();if(!registered)Chat.Notice("Ctrl+Alt+W 已被其他程式使用；可點精靈或系統匣開啟聊天。");
   }
   IntPtr Hook(IntPtr h,int msg,IntPtr w,IntPtr l,ref bool handled){if(msg==0x312){if(w.ToInt32()==2){SafetyPolicy.StopAll();Chat.Cancel();Chat.Notice("已停止 Sunday 任務；到工具 → 權限可恢復。");}else ShowChat();handled=true;}return IntPtr.Zero;}
-  public void ShowChat(){if(!Pet.IsVisible)Pet.Show();if(!Chat.Window.IsVisible){var area=SystemParameters.WorkArea;Chat.Window.Left=Math.Max(area.Left,Math.Min(Pet.Left-Chat.Window.Width-12,area.Right-Chat.Window.Width));Chat.Window.Top=Math.Max(area.Top,Math.Min(Pet.Top-Chat.Window.Height-10,area.Bottom-Chat.Window.Height));Chat.Window.Show();}Chat.Window.Activate();Chat.FocusInput();}
-  public void ToggleChat(){foreach(Window child in Chat.Window.OwnedWindows)if(child.IsVisible){child.Activate();return;}if(Chat.Window.IsVisible)Chat.Window.Hide();else ShowChat();}
+  public void ShowChat(){if(Chat.Window.WindowState==WindowState.Minimized)Chat.Window.WindowState=WindowState.Normal;if(!Pet.IsVisible)Pet.Show();if(!Chat.Window.IsVisible){var area=SystemParameters.WorkArea;Chat.Window.Left=Math.Max(area.Left,Math.Min(Pet.Left-Chat.Window.Width-12,area.Right-Chat.Window.Width));Chat.Window.Top=Math.Max(area.Top,Math.Min(Pet.Top-Chat.Window.Height-10,area.Bottom-Chat.Window.Height));Chat.Window.Show();}Chat.Window.Activate();Chat.FocusInput();Chat.RestoreTools();}
+  public void ToggleChat(){if(Chat.ToolsVisible){Chat.Collapse();return;}foreach(Window child in Chat.Window.OwnedWindows)if(child.IsVisible){child.Activate();return;}if(Chat.Window.IsVisible)Chat.Window.Hide();else ShowChat();}
   public void Quit(){Quitting=true;Chat.ShutdownTools();Chat.StopMobile();Tasks.Dispose();Chat.Cancel();Pet.Stop();Application.Current.Shutdown();}
   public void Dispose(){screenshotTimer.Stop();if(Screenshots!=null)Screenshots.Dispose();Chat.StopMobile();LlamaServer.StopOwned();if(Schedule!=null)Schedule.Dispose();DiscordBot.Stop();Tasks.Dispose();Memory.Dispose();Tools.Dispose();if(source!=null&&registered)UnregisterHotKey(source.Handle,1);if(source!=null&&stopRegistered)UnregisterHotKey(source.Handle,2);if(tray!=null)tray.Dispose();}
  }
@@ -212,7 +212,8 @@ namespace WhaleDesk {
   public ChatWindow(Host h){host=h;using(var stream=File.OpenRead(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Source","Chat.xaml")))Window=(Window)XamlReader.Load(stream);Window.Title="7RD // SUNDAY · 本機聊天 · "+FileVersionInfo.GetVersionInfo(typeof(Entry).Assembly.Location).ProductVersion;Window.Topmost=true;
    BindShell();
    resultPalette=NightPage.Palette(messages);
-   Find<Button>("HideButton").Click+=(s,e)=>Window.Hide();Window.Closing+=(s,e)=>{if(!host.Quitting){e.Cancel=true;Window.Hide();}};
+   Find<Button>("HideButton").Click+=(s,e)=>Collapse();
+   ToolboxVisibility.Attach(Window,()=>!host.Quitting,Collapse);
    Find<Button>("DiaryQuestionButton").Click+=(s,e)=>OpenQuestion();
    Window.IsVisibleChanged+=(s,e)=>{if(!Window.IsVisible)CloseQuestion();};
    input.TextChanged+=(s,e)=>{RefreshSendButton();Interlocked.Exchange(ref lastDraft,DateTime.UtcNow.Ticks);BackgroundInference.Interrupt();};
@@ -299,14 +300,22 @@ namespace WhaleDesk {
   }
   Toolbox toolbox;
   internal ScreenshotPage ScreenshotView {get{return toolbox==null?null:toolbox.Screenshots;}}
+  bool restoreTools;
+  internal bool ToolsVisible {get{return toolbox!=null&&toolbox.IsVisible;}}
+  internal void Collapse(){restoreTools|=ToolboxVisibility.HideAll(Window,toolbox,host.Pet);}
+  internal void RestoreTools(){
+   if(restoreTools&&toolbox!=null)ToolboxVisibility.Show(toolbox);
+   restoreTools=false;
+  }
   internal void ShutdownTools(){if(toolbox!=null)toolbox.ShuttingDown=true;}
   internal void ShowTools(Message show,bool screenshots=false){
    if(toolbox==null){
     // Quiet startup can leave the chat window without an HWND.
     new WindowInteropHelper(Window).EnsureHandle();
-    toolbox=new Toolbox(Window,host.Tools,host.Settings,RecordManual,null,host.Memory,SendSelection,host.Schedule,host.Screenshots);
+    toolbox=new Toolbox(Window,host.Tools,host.Settings,RecordManual,null,host.Memory,SendSelection,host.Schedule,host.Screenshots,Collapse);
     toolbox.Closed+=delegate{toolbox=null;if(!host.Quitting&&!busy)Render();};
    }
+   restoreTools=false;
    toolbox.Present(show,screenshots);
   }
   void RecordManual(string prompt,ToolOutcome outcome){var call=QuickCommand.Parse(prompt);if(prompt.StartsWith("開啟檔案 ")||prompt.StartsWith("顯示位置 "))ExperienceMemory.Current.TryObserve("open_file",prompt,host.Settings,outcome.Success?"requested":"failed","只記錄已送出開啟／顯示位置的請求。",outcome.Text);else if(call!=null)ExperienceMemory.Current.ObserveTool(call,host.Settings,outcome);if(!current.IsMain&&current.Messages.Count==0)current.Title=prompt.Substring(0,Math.Min(18,prompt.Length));current.Messages.Add(new Message("user"){Text=prompt});RecordOutcome(outcome);RefreshSessions();host.Pet.Finish(outcome.Success,false);}

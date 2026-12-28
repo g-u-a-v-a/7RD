@@ -10,6 +10,7 @@ using Forms=System.Windows.Forms;
 
 namespace WhaleDesk {
  internal sealed class DocumentPage {
+  internal bool Occupied {get;private set;}
   internal const string Title="整理檔案";
   readonly ListBox list=new ListBox{Height=300};
   readonly ListBox duplicates=new ListBox{Height=300};
@@ -80,6 +81,7 @@ namespace WhaleDesk {
    ToolPage.List(results,list,"盤點後會在這裡列出文件與建議。","Detail");
 
    Func<bool,MoveHistoryItem,Task> execute=async (restore,selected)=>{
+    Occupied=true;
     onlyDuplicates.IsEnabled=controls.IsEnabled=actions.IsEnabled=list.IsEnabled=false;
     feedback.ScrollToHome();
     try{
@@ -99,7 +101,7 @@ namespace WhaleDesk {
       summary.Text="檔案位置已變更，請重新盤點。";
      }
     }catch(Exception ex){report.Text=(restore?"無法復原。":"無法搬移。")+ex.Message;}
-    finally{
+    finally{Occupied=false;
      onlyDuplicates.IsEnabled=plan.Root!=null;
      controls.IsEnabled=actions.IsEnabled=list.IsEnabled=true;
     }
@@ -115,6 +117,7 @@ namespace WhaleDesk {
    recursive.Checked+=delegate{Display(new DocumentPlan());};
    recursive.Unchecked+=delegate{Display(new DocumentPlan());};
    scan.Click+=async delegate{
+    Occupied=true;
     controls.IsEnabled=actions.IsEnabled=false;
     report.Text="";
     Display(new DocumentPlan());
@@ -123,7 +126,7 @@ namespace WhaleDesk {
     try{Display(await Task.Run(()=>DocumentPlan.Scan(folder,include,lifetime),lifetime));}
     catch(OperationCanceledException){summary.Text="盤點已取消。";}
     catch(Exception ex){summary.Text="盤點未完成。"+ex.Message;}
-    finally{controls.IsEnabled=actions.IsEnabled=true;}
+    finally{Occupied=false;controls.IsEnabled=actions.IsEnabled=true;}
    };
   }
   internal void Choose(string path){
