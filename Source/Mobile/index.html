@@ -12,15 +12,15 @@
 <script defer src="/app.js"></script>
 </head>
 <body>
-<button id="shade" aria-label="收起聊天室" tabindex="-1" hidden></button>
-<aside id="sidebar" hidden>
+<button id="shade" aria-label="收起側欄" tabindex="-1" hidden></button>
+<aside id="sidebar" aria-label="聊天室與功能導覽" hidden>
 <header><h2>Sunday</h2><button id="close" aria-label="關閉側欄">收起</button></header>
-<div id="pages"><button id="tasks">任務</button><button id="system">系統狀態</button><button id="candidates">記憶候選</button></div>
-<header><h2>聊天室</h2><button id="manage">管理聊天室</button></header>
+<nav id="pages" aria-label="功能"><button id="tasks">任務</button><button id="system">系統狀態</button><button id="candidates">記憶候選</button><button id="manage">管理聊天室</button></nav>
+<h2>聊天室</h2>
 <nav id="rooms" aria-label="切換聊天室"></nav>
 </aside>
 <main id="body">
-<header><button id="menu" aria-controls="sidebar" aria-expanded="false" hidden>選單</button><img src="/icon.svg" alt="" width="44" height="44"><h1>Sunday</h1><button id="refresh">重新連線</button></header>
+<header><button id="menu" aria-controls="sidebar" aria-expanded="false" hidden><span aria-hidden="true">☰</span> 聊天室</button><img src="/icon.svg" alt="" width="44" height="44"><h1>Sunday</h1><button id="refresh">重新連線</button></header>
 <button id="updateShell" hidden>新版已就緒，點此更新</button>
 <p id="state" role="status">檢查連線中…</p>
 <form id="pair" hidden>

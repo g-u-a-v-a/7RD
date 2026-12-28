@@ -34,20 +34,23 @@ form button,button[aria-current=true] { background:var(--accent); color:var(--ca
 button:hover:enabled { filter:brightness(1.12) }
 :focus-visible { outline:3px solid var(--focus); outline-offset:2px }
 :disabled { opacity:.55; cursor:default }
-aside { width:17rem; background:var(--surface); border-right:1px solid var(--divider) }
-nav { overflow:auto; padding:5px; margin:1rem -5px }
-nav button { display:block; text-align:left; width:100%; margin-bottom:.5rem; color:var(--ink) }
+aside { flex:none; width:17rem; background:var(--surface); border-right:1px solid var(--divider) }
+#rooms { overflow:auto; padding:5px; margin:.5rem -5px; min-height:6rem }
+#rooms button { display:block; text-align:left; width:100%; margin-bottom:.4rem }
+#rooms button:not([aria-current=true]) { color:var(--ink) }
 #thread { flex:1; display:flex; flex-direction:column; min-height:0; position:relative }
 #title { min-width:0; flex:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
-#scroll { overflow:auto; flex:1; min-height:3rem; padding:.3rem; overflow-anchor:none; overscroll-behavior:contain }
+#scroll { overflow:auto; flex:1; min-height:3rem; padding:3px; overflow-anchor:none; overscroll-behavior:contain }
 #older { display:block; margin:0 auto }
-article { width:fit-content; max-width:90%; margin:.8rem 0; border-radius:.2rem 1rem 1rem; background:var(--surface); padding:.7rem 1rem; white-space:pre-wrap; tab-size:4 }
-article.user { margin-left:auto; border-radius:1rem .2rem 1rem 1rem; background:var(--raised); border-right:3px solid var(--accent) }
+article { background:var(--surface); white-space:pre-wrap; tab-size:4 }
+#history article { width:fit-content; min-width:min(40%,12rem); max-width:85%; margin:6px 0; border-radius:.2rem 1rem 1rem; padding:7px 12px; line-height:1.5 }
+#history strong { font-size:.78rem; margin-bottom:1px }
+#history article.user { margin-left:auto; border-radius:1rem .2rem 1rem 1rem; background:var(--raised); border-right:3px solid var(--accent) }
 strong { display:block; font-size:.82rem; color:var(--accent); margin-bottom:.2rem }
-#chat { padding-top:.5rem; align-items:flex-end }
+#chat { padding-top:6px; gap:8px; align-items:flex-end }
 #menu,#close,#shade { display:none }
-#pages { display:grid; grid-template-columns:1fr 1fr; gap:.6rem; margin:1rem 0; flex:none }
-#candidates { grid-column:1/-1 }
+#pages { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:12px 0; flex:none }
+#candidates,#manage { grid-column:1/-1 }
 .choices { display:flex; flex-wrap:wrap; gap:.6rem; margin-top:1rem }
 .choices button { flex:1 0 5rem }
 dialog { background:var(--surface); color:inherit; border:1px solid #806b50; border-radius:1rem; padding:1.3rem; width:min(92%,26rem); max-height:90dvh; overflow:auto }
@@ -59,7 +62,6 @@ dialog::backdrop { background:#080a16cc }
 #editError { color:var(--danger) }
 #createRoom { margin-top:.75rem }
 aside { overflow:auto }
-#rooms { min-height:6rem }
 #panel { border-top:1px solid var(--divider); padding:.8rem .2rem; overflow:auto; flex:1; min-height:9rem }
 #hint { font-size:.9rem; margin:.4rem 0 1rem }
 #cards { display:grid; gap:.8rem; grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)) }
@@ -69,9 +71,12 @@ aside { overflow:auto }
 .badge { display:inline-block; background:#383345; color:var(--warning); padding:.16rem .65rem; border-radius:2rem; font-size:.9rem }
 .badge[data-state="完成"] { color:var(--success); background:#193943 }
 .badge[data-state="未完成"],.badge[data-state="失敗"] { color:var(--danger); background:#492c3c }
-@media(max-width:839px){
+@media(max-width:1024px){
+ main { max-width:none; padding:max(6px,env(safe-area-inset-top)) max(9px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(9px,env(safe-area-inset-left)) }
+ #state { margin:3px 0; font-size:.82rem }
+ #history article { max-width:92% }
  #menu,#close,#shade { display:block }
- aside { position:fixed; inset:0 auto 0 0; z-index:2; width:min(86vw,20rem) }
+ aside { position:fixed; inset:0 auto 0 0; z-index:2; width:min(82vw,20rem) }
  #shade { position:fixed; inset:0; background:#080a16bb; z-index:1; border-radius:0 }
  header img { display:none }
  header button { font-size:.9rem }

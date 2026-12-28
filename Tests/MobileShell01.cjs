@@ -28,7 +28,7 @@ async function verify(origin, code, command) {
   const workerSource=await script('sw.js');
   assert.doesNotMatch(workerSource,/localStorage|sessionStorage|indexedDB/);
   const version=workerSource.match(/const cacheName = '(sunday-shell-([0-9]+))'/);
-  assert.ok(Number(version[2])>10);
+  assert.ok(Number(version[2])>11);
   const lifecycle=[];
   vm.runInNewContext(workerSource, {
     URL, self:{location:{origin},skipWaiting:()=>lifecycle.push(cached.length),clients:{claim:()=>lifecycle.push(retired.length)},addEventListener:(name,fn) => listeners[name]=fn},
@@ -93,6 +93,17 @@ async function verify(origin, code, command) {
   const keys=[];
   let nodes, drop=false, decisions=0, loseDecision=false;
   const js = await script('app.js');
+  assert.equal(html.match(/<aside\b/g).length,1);
+  assert.match(html,/<aside id="sidebar"[^>]*>[\s\S]*?id="manage"[\s\S]*?id="rooms"[\s\S]*?<\/aside>/);
+  assert.match(html,/<main[^>]*>\s*<header><button id="menu" aria-controls="sidebar"/);
+  console.log('PASS layout: one shared sidebar and common header');
+  const mobile=css.match(/@media\(max-width:1024px\)\{([\s\S]*?)\n\}/)[1];
+  assert.match(mobile,/main\s*\{[^}]*max-width:none/);
+  assert.match(mobile,/aside\s*\{[^}]*position:fixed[^}]*width:min\(82vw,20rem\)/);
+  assert.match(mobile,/#menu,#close,#shade\s*\{ display:block/);
+  assert.match(mobile,/#history article\s*\{ max-width:92%/);
+  assert.match(css,/#history article\.user\s*\{ margin-left:auto/);
+  console.log('PASS layout: full width chat, bubbles and overlay drawer');
   let reloads=0, checks=0;
   const worker={controller:{},addEventListener:(name,fn)=>listeners[name]=fn,
     register:async()=>({update:async()=>checks++})};
@@ -106,7 +117,10 @@ async function verify(origin, code, command) {
         querySelectorAll:s => s==='#history time' ? [] : [...Object.values(nodes),...nodes.rooms.children],
         createElement:element},
       window:{location:{reload:()=>reloads++},innerHeight:640,visualViewport:{height:640,scale:1,addEventListener:(name,fn)=>listeners['visual'+name]=fn},
-        addEventListener:(name,fn) => listeners[name]=fn,matchMedia:() => ({matches:true,addEventListener(){}})},
+        addEventListener:(name,fn) => listeners[name]=fn,matchMedia:query => {
+          assert.equal(query,'(max-width:1024px)');
+          return listeners.media={matches:true,addEventListener(name,fn){listeners[name]=fn;}};
+        }},
       localStorage,sessionStorage,
       fetch:async (url,opts) => {
         if (url==='/api/candidate') decisions++;
@@ -218,6 +232,45 @@ async function verify(origin, code, command) {
   listeners.keydown({key:'Escape'});
   assert.equal(nodes.sidebar.hidden,true);
   console.log('PASS drawer opens and closes');
+  const checkDrawer=(open,wide=false)=>{
+    assert.equal(nodes.sidebar.hidden,!open && !wide);
+    assert.equal(nodes.shade.hidden,!open);
+    assert.equal(nodes.body.inert,open);
+    assert.equal(nodes.menu['aria-expanded'],String(open));
+  };
+  for(const id of ['shade','close']){
+    nodes.menu.onclick();
+    checkDrawer(true);
+    nodes[id].onclick();
+    checkDrawer(false);
+  }
+  console.log('PASS layout: backdrop and close restore chat interaction');
+  nodes.menu.onclick();
+  await nodes.manage.onclick();
+  checkDrawer(false);
+  assert.equal(nodes.panel.hidden,false);
+  assert.equal(nodes.menu.hidden,false);
+  assert.equal(nodes.manage['aria-current'],'true');
+  assert.ok(nodes.rooms.children.every(b=>b['aria-current']==='false'));
+  nodes.menu.onclick();
+  checkDrawer(true);
+  console.log('PASS layout: management reopens shared navigation');
+  listeners.media.matches=false;
+  listeners.change();
+  checkDrawer(false,true);
+  listeners.media.matches=true;
+  listeners.change();
+  checkDrawer(false);
+  assert.equal(nodes.manage['aria-current'],'true');
+  console.log('PASS layout: resize keeps management selected and resets drawer');
+  nodes.menu.onclick();
+  await select(0);
+  checkDrawer(false);
+  assert.equal(nodes.thread.hidden,false);
+  assert.equal(nodes.panel.hidden,true);
+  assert.equal(nodes.manage['aria-current'],'false');
+  assert.equal(nodes.rooms.children[0]['aria-current'],'true');
+  console.log('PASS layout: switching to a room restores chat and selection');
   type('主室草稿');
   await select(2);
   assert.equal(nodes.message.value,'');

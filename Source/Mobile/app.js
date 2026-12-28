@@ -1,7 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const storageKey = 'sunday-device', sessionKey = 'sunday-chat';
-const narrow = window.matchMedia('(max-width:839px)');
+const narrow = window.matchMedia('(max-width:1024px)');
 const pages = ['tasks','system','candidates','manage'];
 let page = '', detail = '';
 let token = '', room = '', rooms = [], drafts = {}, next = null;

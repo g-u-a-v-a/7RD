@@ -1,5 +1,5 @@
 // Bump for every shell asset change, including HTML and icons.
-const cacheName = 'sunday-shell-11';
+const cacheName = 'sunday-shell-12';
 const shell = ['/', '/app.js', '/app.css', '/icon-180.png', '/icon-192.png', '/icon-512.png', '/icon.svg', '/manifest.webmanifest'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(shell)).then(() => self.skipWaiting()));
