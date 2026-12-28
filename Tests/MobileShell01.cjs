@@ -10,17 +10,33 @@ const fs = require('node:fs');
 async function verify(origin, code, command) {
   const script = async name => (await fetch(origin + '/' + name)).text();
   const manifest=await (await fetch(origin+'/manifest.webmanifest')).json();
+  const sha256=bytes=>require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+  const starHashes={
+    180:'cf2e9d5b569757878a4490ea9c7b1ef5ef41a262739eb94b91ec3fcde485bdb7',
+    192:'adcc78d439354b78a5d4a197753dd552785404594216fd08f2a0fc1f663f9b7b',
+    512:'ee6c544e904052847b69cdd1875de90714b0d9532d0f732ef7b094f5ad3ac8b8'
+  };
+  const html=await script('');
+  assert.deepEqual(manifest.icons.map(i=>i.src),['/star-v2-192.png','/star-v2-512.png','/star-v2.svg']);
+  assert.ok(html.includes('rel="icon" type="image/svg+xml" href="/star-v2.svg"'));
+  assert.ok(html.includes('<img src="/star-v2.svg"'));
+  const svg=await fetch(origin+'/star-v2.svg');
+  assert.equal(svg.headers.get('content-type'),'image/svg+xml');
+  assert.equal(sha256((await svg.text()).replace(/\r\n/g,'\n')),'22b9e61b85e0da445cda5a0c2fb3d0314ae7ff1209e313aac762ef9f5044d037');
+  console.log('PASS versioned manifest, favicon and seven-point star SVG');
   for(const size of [180,192,512]){
-    const url='/icon-'+size+'.png';
-    if(size===180)assert.ok((await script('')).includes('rel="apple-touch-icon" sizes="180x180" href="'+url+'"'));
+    const url='/star-v2-'+size+'.png';
+    if(size===180)assert.ok(html.includes('rel="apple-touch-icon" sizes="180x180" href="'+url+'"'));
     else assert.ok(manifest.icons.some(i=>i.src===url && i.sizes===size+'x'+size && i.type==='image/png'));
     const res=await fetch(origin+url);
     assert.equal(res.status,200);
     assert.equal(res.headers.get('content-type'),'image/png');
     const png=Buffer.from(await res.arrayBuffer());
+    assert.equal(sha256(png),starHashes[size]);
     assert.equal(png.readUInt32BE(16),size);
     assert.equal(png.readUInt32BE(20),size);
   }
+  console.log('PASS seven-point star PNG hashes at all three sizes');
   console.log('PASS mobile icon routes and PNG sizes');
   const listeners = {};
   const cached = [], retired = [];
@@ -28,7 +44,7 @@ async function verify(origin, code, command) {
   const workerSource=await script('sw.js');
   assert.doesNotMatch(workerSource,/localStorage|sessionStorage|indexedDB/);
   const version=workerSource.match(/const cacheName = '(sunday-shell-([0-9]+))'/);
-  assert.ok(Number(version[2])>12);
+  assert.ok(Number(version[2])>13);
   const lifecycle=[];
   vm.runInNewContext(workerSource, {
     URL, self:{location:{origin},skipWaiting:()=>lifecycle.push(cached.length),clients:{claim:()=>lifecycle.push(retired.length)},addEventListener:(name,fn) => listeners[name]=fn},
@@ -39,7 +55,7 @@ async function verify(origin, code, command) {
   let install;
   listeners.install({waitUntil:p => install=p});
   await install;
-  assert.deepEqual(cached.sort(), ['/','/app.css','/app.js','/icon-180.png', '/icon-192.png', '/icon-512.png', '/icon.svg','/manifest.webmanifest']);
+  assert.deepEqual(cached.sort(), ['/','/app.css','/app.js','/star-v2-180.png', '/star-v2-192.png', '/star-v2-512.png', '/star-v2.svg','/manifest.webmanifest'].sort());
   console.log('PASS install caches only shell');
   assert.equal(retired.length,0);
   listeners.activate({waitUntil:p => install=p});
@@ -67,7 +83,7 @@ async function verify(origin, code, command) {
       replaceChildren(...rows){this.children=rows;},append(...rows){this.children.push(...rows);},
       prepend(...rows){this.children.unshift(...rows);}};
   }
-  const html = await (await fetch(origin)).text();
+
   const css = await script('app.css');
   assert.match(html,/viewport-fit=cover,interactive-widget=resizes-content/);
   for (const side of ['top','bottom','left','right']) assert.ok(css.includes('env(safe-area-inset-'+side+')'));

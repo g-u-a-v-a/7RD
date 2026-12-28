@@ -29,6 +29,14 @@ namespace WhaleDesk {
    {"/manifest.webmanifest","application/manifest+json"},{"/icon.svg","image/svg+xml"},
    {"/icon-180.png","image/png"},{"/icon-192.png","image/png"},{"/icon-512.png","image/png"}
   };
+  // Keep legacy URLs available to installed shells. Both names serve the same embedded bytes.
+  static readonly Dictionary<string,string> iconAliases=new Dictionary<string,string>{
+   {"/star-v2.svg","/icon.svg"},{"/star-v2-180.png","/icon-180.png"},
+   {"/star-v2-192.png","/icon-192.png"},{"/star-v2-512.png","/icon-512.png"}
+  };
+  static MobileHttp(){
+   foreach(var icon in iconAliases)assets.Add(icon.Key,assets[icon.Value]);
+  }
   internal MobileHttp(MobileApi service,int port,string httpsHost=null){
    if(!String.IsNullOrEmpty(httpsHost)){
     const string label=@"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
@@ -127,6 +135,8 @@ namespace WhaleDesk {
     }else if(size!=0)throw new MobileError(400,"length");
    }
    if(route=="GET "+path&&assets.ContainsKey(path)){
+    string original;
+    if(iconAliases.TryGetValue(path,out original))path=original;
     using(var source=typeof(MobileHttp).Assembly.GetManifestResourceStream("Mobile."+(path=="/"?"index.html":path.Substring(1))))
     using(var data=new MemoryStream()){
      source.CopyTo(data);
