@@ -195,13 +195,50 @@ namespace WhaleDesk {
    var grid=(Grid)VisualTreeHelper.GetChild(presenter,0);
    return (Button)grid.Children[column];
   }
-  static void Open(DesktopSessions.Row row){
-   Row(row,1).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  static void Open(DesktopSessions.Row row,bool keyboard=false){
+   if(keyboard){
+    PressFocusedKey(Key.Tab);
+    Check(Row(row,1).IsKeyboardFocused,"Tab reaches archive ellipsis");
+    PressFocusedKey(Key.Enter);
+   }else Row(row,1).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    win.UpdateLayout();
    Check(Get<ContextMenu>("RoomMenu").IsOpen&&Get<ContextMenu>("RoomMenu").Tag==row.Chat,"ellipsis targets "+row.ShortId);
   }
-  static void Decide(DesktopSessions.Row row,bool accept){
-   Open(row);
+  static void PressFocusedKey(Key key){
+   var source=(UIElement)Keyboard.FocusedElement;
+   InputManager.Current.ProcessInput(new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(source),Environment.TickCount,key){
+    RoutedEvent=Keyboard.PreviewKeyDownEvent,Source=source
+   });
+   win.Dispatcher.Invoke(new Action(()=>{}),DispatcherPriority.ApplicationIdle);
+  }
+  static void EscapeRoomMenu(){
+   // IsOpen becomes false before the popup finishes closing. Don't reuse it until Closed.
+   var menu=Get<ContextMenu>("RoomMenu");
+   var frame=new DispatcherFrame();
+   var timeout=new DispatcherTimer{Interval=TimeSpan.FromSeconds(3)};
+   bool closed=false;
+   RoutedEventHandler done=delegate{closed=true;frame.Continue=false;};
+   timeout.Tick+=delegate{frame.Continue=false;};
+   menu.Closed+=done;
+   try{
+    KeyPress(menu,Key.Escape);
+    timeout.Start();
+    if(!closed)Dispatcher.PushFrame(frame);
+    if(!closed||menu.IsOpen)throw new InvalidOperationException("RoomMenu did not close after Escape");
+   }finally{timeout.Stop();menu.Closed-=done;}
+   win.Dispatcher.Invoke(new Action(()=>{}),DispatcherPriority.ApplicationIdle);
+  }
+  static void TabToDelete(DesktopSessions.Row row){
+   var menu=Get<ContextMenu>("RoomMenu");
+   Check(menu.IsOpen&&menu.Tag==row.Chat&&Get<MenuItem>("RenameRoom").IsKeyboardFocused,"archive menu starts on rename");
+   PressFocusedKey(Key.Tab);
+   Check(Get<MenuItem>("ArchiveRoom").IsKeyboardFocused,"Tab reaches unarchive");
+   PressFocusedKey(Key.Tab);
+   Check(menu.IsOpen&&Get<MenuItem>("DeleteRoom").IsKeyboardFocused,"keyboard reaches archive delete");
+  }
+  static void Decide(DesktopSessions.Row row,bool accept,bool keyboard=false){
+   Open(row,keyboard);
+   if(keyboard)TabToDelete(row);
    var action=Get<MenuItem>("DeleteRoom");
    Check(action.IsVisible&&action.IsEnabled&&action.Header.ToString()=="刪除","archived danger action");
    bool inspected=false;
@@ -221,7 +258,7 @@ namespace WhaleDesk {
     buttons[accept?1:0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     if(dialog.IsVisible)dialog.Close();
    }));
-   Click("DeleteRoom");
+   if(keyboard)PressFocusedKey(Key.Enter);else Click("DeleteRoom");
    Check(inspected,"modal identity scope cancel focus and keyboard access");
   }
   static void PreviewDeletion(Button[] buttons){
@@ -273,18 +310,13 @@ namespace WhaleDesk {
     Check(denied,"store rejects "+r.Caption);
     Open(list.Items.Cast<DesktopSessions.Row>().Single(x=>x.Chat.Id==r.Chat.Id));
     Check(!Get<MenuItem>("DeleteRoom").IsVisible,"no delete for active or main");
-    KeyPress(Get<ContextMenu>("RoomMenu"),Key.Escape);
+    EscapeRoomMenu();
    }
    picker.SelectedIndex=1;
    var selected=(Conversation)picker.SelectedValue;
    Get<TextBox>("Input").Text="保留草稿";
    Click("RestoreRoom");
    var row=list.Items.Cast<DesktopSessions.Row>().Single(r=>r.ShortId=="00000001");
-   var entry=Row(row,0);
-   entry.BringIntoView();entry.Focus();KeyPress(entry,Key.Apps);
-   var menu=Get<ContextMenu>("RoomMenu");
-   Check(menu.IsOpen&&Get<MenuItem>("DeleteRoom").Focus(),"keyboard reaches archive delete");
-   KeyPress(menu,Key.Escape);
    string id=row.Chat.Id;
    string path=Path.Combine(Storage.Root,"Chats",id+".json");
    var db=DesktopRecall.Open();
@@ -307,7 +339,19 @@ namespace WhaleDesk {
     legacy.Pending.Add(new MemoryJob{ConversationId=key,Text="合成"});
    }
    Storage.Write(Path.Combine(Storage.Root,"auto-memory.json"),legacy);
-   Decide(row,false);
+   // Finish fixture I/O and process pending window activation before starting
+   // the keyboard sequence. Nothing may refocus the row between Escape and Tab.
+   win.Dispatcher.Invoke(new Action(()=>{}),DispatcherPriority.ApplicationIdle);
+   if(!win.IsActive)win.Activate();
+   Check(win.IsActive,"archive keyboard window active");
+   var entry=Row(row,0);
+   entry.BringIntoView();
+   Check(entry.Focus()&&entry.IsKeyboardFocused,"archive row receives focus");
+   PressFocusedKey(Key.Apps);
+   TabToDelete(row);
+   EscapeRoomMenu();
+   Check(entry.IsKeyboardFocused,"archive Escape returns to row");
+   Decide(row,false,keyboard:true);
    Check(list.Items.Count==3&&File.Exists(path)&&shell.HasSavedDraft(id),"cancel keeps archive and draft");
    var snapshot=Directory.GetFiles(Storage.Root,"*",SearchOption.AllDirectories).ToDictionary(p=>p,p=>SecureFiles.HashFile(p));
    using(File.Open(path,FileMode.Open,FileAccess.Read,FileShare.Read))Decide(row,true);
