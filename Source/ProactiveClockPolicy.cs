@@ -51,6 +51,8 @@ namespace WhaleDesk {
   internal int DiscordReviews {get;private set;}
   internal int DiscordClaims {get;private set;}
   internal long LastDiscordUtc {get;private set;}
+  // Minimum durable source history revision. Unlike daily counters it survives midnight.
+  internal long HistoryRevision {get;private set;}
   internal int DesktopReviews {get{return Reviews-DiscordReviews;}}
   internal bool CanDiscord(DateTimeOffset t){
    return Enabled&&!Stopped&&t>=Now&&t.Offset==Now.Offset&&t.Hour>=8&&t.Hour<23&&
@@ -134,9 +136,13 @@ namespace WhaleDesk {
    }
    return true;
   }
-  internal ProactiveClockPolicy Offer(DateTimeOffset now,Guid id,DateTimeOffset created,int rank=0,long connection=0){
+  internal ProactiveClockPolicy Offer(DateTimeOffset now,Guid id,DateTimeOffset created,int rank=0,long connection=0,long historyRevision=0){
    var s=At(now);
    if(!s.Enabled||id==Guid.Empty||s.seen.Contains(id))return s;
+   if(historyRevision!=0){
+    if(historyRevision<=s.HistoryRevision)return s;
+    s.HistoryRevision=historyRevision;
+   }
    s.seen=new HashSet<Guid>(s.seen){id};
    if(s.Stage!=ClockStage.Empty&&(s.Stage!=ClockStage.Waiting||rank<s.priority||created<createdAt))return s;
    var expires=Min(created.AddMinutes(LifetimeMinutes),new DateTimeOffset(now.Date.AddHours(23),now.Offset));
