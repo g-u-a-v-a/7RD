@@ -44,14 +44,24 @@ namespace WhaleDesk {
   public List<long> Denials{get;set;}
   public List<long> Expired{get;set;}
   public Dictionary<string,long> Seen{get;set;}
+  public long Revision{get;set;}
   public ConversationHistory(){Seen=new Dictionary<string,long>();Denials=new List<long>();Expired=new List<long>();}
   static string PathName {get{return SecureFiles.Inside(SecureFiles.Home,"Data/Proactive/conversation.dpapi");}}
   static readonly byte[] purpose=Encoding.UTF8.GetBytes("Sunday.Desktop.4A");
-  internal static ConversationHistory Load(){
-   try{File.GetAttributes(PathName);}catch(FileNotFoundException){return new ConversationHistory();}catch(DirectoryNotFoundException){return new ConversationHistory();}
+  internal static ConversationHistory Load(long minimumRevision=0){
+   try{File.GetAttributes(PathName);}
+   catch(FileNotFoundException){if(minimumRevision>0)throw;return new ConversationHistory();}
+   catch(DirectoryNotFoundException){if(minimumRevision>0)throw;return new ConversationHistory();}
    SecureFiles.SingleLink(PathName);
    var raw=Convert.FromBase64String(SecureFiles.Load<string>(PathName,1024*1024));
-   return SecureFiles.Json().Deserialize<ConversationHistory>(Encoding.UTF8.GetString(ProtectedData.Unprotect(raw,purpose,DataProtectionScope.CurrentUser)));
+   var bytes=ProtectedData.Unprotect(raw,purpose,DataProtectionScope.CurrentUser);
+   try{
+    var h=SecureFiles.Json().Deserialize<ConversationHistory>(Encoding.UTF8.GetString(bytes));
+    if(h==null||h.Revision<minimumRevision||h.Denials==null||h.Expired==null||h.Seen==null||
+       (h.Revision>0&&h.Seen.Count==0)||h.Seen.Any(p=>String.IsNullOrEmpty(p.Key)||p.Value<=0||p.Value>DateTime.MaxValue.Ticks))
+     throw new InvalidDataException();
+    return h;
+   }finally{Array.Clear(bytes,0,bytes.Length);}
   }
   internal void Save(){
    SafetyPolicy.Demand("write",ActionOrigin.UserInterface);
@@ -200,7 +210,7 @@ namespace WhaleDesk {
    if(!remote&&!Active())return TraceReason.disabled;
    if(!remote&&!Gate.Enabled)return TraceReason.review_disabled;
    lock(sync){
-    if(history==null)history=ConversationHistory.Load();
+    if(history==null)history=ConversationHistory.Load(Clock.Last.HistoryRevision);
     if(history.Paused)return TraceReason.paused;
     var t=Now();var p=Clock.Last;
     if(history.Until>t.UtcTicks)return TraceReason.cooldown;
@@ -228,13 +238,17 @@ namespace WhaleDesk {
     var old=Clock.Last;
     if(Now().Hour<8||Now().Hour>=23)return Clock.Reject(TraceReason.quiet,connection);
     if(old.Stage!=ClockStage.Empty&&!(old.Stage==ClockStage.Waiting&&item!=null&&item.Kind=="日記"&&candidate.Kind=="任務"))return Clock.Reject(TraceReason.occupied,connection);
+    long revision;
     lock(sync){
-     var t=Now().UtcTicks;
-     foreach(var key in history.Seen.Where(p=>p.Value<t).Select(p=>p.Key).ToList())history.Seen.Remove(key);
+     var t=Now();
+     foreach(var key in history.Seen.Where(p=>p.Value<t.UtcTicks).Select(p=>p.Key).ToList())history.Seen.Remove(key);
      if(history.Seen.ContainsKey(candidate.Key))return Clock.Reject(TraceReason.duplicate,connection);
-     history.Seen.Add(candidate.Key,Now().AddDays(8).UtcTicks);history.Save();
+     // Write the source first. A crash between saves may suppress work, never replay it.
+     history.Seen.Add(candidate.Key,t.AddDays(8).UtcTicks);
+     revision=checked(++history.Revision);
+     history.Save();
     }
-    Clock.Offer(candidate.Id,connection);
+    Clock.Offer(candidate.Id,connection,revision);
     if(Clock.Last.Candidate!=candidate.Id)return false;
     item=candidate;Status="已排隊 · "+item.Kind;Update();return true;
    }catch{Fault();return Clock.Reject(TraceReason.storage_error);}

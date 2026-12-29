@@ -112,6 +112,102 @@ class ConversationTests {
   }
   Check("T31 T32 replay quality",admitted==9);
  }
+ static void RestartChecks(){
+  int calls=0;
+  ConversationModel model=(input,start,ct,usage)=>{
+   Interlocked.Increment(ref calls);start();usage(100,31);
+   return System.Threading.Tasks.Task.FromResult(Speak("書單還需要協助嗎？"));
+  };
+  DateTimeOffset next;
+  SpeechDraft draft;
+  using(var l=Lab(model)){
+   l.Enable();
+   Check("restart first task",l.Service.TaskCompleted("one"));
+   l.Poll();Wait(()=>l.Service.Gate.Pending!=null);
+   draft=l.Service.Gate.Pending;
+   Check("restart displayed",l.Service.Gate.Approve(draft,l.Service.Session)&&l.Service.Gate.Displayed!=null);
+   next=l.Now().AddMinutes(61);
+  }
+  using(var l=new ConversationPreview(model,next)){
+   l.Enable();
+   Check("restart task duplicate",!l.Service.TaskCompleted("one")&&l.Clock.LastRejection==TraceReason.duplicate);
+   l.Poll();
+   var p=l.Clock.Last;var g=l.Service.Gate;
+   Check("restart no charge or display",calls==1&&p.Attempts==1&&p.Actions==1&&p.DesktopReviews==1&&
+    g.Pending==null&&g.Displayed==null&&!g.Approve(draft,l.Service.Session));
+   Check("restart distinct task",l.Service.TaskCompleted("two"));
+   l.Poll();Wait(()=>g.Pending!=null);
+   Check("restart distinct charged once",calls==2&&l.Clock.Last.Attempts==2&&l.Clock.Last.DesktopReviews==2);
+   next=l.Now().AddDays(1);
+  }
+  using(var l=new ConversationPreview(model,next)){
+   l.Enable();
+   Check("restart midnight no pending replay",l.Clock.Last.Attempts==0&&l.Service.Gate.Pending==null&&
+    !l.Service.TaskCompleted("two")&&l.Clock.LastRejection==TraceReason.duplicate);
+   Check("restart diary admitted",l.Diary());
+   next=l.Now().AddMinutes(1);
+  }
+  using(var l=new ConversationPreview(model,next)){
+   l.Enable();
+   Check("restart queued diary",!l.Diary()&&l.Clock.LastRejection==TraceReason.duplicate);
+   var day=new ReferenceDay{Date=next.Date.AddDays(-2),Revision="r",Digest="d",Items=new[]{"書單尚未整理"}};
+   Check("restart distinct diary date",l.Service.Offer(ConversationItem.Diary(day,next.Date,()=>day)));
+  }
+  using(var l=Lab(model,new DateTimeOffset(next.Date.AddHours(8).AddMinutes(1),next.Offset))){
+   l.Enable();l.Service.Configure(true,true,false,false,false,true);
+   l.Advance(360);for(int n=0;n<3;n++)l.Advance(1);
+   Check("restart first greeting",l.Clock.Last.Stage==ClockStage.Waiting);
+   next=l.Now().AddMinutes(1);
+  }
+  using(var l=new ConversationPreview(model,next)){
+   l.Enable();l.Service.Configure(true,true,false,false,false,true);
+   l.Advance(360);for(int n=0;n<3;n++)l.Advance(1);
+   Check("restart same greeting day",l.Now().Hour<23&&l.Clock.Last.Stage==ClockStage.Empty);
+   l.Advance(720);for(int n=0;n<3;n++)l.Advance(1);
+   Check("restart next greeting day",l.Clock.Last.Stage==ClockStage.Waiting);
+  }
+  using(var l=Lab(model)){
+   next=l.Now().AddMinutes(1);
+   var legacy=new{Seen=new Dictionary<string,long>{{"Tlegacy",next.AddDays(8).UtcTicks}},
+    Denials=new long[0],Expired=new long[0],Until=0L,Paused=false};
+   var data=System.Text.Encoding.UTF8.GetBytes(SecureFiles.Json().Serialize(legacy));
+   var purpose=System.Text.Encoding.UTF8.GetBytes("Sunday.Desktop.4A");
+   var cipher=System.Security.Cryptography.ProtectedData.Protect(data,purpose,System.Security.Cryptography.DataProtectionScope.CurrentUser);
+   SecureFiles.Save(Path.Combine(Storage.Root,"Proactive","conversation.dpapi"),Convert.ToBase64String(cipher));
+   l.Enable();
+   Check("restart legacy source",!l.Service.TaskCompleted("legacy")&&l.Clock.LastRejection==TraceReason.duplicate);
+   Check("restart first revision",l.Service.TaskCompleted("first")&&l.Clock.Last.HistoryRevision==1);
+  }
+  // Simulate interruption after the source was recorded but before Clock.Offer.
+  var ahead=ConversationHistory.Load();
+  ahead.Seen.Add("Tinterrupted",next.AddDays(8).UtcTicks);ahead.Revision++;ahead.Save();
+  using(var l=new ConversationPreview(model,next)){
+   l.Enable();
+   Check("restart interrupted no replay",!l.Service.TaskCompleted("interrupted")&&l.Clock.LastRejection==TraceReason.duplicate);
+   Check("restart interrupted fresh task",l.Service.TaskCompleted("fresh")&&l.Clock.Last.HistoryRevision==3);
+  }
+  foreach(string mode in new[]{"missing","corrupt","rollback","empty"}){
+   string path;
+   using(var l=Lab(model)){
+    l.Enable();l.Service.TaskCompleted("first");
+    path=Path.Combine(Storage.Root,"Proactive","conversation.dpapi");
+    var older=File.ReadAllBytes(path);
+    l.Service.Configure(true,true,false,true);
+    Check("restart seed "+mode,l.Service.TaskCompleted("second"));
+    next=l.Now().AddDays(1);
+    if(mode=="empty"){
+     var invalid=ConversationHistory.Load();invalid.Seen.Clear();invalid.Save();
+    }else if(mode=="missing")File.Move(path,path+".fixture");
+    else File.WriteAllBytes(path,mode=="rollback"?older:new byte[]{1,2,3});
+   }
+   using(var l=new ConversationPreview(model,next)){
+    l.Enable();
+    Check("restart block "+mode,!l.Service.TaskCompleted("second")&&!l.Service.TaskCompleted("new")&&
+     l.Clock.Last.Enabled&&l.Clock.Last.Stage==ClockStage.Empty&&l.Clock.Last.Attempts==0&&
+     l.Service.Gate.Pending==null&&calls==2&&(mode!="missing"||!File.Exists(path)));
+   }
+  }
+ }
  static void Run(bool live){
   System.Threading.SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
   if(live){
@@ -154,7 +250,7 @@ class ConversationTests {
    l.Advance(360);for(int n=0;n<4;n++)l.Advance(1);
    Check("once daily",l.Clock.Last.Stage==ClockStage.Empty);
   }
-  Stored();Replay();
+  RestartChecks();Stored();Replay();
   System.Threading.Tasks.Task.Run(()=>Http()).GetAwaiter().GetResult();
   using(var l=Lab()){
    var c=l.Service;

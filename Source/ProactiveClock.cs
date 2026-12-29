@@ -152,11 +152,11 @@ namespace WhaleDesk {
    ProactiveDiagnostics.Write(TraceEvent.candidate_rejected,reason,connection);
    return false;
   }
-  internal void Offer(Guid id,long connection=0){
+  internal void Offer(Guid id,long connection=0,long historyRevision=0){
    lock(gate){
     if(!Last.Enabled){Reject(TraceReason.clock_disabled,connection);return;}
     var now=time();
-    Commit(Stable(now)?state.Offer(now,id,now,connection:connection):state.Block("時間變動，請重新核對後啟用"));
+    Commit(Stable(now)?state.Offer(now,id,now,connection:connection,historyRevision:historyRevision):state.Block("時間變動，請重新核對後啟用"));
     if(Last.Candidate==id&&id!=Guid.Empty)ProactiveDiagnostics.Write(TraceEvent.candidate_accepted,connection:connection);
     else Reject(fault?TraceReason.storage_error:now.Hour<8||now.Hour>=23?TraceReason.quiet:
      state.Attempts>=ProactiveClockPolicy.Limit||state.Seconds>=ProactiveClockPolicy.DailySeconds?TraceReason.quota:
