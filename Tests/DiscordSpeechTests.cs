@@ -20,8 +20,9 @@ class DiscordSpeechTests {
   internal DiscordSpeechSession Session;
   internal CancellationTokenSource Life=new CancellationTokenSource();
   internal bool Block,Online=true;
-  internal Lab(bool on=true){
-   SecureFiles.Home=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,Guid.NewGuid().ToString("N"));
+  internal Lab(bool on=true,DateTimeOffset? restart=null){
+   if(restart.HasValue)Time=restart.Value;
+   else SecureFiles.Home=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,Guid.NewGuid().ToString("N"));
    Directory.CreateDirectory(SecureFiles.Home);
    Clock=new ProactiveClock(()=>Time,()=>Duration);
    Clock.SetEnabled(true);
@@ -79,10 +80,42 @@ class DiscordSpeechTests {
    }
   });
  }
+ static void RestartDelivery(){
+  int calls=0;
+  ConversationModel model=(input,start,token,usage)=>{
+   Interlocked.Increment(ref calls);start();usage(170,40);
+   return Task.FromResult(SecureFiles.Json().Serialize(new{decision="speak",text="還需要協助嗎？",sourceIds=new[]{"S1"}}));
+  };
+  DateTimeOffset restart;
+  SpeechDraft old;
+  using(var l=new Lab())
+  using(var c=new DesktopConversation(l.Clock,l.Probe,model,()=>false,()=>l.Time,()=>l.Duration)){
+   c.ConnectRemote(l.Gate);c.Configure(true,false,false,true,true);
+   l.Probe.Signal.IdleMinutes=10;
+   Check(c.TaskCompleted("done"));
+   l.Clock.Poll(new RoundProbe(l.Probe),CancellationToken.None);c.Tick();
+   WaitUntil(()=>l.Gate.Pending!=null);
+   old=l.Gate.Pending;l.Api.Lost=true;
+   Check(!l.Send(old)&&l.Api.Messages==1&&l.Clock.Last.DiscordClaims==1);
+   restart=l.Time.AddHours(4);
+  }
+  using(var l=new Lab(restart:restart))
+  using(var c=new DesktopConversation(l.Clock,l.Probe,model,()=>true,()=>l.Time,()=>l.Duration)){
+   c.ConnectRemote(l.Gate);c.Configure(true,false,false,true,true);
+   Check(!c.TaskCompleted("done")&&l.Clock.LastRejection==TraceReason.duplicate);
+   Check(!l.Send(old)&&l.Gate.Pending==null&&l.Api.Messages==0&&l.Api.Lookups==0&&calls==1);
+   Check(l.Clock.Last.DiscordClaims==1&&l.Clock.Last.Attempts==1&&l.Clock.Last.CanDiscord(l.Time));
+   Console.WriteLine("PASS restart lost receipt no retry");
+   c.Configure(true,true,false,true);c.Gate.SetEnabled(true);
+   Check(!c.TaskCompleted("done")&&l.Clock.LastRejection==TraceReason.duplicate&&c.TaskCompleted("other"));
+   Console.WriteLine("PASS restart shared task across routes");
+  }
+ }
  static void ConversationChecks(){
   var previous=SynchronizationContext.Current;
   SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
   try{
+   RestartDelivery();
    foreach(string mode in new[]{"T17 T18 no private data","T43 T44 quota","T45 identity","T45 preflight","T19 binding","T09 cooldown","T47 stop","T40 expiry","T28 unknown","T33 quiet","input-channel","input-gpu","input-stable","input-failure"}){
     Test(mode,l=>{
      string binding="old",captured=null;
