@@ -317,13 +317,6 @@ namespace WhaleDesk {
    Get<TextBox>("Input").Text="保留草稿";
    Click("RestoreRoom");
    var row=list.Items.Cast<DesktopSessions.Row>().Single(r=>r.ShortId=="00000001");
-   var entry=Row(row,0);
-   entry.BringIntoView();
-   Check(entry.Focus()&&entry.IsKeyboardFocused,"archive row receives focus");
-   PressFocusedKey(Key.Apps);
-   TabToDelete(row);
-   EscapeRoomMenu();
-   Check(entry.IsKeyboardFocused,"archive Escape returns to row");
    string id=row.Chat.Id;
    string path=Path.Combine(Storage.Root,"Chats",id+".json");
    var db=DesktopRecall.Open();
@@ -346,6 +339,18 @@ namespace WhaleDesk {
     legacy.Pending.Add(new MemoryJob{ConversationId=key,Text="合成"});
    }
    Storage.Write(Path.Combine(Storage.Root,"auto-memory.json"),legacy);
+   // Finish fixture I/O and process pending window activation before starting
+   // the keyboard sequence. Nothing may refocus the row between Escape and Tab.
+   win.Dispatcher.Invoke(new Action(()=>{}),DispatcherPriority.ApplicationIdle);
+   if(!win.IsActive)win.Activate();
+   Check(win.IsActive,"archive keyboard window active");
+   var entry=Row(row,0);
+   entry.BringIntoView();
+   Check(entry.Focus()&&entry.IsKeyboardFocused,"archive row receives focus");
+   PressFocusedKey(Key.Apps);
+   TabToDelete(row);
+   EscapeRoomMenu();
+   Check(entry.IsKeyboardFocused,"archive Escape returns to row");
    Decide(row,false,keyboard:true);
    Check(list.Items.Count==3&&File.Exists(path)&&shell.HasSavedDraft(id),"cancel keeps archive and draft");
    var snapshot=Directory.GetFiles(Storage.Root,"*",SearchOption.AllDirectories).ToDictionary(p=>p,p=>SecureFiles.HashFile(p));
