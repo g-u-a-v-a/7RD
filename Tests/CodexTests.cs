@@ -5,6 +5,10 @@ class FakeCodex:ICodexConnection {
  void Emit(string name,object p){var h=Notification;if(h!=null)h(name,J(p));}
  public Task<object> Call(string method,object p,CancellationToken t,int seconds=40){t.ThrowIfCancellationRequested();Methods.Add(method);object r=new{};
   if(method=="account/read")r=new{account=Unauthenticated?null:new{type="chatgpt",planType="plus"}};
+  if(method=="model/list"){
+   if(CodexJson.Text(J(p),"cursor")=="next")r=new{data=new[]{new{model="global",isDefault=true}}};
+   else r=new{data=new[]{new{model=" "},new{model="first"}},nextCursor="next"};
+  }
   if(method=="windowsSandbox/readiness")r=new{status=NotReady?"notConfigured":"ready"};
   if(method=="thread/start"){Start=CodexJson.Map(J(p));Stage=CodexJson.Text(Start,"cwd");r=new{thread=new{id="thread-test"},activePermissionProfile=new{id=WrongProfile?":danger-full-access":CodexJson.Text(Start,"permissions")},approvalPolicy="never",modelProvider="openai",cwd=Stage,runtimeWorkspaceRoots=new[]{Stage}};}
   if(method=="turn/start"){r=new{turn=new{id="turn-test"}};if(!Hang){if(CodexJson.Text(Start,"permissions")=="sunday-work")File.WriteAllText(Path.Combine(Stage,"answer.py"),"print(42)");Emit("item/agentMessage/delta",new{threadId="unrelated",itemId="x",delta="IGNORE"});Emit("item/completed",new{threadId="thread-test",turnId="turn-test",item=new{type="agentMessage",id="answer",text="已完成測試"}});Emit("thread/tokenUsage/updated",new{threadId="thread-test",tokenUsage=new{total=new{totalTokens=123}}});Emit("turn/completed",new{threadId="thread-test",turn=new{id="turn-test",status=Failed?"failed":"completed",error=new{message="fixture failure"}}});}}
@@ -15,8 +19,31 @@ class FakeCodex:ICodexConnection {
 class CodexTests {
  static List<string> log=new List<string>();static void Check(bool x,string m){if(!x)throw new Exception(m);log.Add("PASS: "+m);}static void Denied(Action f,string m){bool bad=false;try{f();}catch{bad=true;}Check(bad,m);}
  static Func<ActionReview,CancellationToken,Task<bool>> Yes=(r,t)=>Task.FromResult(true);
+ static void ModelDenied(Action select,string message){
+  try{select();}catch(IOException ex){Check(ex.Message.Length>0,message);return;}
+  throw new Exception(message);
+ }
+ static async Task ModelSelection(){
+  var choices=await CodexModelPolicy.ListModels(new FakeCodex(),CancellationToken.None);
+  string global=CodexModelPolicy.ReadModel(new[]{"# model = 'ignored'","model = \"global\" # default","[profiles.test]","model='nested'"});
+  Check(choices.Count==2&&global=="global"&&CodexModelPolicy.Select(choices,null,global).Id=="global","First load uses global model across pages, ignoring blank IDs");
+  Check(CodexModelPolicy.ReadModel(new[]{"[profiles.test]","model='nested'"})==null&&CodexModelPolicy.Select(choices,null,null).Id=="global","No global setting uses server default, not profile");
+  Check(CodexModelPolicy.Select(choices,"first",global)==choices[0],"Valid explicit selection overrides global");
+  var refreshed=await CodexModelPolicy.ListModels(new FakeCodex(),CancellationToken.None);
+  refreshed.Reverse();
+  Check(CodexModelPolicy.Select(refreshed,"first",global)==refreshed[1],"Reconnect rebinds by ID after reorder");
+  ModelDenied(()=>CodexModelPolicy.Select(choices,"missing",global),"Missing selection never switches to global");
+  ModelDenied(()=>CodexModelPolicy.Select(choices,null,"missing"),"Missing global never switches to first");
+  ModelDenied(()=>CodexModelPolicy.Select(new List<CodexChoice>(),null,null),"Empty catalog blocks selection");
+  // Synthetic regression baseline only: a pinned comparison must never substitute a different model.
+  choices.Add(new CodexChoice{Id="baseline"});
+  Check(CodexModelPolicy.Select(choices,null,global).Id==global&&CodexModelPolicy.Select(choices,"baseline",global).Id=="baseline","Baseline requires an explicit pin");
+  ModelDenied(()=>CodexModelPolicy.Select(refreshed,"baseline",global),"Unavailable regression baseline blocks comparison");
+  Check(CodexModelPolicy.Select(choices.Take(1).ToList(),null,null).Id=="first","No preferences or default uses first valid model");
+ }
  static async Task<bool> Fails(Func<Task> f){try{await f();return false;}catch{return true;}}
  static async Task Run(){SecureFiles.Home=Path.Combine(Path.GetTempPath(),"SundayCodexTests-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(SecureFiles.Home);var service=new CodexTasks();var nofiles=new List<CodexFile>();
+  await ModelSelection();
   var file=new CodexFile{Name="math.py",Text="print(1)",Hash=SecureFiles.HashText("print(1)")};CodexTasks.ValidateInput("分析","",new[]{file});Check(true,"Bounded source input accepted");
   Denied(()=>CodexTasks.ValidateInput("","",nofiles),"Empty requests rejected");Denied(()=>CodexTasks.ValidateInput("x","",new[]{file,file}),"Duplicate file names rejected");Denied(()=>CodexTasks.ValidateInput("x","",new[]{new CodexFile{Name="../secret.py",Text="",Hash=SecureFiles.HashText("")}}),"Input path traversal rejected");
   Denied(()=>CodexTasks.ValidateInput("x","",new[]{new CodexFile{Name="x.py",Text="changed",Hash=file.Hash}}),"Changed input hashes rejected");Denied(()=>CodexTasks.CheckSecrets("api_key = \"ABCDEFGHIJKLMNOPQRST\""),"API credential assignment blocked");Denied(()=>CodexTasks.CheckSecrets("Bearer ABCDEFGHIJKLMNOPQRSTUVWXYZ"),"Bearer credentials blocked");Denied(()=>CodexTasks.CheckSecrets("-----BEGIN PRIVATE KEY-----"),"Private keys blocked");

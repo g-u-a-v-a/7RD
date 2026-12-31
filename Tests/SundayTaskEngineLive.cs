@@ -11,8 +11,7 @@ class SundayTaskEngineLive {
    using(var connection=new CodexConnection()){
     await connection.Start(timeout.Token);var account=await connection.Call("account/read",new{refreshToken=true},timeout.Token);
     if(CodexJson.Text(CodexJson.Get(account,"account"),"type")!="chatgpt")throw new Exception("Sunday Codex login is not ready; no inference sent.");
-    var available=CodexJson.Array(CodexJson.Get(await connection.Call("model/list",new{limit=100},timeout.Token),"data")).Select(x=>CodexJson.Text(x,"model")).ToList();
-    model=available.FirstOrDefault(x=>x=="gpt-6.2-sol")??available.FirstOrDefault();if(String.IsNullOrEmpty(model))throw new Exception("No model available.");Console.WriteLine("Authenticated; selected model: "+model);
+    model=await CodexModelPolicy.LiveModel(connection,timeout.Token);
    }
    var request=new SundayTaskRequest{Model=model,Develop=true,Question="這是 Sunday 委派引擎的隔離驗證。請在目前工作資料夾建立 result.txt，內容只有整數 5（2+3 的答案），然後讀回檔案核對。不要存取其他資料夾或連網，不要修改其他檔案。最後用繁體中文簡短回報實際完成的操作。",Draft="測試資料全部由開發者建立，不含使用者檔案。"};
    var result=await new SundayTaskEngine(new LocalSundayRunStore()).Run(new CodexTaskExecutor((review,token)=>Task.FromResult(review.Kind=="cloud"&&review.Code.Contains("result.txt"))),request,e=>{if(e.Kind=="state")Console.WriteLine(e.Run.State+": "+e.Text);},timeout.Token);
