@@ -13,6 +13,10 @@ class DiscordCompletionTests : ITaskBrain, IAgentActions, IAgentVerifier {
  TaskCompletionSource<bool> gate;
  public Task<string> Text(string instruction,string data,CancellationToken ct){
   modelCalls++;
+  if(mode=="Blocked"&&instruction.StartsWith("只輸出 JSON"))
+   return Task.FromResult("{\"steps\":[{\"kind\":\"organize\",\"argument\":\"private\",\"path\":\"\"}]}");
+  if(mode=="NeedsDecision"&&instruction.StartsWith("逐步核對"))
+   return Task.FromResult("{\"decision\":\"ask_user\",\"question\":\"private?\"}");
   return Task.FromResult(instruction.StartsWith("只輸出 JSON")?
    "{\"steps\":[{\"kind\":\"analyze\",\"argument\":\"private\",\"path\":\"\"}]}":
    "{\"decision\":\"execute\",\"question\":\"\"}");
@@ -20,7 +24,7 @@ class DiscordCompletionTests : ITaskBrain, IAgentActions, IAgentVerifier {
  public async Task<string> Execute(AgentTask task,AgentStep step,string context,CancellationToken ct){
   await gate.Task;
   ct.ThrowIfCancellationRequested();
-  if(mode=="failure")throw new IOException("fixture failure");
+  if(mode=="failure"||mode=="Failed")throw new IOException("fixture failure");
   step.EvidenceKind="model_answer";
   return "private result";
  }
@@ -39,9 +43,21 @@ class DiscordCompletionTests : ITaskBrain, IAgentActions, IAgentVerifier {
   SecureFiles.Home=path;Storage.Root=Path.Combine(path,"Data");Directory.CreateDirectory(Storage.Root);
   var settings=new Settings{AutoStartModel=false};Storage.SaveSettings(settings);
   int baseline=0;
-  using(var service=new ChatTaskService(settings,(r,t)=>Task.FromResult(true),()=>this,b=>this)){
+  using(var service=new ChatTaskService(settings,(r,t)=>Task.FromResult(mode!="Incomplete"),()=>this,b=>this)){
+   TaskOutcome? received=null;
+   int events=0;
+   service.DesktopOutcome+=(task,chat,outcome)=>{received=outcome;events++;};
+   foreach(var expectedOutcome in new[]{TaskOutcome.Completed,TaskOutcome.Blocked,TaskOutcome.Failed,TaskOutcome.NeedsDecision,TaskOutcome.Incomplete}){
+    mode=expectedOutcome.ToString();events=0;gate=new TaskCompletionSource<bool>();gate.SetResult(true);
+    var chat=new Conversation();
+    var preview=await service.Execute(Call("create_task"),chat,new Message{Role="user",Text="private goal"},CancellationToken.None);
+    chat.Messages.Add(SundayRuntime.OutcomeMessage(preview,null));
+    await service.Execute(Call("continue_task"),chat,new Message{Role="user",Text="執行計畫"},CancellationToken.None);
+    await service.Wait(chat.PendingTaskId);
+    Check(events==1&&received==expectedOutcome&&attempts==0,"desktop event "+mode);
+   }
    foreach(string scenario in new[]{"unchecked","success","failure","stop","changed","revoked","offline","new-session","send-error"}){
-    mode=scenario;attempts=modelCalls=0;body=null;gate=new TaskCompletionSource<bool>();
+    events=0;mode=scenario;attempts=modelCalls=0;body=null;gate=new TaskCompletionSource<bool>();
     var c=new Conversation();var ct=CancellationToken.None;
     var plan=await service.Execute(Call("create_task"),c,new Message{Role="user",Text="private goal"},ct);
     c.Messages.Add(SundayRuntime.OutcomeMessage(plan,null));
@@ -59,6 +75,7 @@ class DiscordCompletionTests : ITaskBrain, IAgentActions, IAgentVerifier {
     var done=service.Wait(id);gate.SetResult(true);await done;
     string status=AutonomousTasks.Read(id).Status;
     int expected=mode=="success"||mode=="send-error"?1:0;
+    Check(events==(notice==null?1:0),"desktop isolation "+mode);
     if(mode=="unchecked")baseline=modelCalls;
     Check(status==(mode=="failure"?"未完成":mode=="stop"?"已停止":"完成")&&attempts==expected&&
      (expected==0||(body==run+" 已完成"&&modelCalls==baseline)),mode);

@@ -116,6 +116,27 @@ class DiscordSpeechTests {
   SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
   try{
    RestartDelivery();
+   foreach(var fact in new[]{"桌面任務受阻","桌面任務失敗","桌面任務需用戶決策"}){
+    Test("tier "+fact,l=>{
+     var outcome=fact=="桌面任務受阻"?TaskOutcome.Blocked:fact=="桌面任務失敗"?TaskOutcome.Failed:TaskOutcome.NeedsDecision;
+     string captured=null;
+     l.Probe.Signal.IdleMinutes=10;
+     ConversationModel model=(input,start,token,usage)=>{
+      captured=input;start();usage(170,40);
+      return Task.FromResult(SecureFiles.Json().Serialize(new{decision="speak",text="還需要協助嗎？",sourceIds=new[]{"S1"}}));
+     };
+     using(var c=new DesktopConversation(l.Clock,l.Probe,model,()=>false,()=>l.Time,()=>l.Duration)){
+      c.ConnectRemote(l.Gate);c.Configure(true,false,false,true,true);
+      Check(!c.SourceOutcome("private",TaskOutcome.Incomplete,false)&&c.SourceOutcome("private",outcome,false));
+      l.Clock.Poll(new RoundProbe(l.Probe),CancellationToken.None);c.Tick();
+      WaitUntil(()=>l.Gate.Pending!=null);
+      var draft=l.Gate.Pending;
+      Check(captured==ConversationText.Input(fact)&&draft.Text==fact&&draft.Background==fact&&draft.GeneratedDiscord);
+      Check(!l.Gate.Edit(draft,DiscordConversation.Fact)&&l.Api.Messages==0&&l.Api.Channels==0);
+      Check(l.Send(draft)&&l.Api.Messages==1&&!l.Send(draft));
+     }
+    });
+   }
    foreach(string mode in new[]{"T17 T18 no private data","T43 T44 quota","T45 identity","T45 preflight","T19 binding","T09 cooldown","T47 stop","T40 expiry","T28 unknown","T33 quiet","input-channel","input-gpu","input-stable","input-failure"}){
     Test(mode,l=>{
      string binding="old",captured=null;

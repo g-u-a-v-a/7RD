@@ -3,8 +3,22 @@ namespace WhaleDesk {
  // Only a typed status may cross this boundary. No titles, user strings or conversation IDs.
  internal static class DiscordConversation {
   internal const string Fact="桌面任務已完成";
-  internal static string Input(bool authorized,bool finished,bool notified,bool local){
-   return authorized&&finished&&!notified&&local?ConversationText.Input(Fact):null;
+  internal static string Status(TaskOutcome outcome){
+   switch(outcome){
+    case TaskOutcome.Completed:return Fact;
+    case TaskOutcome.Blocked:return "桌面任務受阻";
+    case TaskOutcome.Failed:return "桌面任務失敗";
+    case TaskOutcome.NeedsDecision:return "桌面任務需用戶決策";
+    default:return null;
+   }
+  }
+  internal static bool Fixed(string text,string background){
+   return text!=null&&text==background&&(text==Fact||text==Status(TaskOutcome.Blocked)||
+    text==Status(TaskOutcome.Failed)||text==Status(TaskOutcome.NeedsDecision));
+  }
+  internal static string Input(bool authorized,TaskOutcome outcome,bool notified,bool local){
+   var fact=Status(outcome);
+   return authorized&&fact!=null&&!notified&&local?ConversationText.Input(fact):null;
   }
   internal static bool Safe(string text){
    return !ConversationText.Block(text)&&!System.Text.RegularExpressions.Regex.IsMatch(text,@"[0-9０-９]|日記|記憶|聊天紀錄|私訊|提醒我|提醒你");
@@ -27,24 +41,32 @@ namespace WhaleDesk {
    gate.Changed+=Signal;
   }
   internal bool SourceCompleted(string id,bool? bound){
+   return SourceOutcome(id,TaskOutcome.Completed,bound);
+  }
+  internal bool SourceOutcome(string id,TaskOutcome outcome,bool? bound){
+   if(outcome==TaskOutcome.Incomplete)return false;
    var result=!bound.HasValue?TraceReason.source_unknown:bound.Value?TraceReason.source_bound:TraceReason.source_unbound;
    ProactiveDiagnostics.Write(TraceEvent.task_binding,result);
-   return bound==false?TaskCompleted(id):Clock.Reject(result);
+   return bound==false?TaskEvent(id,outcome):Clock.Reject(result);
   }
   // Desktop dispatcher only. Observe the original key after admission, never the remote branch.
   internal MoodSession Mood;
   internal bool TaskCompleted(string id){
+   return TaskEvent(id,TaskOutcome.Completed);
+  }
+  bool TaskEvent(string id,TaskOutcome outcome){
+   var candidate=ConversationItem.FromTask(id,outcome);
+   if(candidate==null)return Clock.Reject(TraceReason.invalid_source);
    if(!DiscordTasks){
-    var candidate=ConversationItem.TaskDone(id,"完成",false);
     var accepted=Offer(candidate);
-    if(accepted&&Mood!=null&&Mood.Enabled)Mood.Complete(candidate.Key);
+    if(accepted&&outcome==TaskOutcome.Completed&&Mood!=null&&Mood.Enabled)Mood.Complete(candidate.Key);
     return accepted;
    }
    TraceReason issue;long grant,number;
    var session=Remote.GetBound(out issue,out grant,out number);
    if(session==null)return Clock.Reject(issue,number);
-   if(String.IsNullOrWhiteSpace(id))return Clock.Reject(TraceReason.invalid_source);
-   return Offer(new ConversationItem{Key="T"+id,Kind="任務",Route=session,Authorization=grant});
+   candidate.Route=session;candidate.Authorization=grant;
+   return Offer(candidate);
   }
   bool RouteValid(ConversationItem source){
    return !closed&&!broken&&Enabled&&Tasks&&DiscordTasks&&Clock.Last.Enabled&&

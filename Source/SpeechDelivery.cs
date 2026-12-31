@@ -73,11 +73,12 @@ namespace WhaleDesk {
     return "Discord Bot "+(connected?"已連線":"未連線")+"　·　本次發言授權"+state;
    }}
   }
-  internal bool QueueGenerated(DiscordSpeechSession session,ProactiveClockPolicy run,string text,int tokens,int input){
+  internal bool QueueGenerated(DiscordSpeechSession session,ProactiveClockPolicy run,string text,int tokens,int input,TaskOutcome outcome){
    if(session==null||run==null||input<1||input>1024)return false;
-   if(!DiscordConversation.Safe(text))return false;
+   var fact=DiscordConversation.Status(outcome);
+   if(fact==null||!DiscordConversation.Safe(text))return false;
    // The model can opt out but its prose never crosses the channel boundary.
-   return SubmitCore(run,run.Candidate,desktop,DiscordConversation.Fact,DiscordConversation.Fact,tokens,session.Address,true,input);
+   return SubmitCore(run,run.Candidate,desktop,fact,fact,tokens,session.Address,true,input);
   }
   bool Refund(SpeechDraft draft){
    if(draft.GeneratedDiscord)return false;
@@ -232,7 +233,7 @@ namespace WhaleDesk {
     Task<DiscordReceipt> post;
     lock(sync){
      CheckRoute(view,bound,ct);
-     if(!Valid(view.Text,view.Background)||view.GeneratedDiscord&&view.Text!=DiscordConversation.Fact)throw new SpeechBlocked("敏感內容或長度檢查未通過");
+     if(!Valid(view.Text,view.Background)||view.GeneratedDiscord&&!DiscordConversation.Fixed(view.Text,view.Background))throw new SpeechBlocked("敏感內容或長度檢查未通過");
      SafetyPolicy.SpeechAudit(view.Id,"claim",true);
      busy=probe.Activity().Busy();
      if(busy!=null)throw new SpeechBlocked("前景狀態變更，已停止 · "+busy);
