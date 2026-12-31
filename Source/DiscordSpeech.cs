@@ -134,7 +134,7 @@ namespace WhaleDesk {
   }
   internal async Task<DiscordReceipt> PostOnce(SpeechDraft draft,ActionPermit permit,string channel,CancellationToken approvedSession,CancellationToken ct,Action beforeSend=null){
    // A live transport never accepts arbitrary text from a legacy preview or an edited draft.
-   if(fixture==null&&(!draft.GeneratedDiscord||draft.Text!=DiscordConversation.Fact||draft.Background!=DiscordConversation.Fact))
+   if(fixture==null&&(!draft.GeneratedDiscord||!DiscordConversation.Fixed(draft.Text,draft.Background)))
     throw new SpeechBlocked("僅允許核准的固定任務狀態");
    if(draft.Address!=Address||!DiscordBot.ValidId(channel)||Interlocked.Exchange(ref verifiedChannel,null)!=channel)throw new SpeechBlocked("批准目的地已變更");
    using(var client=Client())

@@ -143,9 +143,9 @@ namespace WhaleDesk {
    }));
    conversation.DiscordReminder=()=>{if(tray!=null&&!Quitting)tray.ShowBalloonTip(5000,"7RD · 私訊待審",NotificationView.PrivateReview,Forms.ToolTipIcon.Info);};
    conversation.Reminder=()=>{if(tray!=null&&!Quitting)tray.ShowBalloonTip(5000,"7RD · 搭話待審",NotificationView.DesktopReview,Forms.ToolTipIcon.Info);};
-   Tasks.DesktopCompleted+=(id,chat)=>Pet.Dispatcher.BeginInvoke(new Action(()=>{
+   Tasks.DesktopOutcome+=(id,chat,outcome)=>Pet.Dispatcher.BeginInvoke(new Action(()=>{
     if(!Quitting&&conversation.Tasks)
-     conversation.SourceCompleted(id,DiaryQuestion.Binding(chat,DiscordBot.ActiveChatId,()=>DiscordStore.Desktop().BindingProfile()));
+     conversation.SourceOutcome(id,outcome,DiaryQuestion.Binding(chat,DiscordBot.ActiveChatId,()=>DiscordStore.Desktop().BindingProfile()));
    }));
    DiscordBot.Attach(this);DiscordBot.Restore(Settings);
    Pet.Show();source=HwndSource.FromHwnd(new WindowInteropHelper(Pet).Handle);source.AddHook(Hook);registered=RegisterHotKey(source.Handle,1,0x4003,0x57);stopRegistered=RegisterHotKey(source.Handle,2,0x4003,0x1B);

@@ -63,7 +63,7 @@ sealed class ConversationPreview:IDiaryProbe,IDisposable {
    var message=SpeechReviewPanel.Line("",15);panel.Children.Add(message);
    Action<bool> report=ok=>{message.Text=ok?"已加入候選":"未加入，請確認權限、冷卻或是否重複";l.Poll();};
    tools.Children.Add(SpeechReviewPanel.ButtonFor("昨日書單",()=>report(l.Diary())));
-   tools.Children.Add(SpeechReviewPanel.ButtonFor("新任務完成",()=>report(l.Service.Offer(ConversationItem.TaskDone(Guid.NewGuid().ToString(),"完成",false)))));
+   tools.Children.Add(SpeechReviewPanel.ButtonFor("新任務完成",()=>report(l.Service.Offer(ConversationItem.FromTask(Guid.NewGuid().ToString(),TaskOutcome.Completed)))));
    tools.Children.Add(SpeechReviewPanel.ButtonFor("切換聊天忙線",()=>{l.busy=!l.busy;if(l.busy)BackgroundInference.Interrupt();message.Text=l.busy?"聊天中":"已空閒";}));
    tools.Children.Add(SpeechReviewPanel.ButtonFor("撤銷日記",()=>{l.valid=false;l.Service.Tick();}));
    foreach(int minutes in new[]{5,15,60,180})tools.Children.Add(SpeechReviewPanel.ButtonFor("+"+minutes+" 分",()=>{if(!l.active){l.Advance(minutes);l.Poll();}}));

@@ -220,7 +220,7 @@ namespace WhaleDesk {
     if(view==null||pending!=view||flight!=null)return false;
     try{
      SafetyPolicy.Demand("speech",ActionOrigin.UserInterface);
-     if(!Valid(text,view.Background)||view.GeneratedDiscord&&text!=DiscordConversation.Fact){
+     if(!Valid(text,view.Background)||view.GeneratedDiscord&&!DiscordConversation.Fixed(text,view.Background)){
       Status="修訂內容未通過檢查，請修改或拒絕";return false;
      }
      SafetyPolicy.SpeechAudit(view.Id,"edited",view.Address!=null);

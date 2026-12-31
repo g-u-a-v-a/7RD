@@ -41,7 +41,10 @@ namespace WhaleDesk {
   public static void RequireCurrent(AgentTask t){string path=RecordPath(t.Id);if(!File.Exists(path))return;var latest=SecureFiles.Load<AgentTask>(path,1024*1024);if(latest.RuntimeTaskId!=t.RuntimeTaskId||PlanFingerprint(latest)!=PlanFingerprint(t))throw new IOException("任務已在其他操作中更新，請重新整理並選取最新紀錄，避免重複執行。");}
   public static AgentTask Read(string id){var t=SecureFiles.Load<AgentTask>(RecordPath(id),1024*1024);Validate(t);if(t.Id!=id)throw new IOException("任務識別碼不符。");return t;}
   public static List<AgentTask> History(){var list=new List<AgentTask>();if(!Directory.Exists(Root))return list;foreach(string path in Directory.GetFiles(Root,"*.json")){try{var t=SecureFiles.Load<AgentTask>(path,1024*1024);Validate(t);if(t.Status=="執行中")t.Status="中斷，需確認後繼續";list.Add(t);}catch{}}return list.OrderByDescending(x=>x.Created).ToList();}
-  public Task Run(AgentTask task,Func<ActionReview,CancellationToken,Task<bool>> reviewer,Action changed,CancellationToken token){return new SundayAutonomyRuntime(brain,actions,store).Run(task,reviewer,changed,token);}
+  internal Task<TaskOutcome> RunWithOutcome(AgentTask task,Func<ActionReview,CancellationToken,Task<bool>> reviewer,Action changed,CancellationToken token){
+   return new SundayAutonomyRuntime(brain,actions,store).RunWithOutcome(task,reviewer,changed,token);
+  }
+  public Task Run(AgentTask task,Func<ActionReview,CancellationToken,Task<bool>> reviewer,Action changed,CancellationToken token){return RunWithOutcome(task,reviewer,changed,token);}
 
  }
  public partial class AgentActions:IAgentActions,IAgentVerifier {

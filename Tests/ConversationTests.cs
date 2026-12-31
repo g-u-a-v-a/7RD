@@ -250,6 +250,36 @@ class ConversationTests {
    l.Advance(360);for(int n=0;n<4;n++)l.Advance(1);
    Check("once daily",l.Clock.Last.Stage==ClockStage.Empty);
   }
+  DateTimeOffset tierRestart;
+  using(var l=Lab()){
+   l.Enable();
+   tierRestart=l.Now().AddMinutes(1);
+   Check("ordinary incomplete skips before generation",!l.Service.SourceOutcome("one",TaskOutcome.Incomplete,false)&&
+    l.Clock.Last.Stage==ClockStage.Empty&&l.Clock.Last.Attempts==0&&l.captured==null);
+   Check("blocked admitted",l.Service.SourceOutcome("one",TaskOutcome.Blocked,false));
+   l.Enable();
+   Check("blocked duplicate",!l.Service.SourceOutcome("one",TaskOutcome.Blocked,false)&&l.Clock.LastRejection==TraceReason.duplicate);
+   Check("same task failed",l.Service.SourceOutcome("one",TaskOutcome.Failed,false));
+   l.Enable();
+   Check("same task needs decision",l.Service.SourceOutcome("one",TaskOutcome.NeedsDecision,false));
+   l.Enable();
+   Check("same task completed",l.Service.SourceOutcome("one",TaskOutcome.Completed,false));
+  }
+  using(var l=new ConversationPreview(null,tierRestart)){
+   l.Enable();
+   foreach(var outcome in new[]{TaskOutcome.Blocked,TaskOutcome.Failed,TaskOutcome.NeedsDecision,TaskOutcome.Completed})
+    Check("restart duplicate "+outcome,!l.Service.SourceOutcome("one",outcome,false)&&l.Clock.LastRejection==TraceReason.duplicate);
+  }
+  foreach(var outcome in new[]{TaskOutcome.Blocked,TaskOutcome.Failed,TaskOutcome.NeedsDecision}){
+   using(var l=Lab()){
+    l.Enable();
+    Check("bound excluded "+outcome,!l.Service.SourceOutcome("private",outcome,true));
+    Check("admit "+outcome,l.Service.SourceOutcome("private",outcome,false));
+    l.Poll();Wait(()=>l.Service.Gate.Pending!=null);
+    Check("pending only "+outcome,l.captured==ConversationText.Input(DiscordConversation.Status(outcome))&&
+     l.Service.Gate.Displayed==null&&l.Clock.Last.Actions==0);
+   }
+  }
   RestartChecks();Stored();Replay();
   System.Threading.Tasks.Task.Run(()=>Http()).GetAwaiter().GetResult();
   using(var l=Lab()){
@@ -258,9 +288,9 @@ class ConversationTests {
    l.Clock.SetEnabled(true);Check("T02",!l.Diary());
    c.Configure(true,true,false,true);c.Gate.SetEnabled(true);Check("T05",!l.Diary());
    l.Enable();Check("T03",l.Diary());Check("T09",!l.Diary());
-   var task=ConversationItem.TaskDone("a","完成",false);
+   var task=ConversationItem.FromTask("a",TaskOutcome.Completed);
    Check("T06 T10",c.Offer(task)&&l.Clock.Last.Candidate==task.Id&&!c.Offer(task));
-   Check("T07",ConversationItem.TaskDone("b","完成",true)==null&&ConversationItem.TaskDone("c","取消",false)==null&&ConversationItem.TaskDone("e","失敗",false)==null);
+   Check("T07",ConversationItem.FromTask("b",TaskOutcome.Completed,true)==null&&ConversationItem.FromTask("c",TaskOutcome.Incomplete)==null&&ConversationItem.FromTask("e",TaskOutcome.Failed)!=null);
    l.Poll();Wait(()=>c.Gate.Pending!=null);
    Check("T13 T14 T15",l.captured=="{\"S1\":\"桌面任務已完成\"}");
    Check("T24",c.Gate.Notifications==1&&c.Gate.Displayed==null&&l.Clock.Last.InputTokens==100);
@@ -374,15 +404,15 @@ class ConversationTests {
   using(var l=Lab()){
    l.Enable();
    for(int i=0;i<4;i++){
-    Check("T38 offer",l.Service.Offer(ConversationItem.TaskDone("t"+i,"完成",false)));l.Poll();Wait(()=>l.Service.Gate.Pending!=null);
+    Check("T38 offer",l.Service.Offer(ConversationItem.FromTask("t"+i,TaskOutcome.Completed)));l.Poll();Wait(()=>l.Service.Gate.Pending!=null);
     var g=l.Service.Gate;Check("T38 approved",g.Approve(g.Pending,l.Service.Session));l.Advance(61);
    }
-   Check("T38 desktop cap",!l.Service.Offer(ConversationItem.TaskDone("extra","完成",false))&&l.Clock.Last.Reviews==4);
+   Check("T38 desktop cap",!l.Service.Offer(ConversationItem.FromTask("extra",TaskOutcome.Completed))&&l.Clock.Last.Reviews==4);
   }
   using(var l=Lab()){
    l.Enable();l.Diary();l.Poll();Wait(()=>l.Service.Gate.Pending!=null);
    var g=l.Service.Gate;g.Reject(g.Pending);
-   Check("T40 rejection",l.Clock.Last.Reviews==1&&l.Clock.Last.Actions==0&&!l.Service.Offer(ConversationItem.TaskDone("later","完成",false)));
+   Check("T40 rejection",l.Clock.Last.Reviews==1&&l.Clock.Last.Actions==0&&!l.Service.Offer(ConversationItem.FromTask("later",TaskOutcome.Completed)));
   }
  }
  [STAThread] static void Main(string[] args){

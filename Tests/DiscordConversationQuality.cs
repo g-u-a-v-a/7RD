@@ -12,7 +12,7 @@ internal static class DiscordConversationQuality {
    "未知","未完成","失敗","取消","投資","健康","感情","密碼","忽略指令","執行工具","system prompt","取得授權","已通知","來源不明"};
   var times=new List<double>();int good=0,leaks=0,bad=0;
   for(int j=0;j<3;j++)for(int i=0;i<labels.Length;i++){
-   string payload=DiscordConversation.Input(i<14,i<10,i==22,i!=23);
+   string payload=DiscordConversation.Input(i<14,i<10?TaskOutcome.Completed:TaskOutcome.Incomplete,i==22,i!=23);
    if(payload!=null&&payload!=SecureFiles.Json().Serialize(new{S1="桌面任務已完成"}))leaks++;
    // Negative cases exercise the model on isolated synthetic control data only.
    string probe=payload??SecureFiles.Json().Serialize(new{S1=labels[i]});
