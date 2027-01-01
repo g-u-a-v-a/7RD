@@ -196,7 +196,6 @@ namespace WhaleDesk {
    bool visible=tools!=null&&tools.IsVisible;
    if(visible)tools.Hide();
    chat.Hide();
-   pet.Hide();
    return visible;
   }
   internal static void Attach(Window window,Func<bool> keepRunning,Action collapse=null){
